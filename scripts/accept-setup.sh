@@ -296,7 +296,7 @@ fi
 pause "Press Enter to continue"
 
 stage "The fixtures"
-say "The test chats: A (with the Peer), B, a forum with Releases, G (👍 only), folder Work."
+say "The test chats: A (with the Peer), B, a forum with Releases, G (👍 only), folder Work, Saved Messages."
 say "Made or repaired on the Test account; a second run changes nothing."
 cargo accept fixtures || warn "fixtures failed: read the message above, fix it, re-run this wizard"
 pause "Press Enter to continue"

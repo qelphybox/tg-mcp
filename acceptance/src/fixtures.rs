@@ -28,6 +28,10 @@ pub const RELEASES: &str = "Releases";
 pub const G_REACTION: &str = "👍";
 /// What the Peer first writes in A.
 pub const A_HELLO: &str = "tgmcp-accept · fixture A";
+/// What keeps Saved Messages in the chat list.
+pub const SAVED_HELLO: &str = "tgmcp-accept · fixture Saved Messages";
+/// The message in the forum's General Topic.
+pub const GENERAL_HELLO: &str = "tgmcp-accept · fixture General";
 /// The message in the forum's Releases Topic.
 pub const RELEASE_NOTES: &str = "tgmcp-accept · release notes";
 
@@ -158,6 +162,15 @@ pub async fn ensure(driver: &TgClient, peer: &TgClient) -> Result<Vec<String>> {
         )
         .await?;
         done.push("A: the Peer wrote to the Test account".into());
+    }
+
+    // Saved Messages: Telegram lists it among the dialogs only once it holds a
+    // message (the lease's Draft is not enough), and scenarios find it there.
+    if !has_dialog_with(driver, me.id).await? {
+        driver
+            .send_text(tl::enums::InputPeer::PeerSelf, SAVED_HELLO, None)
+            .await?;
+        done.push("Saved Messages: wrote its first message".into());
     }
 
     let mut chats = dialogs(driver).await?;
@@ -370,8 +383,32 @@ async fn history_count(client: &TgClient, peer: tl::enums::InputPeer) -> Result<
 }
 
 /// The forum has a Topic "Releases" (the first Topic besides General, renamed
-/// back if someone renamed it) with a message in it.
+/// back if someone renamed it) with a message in it, and a message in General.
 async fn repair_forum(client: &TgClient, forum: &FixtureChat) -> Result<Vec<String>> {
+    let mut done = repair_releases(client, forum).await?;
+    if !has_general_message(client, forum.peer.clone()).await? {
+        client
+            .send_text(forum.peer.clone(), GENERAL_HELLO, None)
+            .await?;
+        done.push(format!("{FORUM}: posted a message in General"));
+    }
+    Ok(done)
+}
+
+/// Whether General holds a message of its own: one not in another Topic, and
+/// not a service message (creating the forum or a Topic leaves only those).
+async fn has_general_message(client: &TgClient, forum: tl::enums::InputPeer) -> Result<bool> {
+    Ok(client.history(forum, 100).await?.iter().any(|m| match m {
+        tl::enums::Message::Message(m) => !matches!(
+            &m.reply_to,
+            Some(tl::enums::MessageReplyHeader::Header(h)) if h.forum_topic
+        ),
+        _ => false,
+    }))
+}
+
+/// The Topic Releases, created or renamed back.
+async fn repair_releases(client: &TgClient, forum: &FixtureChat) -> Result<Vec<String>> {
     let other = client
         .forum_topics(forum.peer.clone())
         .await?

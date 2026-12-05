@@ -218,10 +218,15 @@ async fn s53(run: &mut Run) -> Result<()> {
         Err(m) if m.contains("is a forum") => {}
         other => bail!("save_draft in a forum without a Topic: {other:?}"),
     }
-    ensure!(
-        run.world.driver.draft(forum, None).await?.is_none(),
-        "a refused forum Draft was written"
-    );
+    // General's Draft is the chat's own, so a crashed run's may still be there:
+    // only this run's would mean the refusal wrote it.
+    if let Some(d) = run.world.driver.draft(forum, None).await? {
+        ensure!(
+            !crate::run::is_from_run(&d.text, &run.run_id),
+            "a refused forum Draft was written: {}",
+            run.describe(&d.text)
+        );
+    }
     let in_releases = run.mark("in releases");
     let saved = save(
         &drafter,

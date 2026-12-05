@@ -30,7 +30,11 @@ struct ServerFiles {
 }
 
 /// Functional runs raise these (ADR-0009); the limits scenario uses the defaults.
+/// The request budget too: a write that finds it empty is refused at once
+/// rather than waiting, and a scenario makes far more than 60 calls a minute.
 const RAISED_LIMITS: &[(&str, &str)] = &[
+    ("TG_MCP_ACCOUNT_REQUESTS_PER_MINUTE", "600"),
+    ("TG_MCP_ACCOUNT_BURST", "200"),
     ("TG_MCP_ACCOUNT_WRITES_PER_10_MIN", "1000"),
     ("TG_MCP_CHAT_SENDS_PER_MINUTE", "100"),
     ("TG_MCP_CONSENT_CHATS_PER_MINUTE", "1000"),

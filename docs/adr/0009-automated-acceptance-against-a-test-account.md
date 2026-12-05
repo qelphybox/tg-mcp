@@ -19,7 +19,7 @@ Acceptance was a long hand-run checklist (`docs/acceptance.md`), with a QR scan 
 - One Test account is shared by local runs, CI and parallel agent sessions. A run takes a lease, kept as a Draft in the Test account's Saved Messages, valid for 30 minutes and renewed while it runs, and marks everything it writes with its run id.
 - A local or CI run starts its own server. After every run it checks that no text the run wrote appears in the server's logs or database, and that no `tgm_` value appears in the logs.
 - Fixtures (the test Chats, a forum, a group, a Chat folder, later polls and a channel with comments) are created and repaired by the harness, idempotently, and recognised by a title prefix.
-- Functional runs raise the Writes budget and the Send cap. A separate limits scenario uses the defaults and runs last.
+- Functional runs raise the request budget, the Writes budget and the Send cap. A separate limits scenario uses the defaults and runs last.
 - Where it runs:
   - Local agent sessions run it directly.
   - Cloud agent sessions can't reach Telegram, which isn't reachable through their HTTPS proxy. They trigger the `acceptance` GitHub Actions workflow explicitly (dispatch or a label on the PR, never on every push) and read its result.
