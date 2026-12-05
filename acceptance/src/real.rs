@@ -32,7 +32,13 @@ struct ServerFiles {
 /// Functional runs raise these (ADR-0009); the limits scenario uses the defaults.
 /// The request budget too: a write that finds it empty is refused at once
 /// rather than waiting, and a scenario makes far more than 60 calls a minute.
+/// And the per-IP Login flow limits: every login of a run comes from the
+/// runner, and `s60` logs in five times within a minute.
 const RAISED_LIMITS: &[(&str, &str)] = &[
+    ("TG_MCP_AUTHORIZE_PER_MINUTE", "100"),
+    ("TG_MCP_AUTHORIZE_BURST", "50"),
+    ("TG_MCP_REGISTER_PER_MINUTE", "100"),
+    ("TG_MCP_REGISTER_BURST", "50"),
     ("TG_MCP_ACCOUNT_REQUESTS_PER_MINUTE", "600"),
     ("TG_MCP_ACCOUNT_BURST", "200"),
     ("TG_MCP_ACCOUNT_WRITES_PER_10_MIN", "1000"),

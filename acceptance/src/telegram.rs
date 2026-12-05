@@ -20,7 +20,9 @@ use zeroize::Zeroizing;
 use crate::{
     blocked,
     config::{self, App},
-    world::{Driver, EntityKind, Party, Peer, SeenDraft, SeenEntity},
+    world::{
+        Driver, EntityKind, Party, Peer, PeerPlace, ReadState, SeenDraft, SeenEntity, SeenMessage,
+    },
 };
 
 /// The device the server's sessions show as in Telegram's Active sessions.
@@ -197,14 +199,17 @@ impl TgClient {
         })
     }
 
-    /// Sends plain `text` to `peer`, in forum Topic `topic` if given.
+    /// Sends plain `text` to `peer`, in forum Topic `topic` if given; the
+    /// sent message's id, when Telegram's answer names it.
     pub(crate) async fn send_text(
         &self,
         peer: tl::enums::InputPeer,
         text: &str,
         topic: Option<i32>,
-    ) -> Result<()> {
-        self.client
+    ) -> Result<Option<i32>> {
+        let random_id = random_id();
+        let updates = self
+            .client
             .invoke(&tl::functions::messages::SendMessage {
                 no_webpage: true,
                 silent: true,
@@ -229,7 +234,7 @@ impl TgClient {
                     })
                 }),
                 message: text.to_string(),
-                random_id: random_id(),
+                random_id,
                 reply_markup: None,
                 entities: None,
                 schedule_date: None,
@@ -243,7 +248,117 @@ impl TgClient {
             })
             .await
             .map_err(|e| telegram(e, "messages.sendMessage"))?;
+        Ok(sent_id(&updates, random_id))
+    }
+
+    /// Messages `ids` of `peer`, as Telegram holds them.
+    pub(crate) async fn messages(
+        &self,
+        peer: tl::enums::InputPeer,
+        ids: &[i32],
+    ) -> Result<Vec<tl::types::Message>> {
+        let id: Vec<_> = ids
+            .iter()
+            .map(|&id| tl::enums::InputMessage::Id(tl::types::InputMessageId { id }))
+            .collect();
+        let answer = match input_channel(&peer) {
+            Some(channel) => self
+                .client
+                .invoke(&tl::functions::channels::GetMessages { channel, id })
+                .await
+                .map_err(|e| telegram(e, "channels.getMessages"))?,
+            None => self
+                .client
+                .invoke(&tl::functions::messages::GetMessages { id })
+                .await
+                .map_err(|e| telegram(e, "messages.getMessages"))?,
+        };
+        let messages = match answer {
+            tl::enums::messages::Messages::Messages(m) => m.messages,
+            tl::enums::messages::Messages::Slice(m) => m.messages,
+            tl::enums::messages::Messages::ChannelMessages(m) => m.messages,
+            tl::enums::messages::Messages::NotModified(_) => Vec::new(),
+        };
+        Ok(messages
+            .into_iter()
+            .filter_map(|m| match m {
+                tl::enums::Message::Message(m) => Some(m),
+                _ => None,
+            })
+            .collect())
+    }
+
+    /// `peer`'s dialog.
+    pub(crate) async fn dialog(&self, peer: tl::enums::InputPeer) -> Result<tl::types::Dialog> {
+        let tl::enums::messages::PeerDialogs::Dialogs(found) = self
+            .client
+            .invoke(&tl::functions::messages::GetPeerDialogs {
+                peers: vec![tl::enums::InputDialogPeer::Peer(
+                    tl::types::InputDialogPeer { peer },
+                )],
+            })
+            .await
+            .map_err(|e| telegram(e, "messages.getPeerDialogs"))?;
+        found
+            .dialogs
+            .into_iter()
+            .find_map(|d| match d {
+                tl::enums::Dialog::Dialog(d) => Some(d),
+                _ => None,
+            })
+            .context("Telegram returned no such dialog")
+    }
+
+    /// Deletes this account's messages `ids` in `peer`, for everyone.
+    pub(crate) async fn delete(&self, peer: &tl::enums::InputPeer, ids: Vec<i32>) -> Result<()> {
+        match input_channel(peer) {
+            Some(channel) => {
+                self.client
+                    .invoke(&tl::functions::channels::DeleteMessages { channel, id: ids })
+                    .await
+                    .map_err(|e| telegram(e, "channels.deleteMessages"))?;
+            }
+            None => {
+                self.client
+                    .invoke(&tl::functions::messages::DeleteMessages {
+                        revoke: true,
+                        id: ids,
+                    })
+                    .await
+                    .map_err(|e| telegram(e, "messages.deleteMessages"))?;
+            }
+        }
         Ok(())
+    }
+
+    /// The forum fixture, as this account sees it.
+    async fn forum_peer(&self) -> Result<tl::enums::InputPeer> {
+        self.dialogs()
+            .await?
+            .chats
+            .into_iter()
+            .find_map(|c| match c {
+                tl::enums::Chat::Channel(c) if c.title == crate::fixtures::FORUM => {
+                    Some(tl::enums::InputPeer::Channel(tl::types::InputPeerChannel {
+                        channel_id: c.id,
+                        access_hash: c.access_hash.unwrap_or(0),
+                    }))
+                }
+                _ => None,
+            })
+            .context("the forum fixture is not among the dialogs: run `cargo accept fixtures`")
+    }
+
+    /// Where the Peer writes, as an input peer and a Topic (none for General).
+    async fn place(
+        &self,
+        test_account: i64,
+        place: PeerPlace,
+    ) -> Result<(tl::enums::InputPeer, Option<i32>)> {
+        Ok(match place {
+            PeerPlace::A => (self.test_account_peer(test_account).await?, None),
+            PeerPlace::Forum { topic } => (self.forum_peer().await?, (topic != 1).then_some(topic)),
+        })
     }
 
     /// Replaces `peer`'s Draft with plain `text` (`""` clears it).
@@ -268,19 +383,11 @@ impl TgClient {
 
     /// The Draft of `peer`'s dialog.
     async fn dialog_draft(&self, peer: tl::enums::InputPeer) -> Result<Option<SeenDraft>> {
-        let tl::enums::messages::PeerDialogs::Dialogs(found) = self
-            .client
-            .invoke(&tl::functions::messages::GetPeerDialogs {
-                peers: vec![tl::enums::InputDialogPeer::Peer(
-                    tl::types::InputDialogPeer { peer },
-                )],
-            })
-            .await
-            .map_err(|e| telegram(e, "messages.getPeerDialogs"))?;
-        Ok(found.dialogs.into_iter().find_map(|d| match d {
-            tl::enums::Dialog::Dialog(d) => d.draft.and_then(|draft| seen(draft, None)),
-            _ => None,
-        }))
+        Ok(self
+            .dialog(peer)
+            .await?
+            .draft
+            .and_then(|draft| seen(draft, None)))
     }
 
     /// A forum's Topics.
@@ -355,6 +462,23 @@ pub(crate) struct Dialogs {
     pub users: Vec<tl::enums::User>,
 }
 
+/// The id of the message sent with `random_id`, from `messages.sendMessage`'s answer.
+fn sent_id(updates: &tl::enums::Updates, random_id: i64) -> Option<i32> {
+    match updates {
+        tl::enums::Updates::UpdateShortSentMessage(u) => Some(u.id),
+        tl::enums::Updates::Updates(u) => message_id_of(&u.updates, random_id),
+        tl::enums::Updates::Combined(u) => message_id_of(&u.updates, random_id),
+        _ => None,
+    }
+}
+
+fn message_id_of(updates: &[tl::enums::Update], random_id: i64) -> Option<i32> {
+    updates.iter().find_map(|u| match u {
+        tl::enums::Update::MessageId(u) if u.random_id == random_id => Some(u.id),
+        _ => None,
+    })
+}
+
 /// A fresh `random_id` for a message or a Topic.
 pub(crate) fn random_id() -> i64 {
     let mut b = [0u8; 8];
@@ -413,15 +537,9 @@ pub(crate) fn input_channel(peer: &tl::enums::InputPeer) -> Option<tl::enums::In
     }
 }
 
-fn seen(draft: tl::enums::DraftMessage, topic: Option<i32>) -> Option<SeenDraft> {
-    let tl::enums::DraftMessage::Message(m) = draft else {
-        return None;
-    };
-    if m.message.is_empty() {
-        return None;
-    }
-    let entities = m
-        .entities
+/// Telegram's formatting entities as the harness compares them.
+fn seen_entities(entities: Option<Vec<tl::enums::MessageEntity>>) -> Vec<SeenEntity> {
+    entities
         .unwrap_or_default()
         .into_iter()
         .map(|e| {
@@ -444,7 +562,17 @@ fn seen(draft: tl::enums::DraftMessage, topic: Option<i32>) -> Option<SeenDraft>
                 url,
             }
         })
-        .collect();
+        .collect()
+}
+
+fn seen(draft: tl::enums::DraftMessage, topic: Option<i32>) -> Option<SeenDraft> {
+    let tl::enums::DraftMessage::Message(m) = draft else {
+        return None;
+    };
+    if m.message.is_empty() {
+        return None;
+    }
+    let entities = seen_entities(m.entities);
     let reply_to = match m.reply_to {
         Some(tl::enums::InputReplyTo::Message(r)) if Some(r.reply_to_msg_id) != topic => {
             Some(r.reply_to_msg_id)
@@ -455,6 +583,33 @@ fn seen(draft: tl::enums::DraftMessage, topic: Option<i32>) -> Option<SeenDraft>
         text: m.message,
         entities,
         reply_to,
+    })
+}
+
+/// A sent message's Topic and what it replies to, from its reply header: in
+/// a forum Topic the header points at the Topic (`forum_topic`), with the
+/// message it answers as `reply_to_msg_id` when `reply_to_top_id` is set.
+fn topic_and_reply(header: Option<&tl::enums::MessageReplyHeader>) -> (Option<i32>, Option<i32>) {
+    let Some(tl::enums::MessageReplyHeader::Header(h)) = header else {
+        return (None, None);
+    };
+    match (h.forum_topic, h.reply_to_top_id) {
+        (true, Some(top)) => (Some(top), h.reply_to_msg_id),
+        (true, None) => (h.reply_to_msg_id, None),
+        (false, _) => (None, h.reply_to_msg_id),
+    }
+}
+
+/// The emoji of the account's own reaction among `reactions`.
+fn chosen_reaction(reactions: Option<&tl::enums::MessageReactions>) -> Option<String> {
+    let tl::enums::MessageReactions::Reactions(r) = reactions?;
+    r.results.iter().find_map(|c| {
+        let tl::enums::ReactionCount::Count(c) = c;
+        match (&c.reaction, c.chosen_order) {
+            (tl::enums::Reaction::Emoji(e), Some(_)) => Some(e.emoticon.clone()),
+            (_, Some(_)) => Some("(not an emoji)".into()),
+            _ => None,
+        }
     })
 }
 
@@ -496,28 +651,82 @@ impl Driver for TgClient {
 
     async fn delete_message(&self, chat: &str, id: i64) -> Result<()> {
         let id = i32::try_from(id).context("a message id out of range")?;
+        self.delete(&input_peer(chat)?, vec![id]).await
+    }
+
+    async fn message(&self, chat: &str, id: i64) -> Result<Option<SeenMessage>> {
+        let id = i32::try_from(id).context("a message id out of range")?;
+        let found = self.messages(input_peer(chat)?, &[id]).await?;
+        Ok(found.into_iter().find(|m| m.id == id).map(|m| {
+            let (topic, reply_to) = topic_and_reply(m.reply_to.as_ref());
+            SeenMessage {
+                text: m.message,
+                entities: seen_entities(m.entities),
+                topic,
+                reply_to,
+            }
+        }))
+    }
+
+    async fn my_reaction(&self, chat: &str, id: i64) -> Result<Option<String>> {
+        let id = i32::try_from(id).context("a message id out of range")?;
+        let found = self.messages(input_peer(chat)?, &[id]).await?;
+        Ok(found
+            .iter()
+            .find(|m| m.id == id)
+            .and_then(|m| chosen_reaction(m.reactions.as_ref())))
+    }
+
+    async fn read_state(&self, chat: &str, topic: Option<i32>) -> Result<ReadState> {
         let peer = input_peer(chat)?;
-        match input_channel(&peer) {
-            Some(channel) => {
-                self.client
-                    .invoke(&tl::functions::channels::DeleteMessages {
-                        channel,
-                        id: vec![id],
-                    })
-                    .await
-                    .map_err(|e| telegram(e, "channels.deleteMessages"))?;
+        let Some(topic) = topic else {
+            let d = self.dialog(peer).await?;
+            return Ok(ReadState {
+                up_to: d.read_inbox_max_id,
+                unread: Some(d.unread_count),
+            });
+        };
+        let found = self
+            .forum_topics(peer.clone())
+            .await?
+            .into_iter()
+            .find(|t| t.id == topic);
+        match found {
+            Some(t) => Ok(ReadState {
+                up_to: t.read_inbox_max_id,
+                unread: Some(t.unread_count),
+            }),
+            // General may not be listed among the Topics: it is the chat's own.
+            None if topic == 1 => {
+                let d = self.dialog(peer).await?;
+                Ok(ReadState {
+                    up_to: d.read_inbox_max_id,
+                    unread: None,
+                })
             }
-            None => {
-                self.client
-                    .invoke(&tl::functions::messages::DeleteMessages {
-                        revoke: true,
-                        id: vec![id],
-                    })
-                    .await
-                    .map_err(|e| telegram(e, "messages.deleteMessages"))?;
-            }
+            None => bail!("the forum has no Topic {topic}"),
         }
-        Ok(())
+    }
+
+    async fn allow_reactions(&self, chat: &str, only: Option<&str>) -> Result<bool> {
+        let available_reactions = match only {
+            Some(emoji) => tl::enums::ChatReactions::Some(tl::types::ChatReactionsSome {
+                reactions: vec![tl::enums::Reaction::Emoji(tl::types::ReactionEmoji {
+                    emoticon: emoji.into(),
+                })],
+            }),
+            None => tl::enums::ChatReactions::None,
+        };
+        self.client
+            .invoke(&tl::functions::messages::SetChatAvailableReactions {
+                peer: input_peer(chat)?,
+                available_reactions,
+                reactions_limit: None,
+                paid_enabled: None,
+            })
+            .await
+            .map_err(|e| telegram(e, "messages.setChatAvailableReactions"))?;
+        Ok(true)
     }
 
     async fn server_sessions_since(&self, since: i64) -> Result<usize> {
@@ -547,8 +756,39 @@ impl Driver for TgClient {
 #[async_trait]
 impl Peer for TgClient {
     async fn say_to_test_account(&self, test_account: i64, text: &str) -> Result<()> {
+        self.post(test_account, PeerPlace::A, text)
+            .await
+            .map(|_| ())
+    }
+
+    async fn post(&self, test_account: i64, place: PeerPlace, text: &str) -> Result<Option<i32>> {
+        let (peer, topic) = self.place(test_account, place).await?;
+        let id = self.send_text(peer, text, topic).await?;
+        id.context("Telegram's answer to the Peer's message names no message id")
+            .map(Some)
+    }
+
+    async fn delete_posts(&self, test_account: i64, place: PeerPlace, ids: &[i32]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let (peer, _) = self.place(test_account, place).await?;
+        self.delete(&peer, ids.to_vec()).await
+    }
+
+    async fn all_read_by_test_account(&self, test_account: i64) -> Result<Option<bool>> {
         let peer = self.test_account_peer(test_account).await?;
-        self.send_text(peer, text, None).await
+        let read = self.dialog(peer.clone()).await?.read_outbox_max_id;
+        let newest_out = self
+            .history(peer, 20)
+            .await?
+            .iter()
+            .find_map(|m| match m {
+                tl::enums::Message::Message(m) if m.out => Some(m.id),
+                _ => None,
+            })
+            .unwrap_or(0);
+        Ok(Some(read >= newest_out))
     }
 
     async fn received_from_test_account(&self, test_account: i64, text: &str) -> Result<bool> {

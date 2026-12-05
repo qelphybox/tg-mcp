@@ -4,14 +4,30 @@ use crate::run::Scenario;
 
 mod login;
 mod login_peer;
+mod s42;
 mod s53;
+mod s56;
+mod s57;
+mod s58;
+mod s59;
+mod s60;
+mod s63;
 mod smoke;
+mod util;
 
 /// Every scenario, in the order a full run takes them.
 pub static ALL: &[Scenario] = &[
     login::SCENARIO,
     login_peer::SCENARIO,
+    s42::SCENARIO,
     s53::SCENARIO,
+    s56::SCENARIO,
+    s57::SCENARIO,
+    s58::SCENARIO,
+    s59::SCENARIO,
+    s63::SCENARIO,
+    // Last: it deletes every connection of the Test account on the server.
+    s60::SCENARIO,
     smoke::SCENARIO,
 ];
 

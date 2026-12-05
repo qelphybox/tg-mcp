@@ -76,6 +76,35 @@ impl SeenEntity {
     }
 }
 
+/// A message as Telegram holds it on the Test account, read by the Driver.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeenMessage {
+    pub text: String,
+    pub entities: Vec<SeenEntity>,
+    /// The forum Topic it is in; `None` in General and outside forums.
+    pub topic: Option<i32>,
+    /// The message it replies to, not counting the Topic it is in.
+    pub reply_to: Option<i32>,
+}
+
+/// How far the Test account has read a chat (or a forum Topic).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadState {
+    /// The newest message marked read (`read_inbox_max_id`).
+    pub up_to: i32,
+    /// The unread badge, where the world can tell.
+    pub unread: Option<i32>,
+}
+
+/// Where the Peer writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeerPlace {
+    /// Its private chat with the Test account (fixture A).
+    A,
+    /// A Topic of the forum fixture (1: General).
+    Forum { topic: i32 },
+}
+
 /// The harness's own login to the Test account: it stands in for the phone.
 #[async_trait]
 pub trait Driver: Party {
@@ -93,6 +122,22 @@ pub trait Driver: Party {
     /// How many "Unofficial MCP Server" sessions created since `since` (Unix
     /// seconds) the Test account still has.
     async fn server_sessions_since(&self, since: i64) -> Result<usize>;
+
+    /// Message `id` of `chat` as Telegram holds it, if it exists.
+    async fn message(&self, chat: &str, id: i64) -> Result<Option<SeenMessage>>;
+
+    /// The Test account's own reaction on message `id` of `chat`, if any.
+    async fn my_reaction(&self, chat: &str, id: i64) -> Result<Option<String>>;
+
+    /// How far the Test account has read `chat`, or its forum `topic`.
+    async fn read_state(&self, chat: &str, topic: Option<i32>) -> Result<ReadState>;
+
+    /// Sets which reactions `chat` (a group the Test account administers)
+    /// allows: only `only`, or none. Returns false where the world can't.
+    async fn allow_reactions(&self, chat: &str, only: Option<&str>) -> Result<bool> {
+        let _ = (chat, only);
+        Ok(false)
+    }
 
     /// The text of the Draft in the Test account's Saved Messages, if any.
     async fn saved_draft(&self) -> Result<Option<String>>;
@@ -118,6 +163,18 @@ pub trait Peer: Party {
     /// Whether the Test account's latest messages to the Peer (in A) include
     /// one reading exactly `text`.
     async fn received_from_test_account(&self, test_account: i64, text: &str) -> Result<bool>;
+
+    /// Writes plain `text` in `place`; the message's id as the Peer sees it,
+    /// or `None` where the world takes no messages at run time.
+    async fn post(&self, test_account: i64, place: PeerPlace, text: &str) -> Result<Option<i32>>;
+
+    /// Deletes the Peer's own messages `ids` (its ids, as [`Peer::post`]
+    /// gave them) in `place`, for everyone.
+    async fn delete_posts(&self, test_account: i64, place: PeerPlace, ids: &[i32]) -> Result<()>;
+
+    /// Whether the Test account has read everything the Peer wrote in A (two
+    /// ticks), or `None` where the world can't tell.
+    async fn all_read_by_test_account(&self, test_account: i64) -> Result<Option<bool>>;
 }
 
 /// Who logs in through the Login flow.

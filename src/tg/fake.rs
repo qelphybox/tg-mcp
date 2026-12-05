@@ -3342,6 +3342,14 @@ impl FakeConnector {
         self.telegram.dead.lock().unwrap().insert(account_id);
     }
 
+    /// A new login of the Account: Telegram gives it a new session, alive
+    /// whatever ended its earlier ones. The fake keeps one liveness per
+    /// Account, so this revives the Account's earlier Grants too; only the
+    /// acceptance harness logs one Account in again after a revocation.
+    pub fn new_session(&self, account_id: i64) {
+        self.telegram.dead.lock().unwrap().remove(&account_id);
+    }
+
     /// Accounts whose session was logged out through [`Connector::log_out`].
     pub fn logged_out(&self) -> Vec<i64> {
         self.telegram.logged_out.lock().unwrap().clone()
