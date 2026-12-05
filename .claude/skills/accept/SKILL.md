@@ -1,6 +1,6 @@
 ---
 name: accept
-description: Acceptance on the Test account (ADR-0009). Use once a feature's own tests pass and before committing it, when a ticket names a `cargo accept` scenario, or to write or fix a scenario.
+description: Acceptance on the Test account (ADR-0009). Use while building a change to a tool, the Login flow or Consent, when a ticket names a `cargo accept` scenario, or to write or fix a scenario.
 ---
 
 # Accept
@@ -16,6 +16,8 @@ The ticket's acceptance criteria name it (`cargo accept --list` shows them all).
 `cargo test -p acceptance` runs every scenario on the fake Telegram, with no secrets, in any session. Done when it is green.
 
 ## 3. Run it on the Test account
+
+Run it as soon as the feature does something, and again after each fix: the run is the debugging loop, not a final exam. Its report says which step failed and what Telegram held.
 
 Pick by where you run:
 

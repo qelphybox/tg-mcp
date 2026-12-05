@@ -21,7 +21,8 @@ Rust (latest stable), tokio, axum, rmcp (MCP), grammers (Telegram, version pinne
 - Telegram's `FLOOD_WAIT` is honoured, never retried around.
 - The Session key is never persisted in plaintext (ADR-0003). Anything that would need it without a Token is a design bug.
 - Repo artifacts (code, comments, issues, docs) are in English.
-- Acceptance runs only against the Test account (ADR-0009). Never use a Telegram connector attached to your own session (e.g. `mcp__Telegram__*`) to check a feature: it is the maintainer's real Account.
+- A feature is done when its acceptance scenario passes on the Test account (ADR-0009). A change to a tool, the Login flow or Consent adds or updates its scenario, and you run it while building, not only at the end: `cargo accept <id>` locally, the `acceptance` workflow from a cloud session; debug against what it reports until PASS. `/accept` has the steps. A `docs/acceptance.md` section moves into a scenario when its feature is touched.
+- Acceptance runs only against the Test account. Never use a Telegram connector attached to your own session (e.g. `mcp__Telegram__*`) to check a feature: it is the maintainer's real Account.
 
 ## Agent skills
 
