@@ -69,6 +69,29 @@ impl Terms {
         poll: Duration::from_secs(15),
     };
 
+    /// [`Terms::REAL`], waiting `TG_ACCEPT_LEASE_WAIT_MINUTES` for another
+    /// run instead of 10 minutes (CI waits longer: its runs queue on the lease).
+    pub fn real() -> Result<Terms> {
+        Self::real_with(
+            std::env::var("TG_ACCEPT_LEASE_WAIT_MINUTES")
+                .ok()
+                .as_deref(),
+        )
+    }
+
+    fn real_with(wait_minutes: Option<&str>) -> Result<Terms> {
+        let mut terms = Terms::REAL;
+        if let Some(minutes) = wait_minutes.map(str::trim).filter(|m| !m.is_empty()) {
+            let minutes: u64 = minutes.parse().map_err(|_| {
+                anyhow::anyhow!(
+                    "TG_ACCEPT_LEASE_WAIT_MINUTES must be a number of minutes, not {minutes:?}"
+                )
+            })?;
+            terms.wait = Duration::from_secs(minutes * 60);
+        }
+        Ok(terms)
+    }
+
     /// When to renew: a third of the way through.
     pub fn renew_every(&self) -> Duration {
         self.ttl / 3
@@ -306,6 +329,23 @@ mod tests {
         let err = held.release().await.unwrap_err();
         assert!(crate::blocked::find(&err).is_some(), "{err:#}");
         assert_eq!(driver.0.lock().unwrap().0, 2, "no retry after the flood");
+    }
+
+    #[test]
+    fn the_wait_for_another_run_can_be_set() {
+        assert_eq!(
+            Terms::real_with(None).unwrap().wait,
+            Duration::from_secs(600)
+        );
+        assert_eq!(
+            Terms::real_with(Some("")).unwrap().wait,
+            Duration::from_secs(600)
+        );
+        assert_eq!(
+            Terms::real_with(Some("60")).unwrap().wait,
+            Duration::from_secs(3600)
+        );
+        assert!(Terms::real_with(Some("an hour")).is_err());
     }
 
     #[test]

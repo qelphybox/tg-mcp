@@ -126,7 +126,7 @@ pub async fn start(config: &AcceptConfig, sut: &ServerUnderTest) -> Result<Arc<W
         cloud_password: Some(Zeroizing::new(config.cloud_password.to_string())),
         poll_every: Duration::from_millis(1500),
         login_timeout: Duration::from_secs(90),
-        lease: crate::lease::Terms::REAL,
+        lease: crate::lease::Terms::real()?,
         observed: files.map(|f| Observed {
             log: LogSource::File(f.log),
             db: f.db,
@@ -406,7 +406,7 @@ pub async fn fixtures(config: &AcceptConfig) -> Result<Vec<String>> {
         );
     }
     let run_id = crate::run::new_run_id();
-    let held = crate::lease::take(driver.clone(), &run_id, crate::lease::Terms::REAL).await?;
+    let held = crate::lease::take(driver.clone(), &run_id, crate::lease::Terms::real()?).await?;
     let done = crate::fixtures::ensure(&driver, &peer).await;
     let released = held.release().await;
     let done = done?;

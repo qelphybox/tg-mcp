@@ -27,7 +27,7 @@ Pick by where you run:
 Done when the run ends in one of its three outcomes:
 
 - **PASS**: go on.
-- **FAIL**: a bug in the feature or the scenario; fix it, back to step 2. Two failures are no bug: an interlock (a login that isn't the Test account: the setup is wrong, tell the maintainer) and a lease held by another run (wait for it, then run again).
+- **FAIL**: a bug in the feature or the scenario; fix it, back to step 2. Two failures are no bug: an interlock (a login that isn't the Test account: the setup is wrong, tell the maintainer) and a lease held by another run past the wait (other runs hold the Test account: run again later).
 - **BLOCKED**: Telegram limited the Test account (`FLOOD_WAIT`, a freeze, a refused login). It says nothing about the code: report the reason and the wait to the maintainer, change nothing, and run again only after the wait.
 
 ## 4. Commit and open the PR

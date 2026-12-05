@@ -126,12 +126,12 @@ jobs:
     if: vars.ACCEPTANCE_SMOKE == 'on' && (inputs.command || 'deploy') == 'deploy'
     runs-on: ubuntu-latest
     environment: acceptance
-    concurrency:
-      group: acceptance
-      cancel-in-progress: false
-    timeout-minutes: 30
+    # Queues on the Test account's lease, like the acceptance workflow, rather
+    # than a concurrency group that would cancel a waiting run.
+    timeout-minutes: 120
     env:
       CARGO_TERM_COLOR: never
+      TG_ACCEPT_LEASE_WAIT_MINUTES: "75"
       TG_ACCEPT_API_ID: ${{ secrets.TG_ACCEPT_API_ID }}
       TG_ACCEPT_API_HASH: ${{ secrets.TG_ACCEPT_API_HASH }}
       TG_ACCEPT_ACCOUNT_ID: ${{ secrets.TG_ACCEPT_ACCOUNT_ID }}

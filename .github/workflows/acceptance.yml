@@ -31,12 +31,13 @@ jobs:
     # The Test account's and the Peer's logins live only in this environment;
     # a fork's PR gets none of them.
     environment: acceptance
-    concurrency:
-      group: acceptance
-      cancel-in-progress: false
-    timeout-minutes: 60
+    # No concurrency group: GitHub keeps one pending run per group and cancels
+    # the one before it, which would drop runs of parallel PRs. Runs queue on
+    # the Test account's lease instead (cargo accept waits for it).
+    timeout-minutes: 120
     env:
       CARGO_TERM_COLOR: never
+      TG_ACCEPT_LEASE_WAIT_MINUTES: "75"
       TG_ACCEPT_API_ID: ${{ secrets.TG_ACCEPT_API_ID }}
       TG_ACCEPT_API_HASH: ${{ secrets.TG_ACCEPT_API_HASH }}
       TG_ACCEPT_ACCOUNT_ID: ${{ secrets.TG_ACCEPT_ACCOUNT_ID }}
