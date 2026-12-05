@@ -136,3 +136,15 @@ pub fn stops_everything(err: &anyhow::Error) -> bool {
             .chain()
             .any(|c| c.downcast_ref::<crate::run::Interlock>().is_some())
 }
+
+/// The server's log so far (colours stripped), when the harness started the
+/// server; `None` against a server elsewhere (`--target`).
+pub fn server_log(run: &crate::run::Run) -> Result<Option<String>> {
+    let Some(observed) = &run.world.observed else {
+        return Ok(None);
+    };
+    let bytes = observed.log.read()?;
+    Ok(Some(
+        String::from_utf8_lossy(&crate::invariants::strip_ansi(&bytes)).into_owned(),
+    ))
+}

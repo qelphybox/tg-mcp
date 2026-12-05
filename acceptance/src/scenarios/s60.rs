@@ -64,7 +64,7 @@ async fn s60(run: &mut Run) -> Result<()> {
     );
     whoami(&first).await?;
     run.passed(format!(
-        "POST /forget → the QR login (Cloud password typed) → \"Delete all?\", {n} connections, the app by name; nothing deleted yet"
+        "POST /forget → the QR login (Cloud password typed; its page's footer links Delete my data) → \"Delete all?\", {n} connections, the app by name; nothing deleted yet"
     ));
 
     // 4. Cancel deletes nothing, and ends the check's own session.
@@ -151,6 +151,27 @@ async fn s60(run: &mut Run) -> Result<()> {
         stranger.status
     );
     run.passed("Delete again: \"Login expired\" (410); a Delete without the login cookie: 403");
+
+    // 7. The server's side: ids and counts.
+    if let Some(log) = super::util::server_log(run)? {
+        let lines: Vec<&str> = log.lines().filter(|l| l.contains("forget:")).collect();
+        let account = format!("account_id={}", run.world.test_account);
+        ensure!(
+            lines
+                .iter()
+                .any(|l| l.contains("forget: cancelled, nothing deleted") && l.contains(&account)),
+            "no \"forget: cancelled\" line with the account id"
+        );
+        ensure!(
+            lines.iter().any(|l| l.contains("forget: grants deleted")
+                && l.contains(&account)
+                && l.contains(&format!("grants={n}"))),
+            "no \"forget: grants deleted\" line with the account id and grants={n}"
+        );
+        run.passed(format!(
+            "the log: \"forget: cancelled, nothing deleted\" and \"forget: grants deleted\" with the account id and grants={n}"
+        ));
+    }
     Ok(())
 }
 
@@ -161,6 +182,13 @@ async fn forget_login(run: &Run) -> Result<(LoginFlow, Page)> {
     ensure!(
         flow.password_typed || run.world.cloud_password.is_none(),
         "the /forget login never asked for the Cloud password"
+    );
+    let login_page = flow.get(&flow.login_path).await?;
+    ensure!(
+        login_page
+            .body
+            .contains(r#"<a href="/forget">Delete my data</a>"#),
+        "the login page's footer doesn't link /forget"
     );
     let review = flow.get(&decide_path(&flow)).await?;
     ensure!(

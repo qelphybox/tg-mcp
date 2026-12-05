@@ -95,5 +95,15 @@ async fn s58(run: &mut Run) -> Result<()> {
     );
     run.open_session(Who::TestAccount, grant).await?;
     run.passed("Consent: no \"without asking me\", \"sent at once\" under the chats, nothing about confirming; Allow sets no cookie");
+
+    // 6. None of the old log lines.
+    if let Some(log) = super::util::server_log(run)? {
+        for old in ["pending send", "auto-send", "auto_send", "confirmation"] {
+            ensure!(!log.contains(old), "the server still logs {old:?}");
+        }
+        run.passed(
+            "the server's log has no \"pending send\", \"auto-send\" or \"confirmation\" line",
+        );
+    }
     Ok(())
 }
