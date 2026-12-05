@@ -15,7 +15,13 @@ pub const PREFIX: &str = "tgmcp-accept · ";
 pub const B: &str = "tgmcp-accept · B";
 pub const FORUM: &str = "tgmcp-accept · forum";
 pub const G: &str = "tgmcp-accept · G";
-pub const WORK: &str = "tgmcp-accept · Work";
+/// The Chat folder: Telegram caps folder titles at 12 characters
+/// (`MESSAGE_TOO_LONG` above that), so it can't carry the full `PREFIX`.
+pub const WORK: &str = "tgmcp Work";
+const _: () = assert!(
+    WORK.len() <= 12,
+    "Telegram caps folder titles at 12 characters"
+);
 /// The forum's Topic besides General.
 pub const RELEASES: &str = "Releases";
 /// The one reaction G allows.
