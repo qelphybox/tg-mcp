@@ -150,6 +150,12 @@ pub trait Driver: Party {
     /// How far the Test account has read `chat`, or its forum `topic`.
     async fn read_state(&self, chat: &str, topic: Option<i32>) -> Result<ReadState>;
 
+    /// Shows the Test account online (`account.updateStatus`), as an open
+    /// Telegram app does. Returns false where the world can't.
+    async fn go_online(&self) -> Result<bool> {
+        Ok(false)
+    }
+
     /// Sets which reactions `chat` (a group the Test account administers)
     /// allows: only `only`, or none. Returns false where the world can't.
     async fn allow_reactions(&self, chat: &str, only: Option<&str>) -> Result<bool> {

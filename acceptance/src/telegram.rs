@@ -709,6 +709,14 @@ impl Driver for TgClient {
         }
     }
 
+    async fn go_online(&self) -> Result<bool> {
+        self.client
+            .invoke(&tl::functions::account::UpdateStatus { offline: false })
+            .await
+            .map_err(|e| telegram(e, "account.updateStatus"))?;
+        Ok(true)
+    }
+
     async fn allow_reactions(&self, chat: &str, only: Option<&str>) -> Result<bool> {
         let available_reactions = match only {
             Some(emoji) => tl::enums::ChatReactions::Some(tl::types::ChatReactionsSome {
