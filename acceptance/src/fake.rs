@@ -34,7 +34,10 @@ use zeroize::Zeroizing;
 use crate::{
     fixtures,
     invariants::{LogSource, Observed},
-    world::{Driver, EntityKind, Party, Peer, SeenDraft, SeenEntity, Server, World},
+    world::{
+        Driver, EntityKind, Party, Peer, PeerPlace, ReadState, SeenDraft, SeenEntity, SeenMessage,
+        Server, World,
+    },
 };
 use tg_mcp::tg::markdown::EntityKind as Markdown;
 
@@ -275,7 +278,10 @@ impl FakeWorldBuilder {
             accepted: accepted.clone(),
             accepts: true,
         });
-        let login = Arc::new(GatedLogin { accepted });
+        let login = Arc::new(GatedLogin {
+            accepted,
+            connector: connector.clone(),
+        });
         let (server, keep, observed) = serve(login, connector.clone()).await?;
         Ok(FakeWorld {
             world: Arc::new(World {
@@ -430,6 +436,8 @@ type Accepted = Arc<Mutex<HashMap<String, FakeLogin>>>;
 /// then logs in as that party, as Telegram does.
 struct GatedLogin {
     accepted: Accepted,
+    /// A finished login is a new session: alive, whatever was logged out before.
+    connector: FakeConnector,
 }
 
 #[async_trait]
@@ -441,6 +449,7 @@ impl Login for GatedLogin {
             token: URL_SAFE_NO_PAD.encode(token),
             inner: None,
             accepted: self.accepted.clone(),
+            connector: self.connector.clone(),
         }))
     }
 }
@@ -450,6 +459,7 @@ struct GatedAttempt {
     /// The login of whoever accepted the QR, once someone did.
     inner: Option<Box<dyn LoginAttempt>>,
     accepted: Accepted,
+    connector: FakeConnector,
 }
 
 #[async_trait]
@@ -467,14 +477,20 @@ impl LoginAttempt for GatedAttempt {
             inner.poll().await?;
             self.inner = Some(inner);
         }
-        self.inner.as_mut().expect("set above").poll().await
+        let state = self.inner.as_mut().expect("set above").poll().await?;
+        if let LoginState::LoggedIn(logged_in) = &state {
+            self.connector.new_session(logged_in.account.id);
+        }
+        Ok(state)
     }
 
     async fn submit_password(&mut self, password: Zeroizing<String>) -> Result<LoggedIn, TgError> {
-        match self.inner.as_mut() {
-            Some(inner) => inner.submit_password(password).await,
-            None => Err(TgError::Upstream("not waiting for a cloud password".into())),
-        }
+        let logged_in = match self.inner.as_mut() {
+            Some(inner) => inner.submit_password(password).await?,
+            None => return Err(TgError::Upstream("not waiting for a cloud password".into())),
+        };
+        self.connector.new_session(logged_in.account.id);
+        Ok(logged_in)
     }
 }
 
@@ -522,26 +538,7 @@ impl Driver for FakeParty {
             .into_iter()
             .find(|d| d.chat == chat && d.topic == topic);
         Ok(found.map(|d| {
-            let mut entities: Vec<SeenEntity> = d
-                .text
-                .entities
-                .iter()
-                .map(|e| {
-                    let (kind, url) = match &e.kind {
-                        Markdown::Bold => (EntityKind::Bold, None),
-                        Markdown::Italic => (EntityKind::Italic, None),
-                        Markdown::Code => (EntityKind::Code, None),
-                        Markdown::Pre { .. } => (EntityKind::Pre, None),
-                        Markdown::TextUrl { url } => (EntityKind::TextUrl, Some(url.clone())),
-                    };
-                    SeenEntity {
-                        kind,
-                        offset: e.offset as usize,
-                        length: e.length as usize,
-                        url,
-                    }
-                })
-                .collect();
+            let mut entities = seen_entities(&d.text);
             if self.misses_bold
                 && let Some(i) = entities.iter().position(|e| e.kind == EntityKind::Bold)
             {
@@ -558,6 +555,50 @@ impl Driver for FakeParty {
     async fn delete_message(&self, _chat: &str, _id: i64) -> Result<()> {
         // The fake Telegram keeps what was sent as its record; nothing to undo.
         Ok(())
+    }
+
+    /// Only what the Test account sent at run time: the fake's seeded history
+    /// is the server's to read.
+    async fn message(&self, chat: &str, id: i64) -> Result<Option<SeenMessage>> {
+        let chat = parse_chat(chat)?;
+        Ok(self
+            .connector
+            .sent()
+            .of(self.account)
+            .into_iter()
+            .find(|m| m.chat == chat && i64::from(m.id) == id)
+            .map(|m| SeenMessage {
+                entities: seen_entities(&m.text),
+                text: m.text.text,
+                topic: m.topic,
+                reply_to: m.reply_to,
+            }))
+    }
+
+    async fn my_reaction(&self, chat: &str, id: i64) -> Result<Option<String>> {
+        let chat = parse_chat(chat)?;
+        let id = i32::try_from(id)?;
+        Ok(self.connector.reactions().on(self.account, chat, id))
+    }
+
+    /// The last `mark_read` of the chat (or Topic); "up to the latest" reads
+    /// as `i32::MAX`, the fake having no newest message to name. The fake
+    /// keeps no unread badge.
+    async fn read_state(&self, chat: &str, topic: Option<i32>) -> Result<ReadState> {
+        let chat = parse_chat(chat)?;
+        let up_to = self
+            .connector
+            .reads()
+            .of(self.account)
+            .into_iter()
+            .rev()
+            .find(|r| r.chat == chat && r.topic.unwrap_or(1) == topic.unwrap_or(1))
+            .map(|r| r.up_to.unwrap_or(i32::MAX))
+            .unwrap_or(0);
+        Ok(ReadState {
+            up_to,
+            unread: None,
+        })
     }
 
     async fn server_sessions_since(&self, _since: i64) -> Result<usize> {
@@ -612,6 +653,48 @@ impl Peer for FakeParty {
             .iter()
             .any(|m| m.chat == peer && m.text.text == text))
     }
+
+    async fn post(
+        &self,
+        _test_account: i64,
+        _place: PeerPlace,
+        _text: &str,
+    ) -> Result<Option<i32>> {
+        Ok(None)
+    }
+
+    async fn delete_posts(&self, _: i64, _: PeerPlace, _ids: &[i32]) -> Result<()> {
+        Ok(())
+    }
+
+    async fn read_by_test_account(
+        &self,
+        _test_account: i64,
+    ) -> Result<Option<crate::world::OutboxRead>> {
+        Ok(None)
+    }
+}
+
+/// The fake's formatting entities as the harness compares them.
+fn seen_entities(text: &tg_mcp::tg::markdown::FormattedText) -> Vec<SeenEntity> {
+    text.entities
+        .iter()
+        .map(|e| {
+            let (kind, url) = match &e.kind {
+                Markdown::Bold => (EntityKind::Bold, None),
+                Markdown::Italic => (EntityKind::Italic, None),
+                Markdown::Code => (EntityKind::Code, None),
+                Markdown::Pre { .. } => (EntityKind::Pre, None),
+                Markdown::TextUrl { url } => (EntityKind::TextUrl, Some(url.clone())),
+            };
+            SeenEntity {
+                kind,
+                offset: e.offset as usize,
+                length: e.length as usize,
+                url,
+            }
+        })
+        .collect()
 }
 
 /// A chat id as the server issues it, as the fake Telegram names it.

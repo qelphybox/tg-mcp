@@ -314,6 +314,18 @@ mod tests {
         async fn server_sessions_since(&self, _: i64) -> Result<usize> {
             Ok(0)
         }
+        async fn message(&self, _: &str, _: i64) -> Result<Option<crate::world::SeenMessage>> {
+            Ok(None)
+        }
+        async fn my_reaction(&self, _: &str, _: i64) -> Result<Option<String>> {
+            Ok(None)
+        }
+        async fn read_state(&self, _: &str, _: Option<i32>) -> Result<crate::world::ReadState> {
+            Ok(crate::world::ReadState {
+                up_to: 0,
+                unread: None,
+            })
+        }
     }
 
     #[tokio::test]
