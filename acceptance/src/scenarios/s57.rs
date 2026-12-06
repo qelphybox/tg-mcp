@@ -230,11 +230,20 @@ async fn s57(run: &mut Run, undo: &mut Undo) -> Result<()> {
     run.passed("B, outside the Send allow-list: react and mark_read refused, B unchanged");
 
     // 8. mark_read moves A's read marker as far as asked.
-    for word in ["one", "two", "three"] {
-        post(run, undo, PeerPlace::A, &format!("§57 {word}")).await?;
+    const WORDS: [&str; 3] = ["§57 one", "§57 two", "§57 three"];
+    let mut posted = false;
+    for word in WORDS {
+        posted |= post(run, undo, PeerPlace::A, word).await?.is_some();
     }
-    let mut xs = messages_from(&session, &a, peer_account, None, 3).await?;
-    xs.reverse();
+    let xs = if posted {
+        // The Test account sees the Peer's messages a moment after they are
+        // sent: wait for exactly these three, never older ones.
+        seen_in_a(run, &session, &a, &WORDS).await?
+    } else {
+        let mut xs = messages_from(&session, &a, peer_account, None, 3).await?;
+        xs.reverse();
+        xs
+    };
     let (x1, x3) = (xs[0], *xs.last().context("no message from the Peer")?);
     let before = run.world.driver.read_state(&a, None).await?;
     ensure!(
@@ -404,6 +413,39 @@ async fn post(run: &Run, undo: &mut Undo, place: PeerPlace, text: &str) -> Resul
 }
 
 /// Whether the Peer sees all its messages in A read, within ~5 s.
+/// The ids (oldest first) of this run's messages in A starting with each of
+/// `starts`, once the server sees all of them (up to ~10 s).
+async fn seen_in_a(run: &Run, session: &McpSession, a: &str, starts: &[&str]) -> Result<Vec<i64>> {
+    let mut found = Vec::new();
+    for _ in 0..10 {
+        let page = session
+            .call("get_messages", json!({ "chat_id": a, "limit": 20 }))
+            .await?;
+        let messages: Vec<Value> = page["messages"].as_array().cloned().unwrap_or_default();
+        found = starts
+            .iter()
+            .filter_map(|start| {
+                messages.iter().find_map(|m| {
+                    let text = m["text"].as_str()?;
+                    (text.starts_with(start) && crate::run::is_from_run(text, &run.run_id))
+                        .then(|| m["id"].as_i64())
+                        .flatten()
+                })
+            })
+            .collect();
+        if found.len() == starts.len() {
+            found.sort_unstable();
+            return Ok(found);
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    anyhow::bail!(
+        "the server sees {} of the Peer's {} messages in A after 10 s",
+        found.len(),
+        starts.len()
+    )
+}
+
 /// The Peer's view of A once it shows everything read, or its last view
 /// after ~15 s.
 async fn peer_sees_read(run: &Run, test_account: i64) -> Result<Option<OutboxRead>> {
