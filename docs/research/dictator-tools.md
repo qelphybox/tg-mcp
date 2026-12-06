@@ -405,3 +405,30 @@ Every action is sorted into one bucket. `rule` is Dictator's default (`allow` ru
 |---|---|---|---|
 | `batch` | chats | allow | clients call tools in parallel |
 | `recognize_text` | chats | allow | get_media `view` gives the model the image |
+
+## Against the issue tracker (2026-12-06)
+
+Which candidates (READ, WRITE, ORG, ASK) an open issue already covers, and which none does.
+
+### Covered
+
+- #93 (organize): `mark_unread`, `mute_chat`, `archive_chat`, `pin_chat`, `create_folder`, `edit_folder`, `delete_folder`, `reorder_folders`, `name_saved_tag`.
+- #94 (more writes): `edit_message`, `delete_messages`, `pin_message`, `send_poll`, `vote_poll`, `send_file`; mark mentions and reactions read.
+- #95 (scheduled): `scheduled_messages`, `manage_scheduled`.
+- #96 (stories): `list_stories`, `read_stories`, `story_archive`, `story_viewers`.
+- #97 (read gaps): `unread_mentions`, `read_receipts`, `reaction_list`, `search_public`, `search_posts`, `similar_channels`, `admin_log`, `chat_stats`, `message_stats`, `audience_stats`, `public_shares`, `profile_photo`, `contact_birthdays`; `resolve_link` for usernames only.
+
+### In no issue
+
+- Reads worth a parameter or a field: `saved_tags` (#93 renames tags nobody can read), `notification_settings` and `notification_exceptions` (the read side of #93's mute), `message_counts` (`messages.getSearchCounters`), `member_info` (`channels.getParticipant`), `bot_commands`, `post_author`, `unread_count` and `muted_chats` (`list_chats`), `resolve_link` for invite and message links (`messages.checkChatInvite`, `t.me/c/…`), `similar_bots`, `recent_calls`.
+- Reads that need research first: `news_feed`, `search_news` (Telegram's News tab: which TL layer, and whether grammers has it).
+- Writes next to #94: `close_poll`, `poll_option`, `unpin_all`; lower value: `send_location`, `share_live_location`, `send_sticker`, `send_custom_emoji`, `send_dice`, `send_checklist`, `update_checklist`.
+- Organizing next to #93: `mark_all_read`, `folder_tags`, `hide_stories` (with #96); account-wide defaults (`set_notifications`, `set_reaction_notifications`, `archive_settings`) are borderline account-level; lower value: the sticker and GIF library, `set_chat_theme`, `set_chat_wallpaper`, `dismiss_chat_bar`, `chat_translation`.
+- Low value reads: boosts and giveaways, `voice_chat`, `inactive_chats`, sticker sets, themes, wallpapers, `folder_links`, `collectible_info`, `premium_limits`, `live_locations`, `search_stories`.
+- Every ASK action. Some contradict a recorded decision: `poll_voters` (#62: who voted is never fetched), `react_story` / `reply_story` / `delete_story` (#96 open question 2), `clear_history` / `auto_delete` (#94 open question 2 on irreversible deletes). The rest were never weighed: the Account's security surface (`active_sessions`, `web_sessions`, `account_checkup`, `privacy_settings`), Stars and gifts, Business reads, admin reads of the Account's groups (`removed_members`, `join_requests`, `invite_links`, `invite_link_joins`, `suggested_posts`; `admin_log` is already in #97, so one decision should cover them all), `report`, and `chat_settings` (its notification part is #93, the rest is group administration).
+
+### Tracker hygiene found on the way
+
+- `.out-of-scope/scheduled-messages.md` and `.out-of-scope/stories.md` are still on `main`, though #95 and #96 say they were removed.
+- ADR-0010 is not on `main` yet (#149 links it on another branch), while #93–#97's open questions still speak of the `send` / `organize` Scopes, the Send allow-list and map #81 (closed as not planned). They need re-triage on `write` once #149 lands.
+- #93–#99 are all `needs-triage`: none is ready for an agent.
