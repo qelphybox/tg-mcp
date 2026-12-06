@@ -17,7 +17,7 @@ use super::util::{latest, messages_from, newest_in_topic, refused, stops_everyth
 use crate::{
     fixtures::{Fixtures, G_REACTION},
     run::{McpSession, Run, Scenario},
-    world::{PeerPlace, Who},
+    world::{OutboxRead, PeerPlace, Who},
 };
 
 pub const SCENARIO: Scenario = Scenario {
@@ -274,8 +274,13 @@ async fn s57(run: &mut Run, undo: &mut Undo) -> Result<()> {
     );
     let again = session.call("mark_read", json!({ "chat_id": a })).await?;
     ensure!(again == answer, "mark_read again answered {again}");
-    if let Some(read) = peer_sees_read(run, test_account).await? {
-        ensure!(read, "the Peer doesn't see its messages in A read");
+    if let Some(seen) = peer_sees_read(run, test_account).await? {
+        ensure!(
+            seen.all_read(),
+            "the Peer sees its messages in A read up to its {}, its newest being {}",
+            seen.read_up_to,
+            seen.newest
+        );
     }
     run.passed("mark_read A up_to X1 reads exactly that far; without up_to up to the latest, badge gone, the Peer sees them read; again answers the same");
 
@@ -399,19 +404,18 @@ async fn post(run: &Run, undo: &mut Undo, place: PeerPlace, text: &str) -> Resul
 }
 
 /// Whether the Peer sees all its messages in A read, within ~5 s.
-async fn peer_sees_read(run: &Run, test_account: i64) -> Result<Option<bool>> {
-    for _ in 0..10 {
-        match run
-            .world
-            .peer
-            .all_read_by_test_account(test_account)
-            .await?
-        {
-            Some(false) => tokio::time::sleep(Duration::from_millis(500)).await,
-            other => return Ok(other),
+/// The Peer's view of A once it shows everything read, or its last view
+/// after ~15 s.
+async fn peer_sees_read(run: &Run, test_account: i64) -> Result<Option<OutboxRead>> {
+    let mut seen = None;
+    for _ in 0..30 {
+        seen = run.world.peer.read_by_test_account(test_account).await?;
+        match seen {
+            Some(s) if !s.all_read() => tokio::time::sleep(Duration::from_millis(500)).await,
+            _ => break,
         }
     }
-    Ok(Some(false))
+    Ok(seen)
 }
 
 /// Undoes what the run changed; returns what didn't work.

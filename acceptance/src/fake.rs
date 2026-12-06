@@ -667,7 +667,10 @@ impl Peer for FakeParty {
         Ok(())
     }
 
-    async fn all_read_by_test_account(&self, _test_account: i64) -> Result<Option<bool>> {
+    async fn read_by_test_account(
+        &self,
+        _test_account: i64,
+    ) -> Result<Option<crate::world::OutboxRead>> {
         Ok(None)
     }
 }

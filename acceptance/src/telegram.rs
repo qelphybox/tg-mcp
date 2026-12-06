@@ -21,7 +21,8 @@ use crate::{
     blocked,
     config::{self, App},
     world::{
-        Driver, EntityKind, Party, Peer, PeerPlace, ReadState, SeenDraft, SeenEntity, SeenMessage,
+        Driver, EntityKind, OutboxRead, Party, Peer, PeerPlace, ReadState, SeenDraft, SeenEntity,
+        SeenMessage,
     },
 };
 
@@ -776,10 +777,10 @@ impl Peer for TgClient {
         self.delete(&peer, ids.to_vec()).await
     }
 
-    async fn all_read_by_test_account(&self, test_account: i64) -> Result<Option<bool>> {
+    async fn read_by_test_account(&self, test_account: i64) -> Result<Option<OutboxRead>> {
         let peer = self.test_account_peer(test_account).await?;
-        let read = self.dialog(peer.clone()).await?.read_outbox_max_id;
-        let newest_out = self
+        let read_up_to = self.dialog(peer.clone()).await?.read_outbox_max_id;
+        let newest = self
             .history(peer, 20)
             .await?
             .iter()
@@ -788,7 +789,7 @@ impl Peer for TgClient {
                 _ => None,
             })
             .unwrap_or(0);
-        Ok(Some(read >= newest_out))
+        Ok(Some(OutboxRead { read_up_to, newest }))
     }
 
     async fn received_from_test_account(&self, test_account: i64, text: &str) -> Result<bool> {

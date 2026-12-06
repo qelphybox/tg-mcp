@@ -96,6 +96,21 @@ pub struct ReadState {
     pub unread: Option<i32>,
 }
 
+/// The Peer's view of A: how far its messages are read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutboxRead {
+    /// The Peer's newest message the Test account read (`read_outbox_max_id`).
+    pub read_up_to: i32,
+    /// The Peer's newest message in A.
+    pub newest: i32,
+}
+
+impl OutboxRead {
+    pub fn all_read(&self) -> bool {
+        self.read_up_to >= self.newest
+    }
+}
+
 /// Where the Peer writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PeerPlace {
@@ -172,9 +187,9 @@ pub trait Peer: Party {
     /// gave them) in `place`, for everyone.
     async fn delete_posts(&self, test_account: i64, place: PeerPlace, ids: &[i32]) -> Result<()>;
 
-    /// Whether the Test account has read everything the Peer wrote in A (two
+    /// How far the Test account has read what the Peer wrote in A (two
     /// ticks), or `None` where the world can't tell.
-    async fn all_read_by_test_account(&self, test_account: i64) -> Result<Option<bool>>;
+    async fn read_by_test_account(&self, test_account: i64) -> Result<Option<OutboxRead>>;
 }
 
 /// Who logs in through the Login flow.
