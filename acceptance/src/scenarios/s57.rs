@@ -286,9 +286,10 @@ async fn s57(run: &mut Run, undo: &mut Undo) -> Result<()> {
     if let Some(seen) = peer_sees_read(run, test_account).await? {
         ensure!(
             seen.all_read(),
-            "the Peer sees its messages in A read up to its {}, its newest being {}",
+            "the Peer sees its messages in A read up to its {}, its newest being {} (getOutboxReadDate: {})",
             seen.read_up_to,
-            seen.newest
+            seen.newest,
+            seen.newest_read_date
         );
     }
     run.passed("mark_read A up_to X1 reads exactly that far; without up_to up to the latest, badge gone, the Peer sees them read; again answers the same");
@@ -452,7 +453,7 @@ async fn peer_sees_read(run: &Run, test_account: i64) -> Result<Option<OutboxRea
     let mut seen = None;
     for _ in 0..30 {
         seen = run.world.peer.read_by_test_account(test_account).await?;
-        match seen {
+        match &seen {
             Some(s) if !s.all_read() => tokio::time::sleep(Duration::from_millis(500)).await,
             _ => break,
         }

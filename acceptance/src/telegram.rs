@@ -781,7 +781,7 @@ impl Peer for TgClient {
         let peer = self.test_account_peer(test_account).await?;
         let read_up_to = self.dialog(peer.clone()).await?.read_outbox_max_id;
         let newest = self
-            .history(peer, 20)
+            .history(peer.clone(), 20)
             .await?
             .iter()
             .find_map(|m| match m {
@@ -789,7 +789,23 @@ impl Peer for TgClient {
                 _ => None,
             })
             .unwrap_or(0);
-        Ok(Some(OutboxRead { read_up_to, newest }))
+        let newest_read_date = match self
+            .client
+            .invoke(&tl::functions::messages::GetOutboxReadDate {
+                peer,
+                msg_id: newest,
+            })
+            .await
+        {
+            Ok(_) => "read".to_string(),
+            Err(InvocationError::Rpc(rpc)) => rpc.name,
+            Err(e) => format!("{e}"),
+        };
+        Ok(Some(OutboxRead {
+            read_up_to,
+            newest,
+            newest_read_date,
+        }))
     }
 
     async fn received_from_test_account(&self, test_account: i64, text: &str) -> Result<bool> {

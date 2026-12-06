@@ -97,12 +97,15 @@ pub struct ReadState {
 }
 
 /// The Peer's view of A: how far its messages are read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutboxRead {
     /// The Peer's newest message the Test account read (`read_outbox_max_id`).
     pub read_up_to: i32,
     /// The Peer's newest message in A.
     pub newest: i32,
+    /// What Telegram says of the newest one's read date, for a failure's
+    /// message: `read`, or the RPC error it answers.
+    pub newest_read_date: String,
 }
 
 impl OutboxRead {
