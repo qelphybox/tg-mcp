@@ -1,6 +1,6 @@
 # tg-mcp
 
-A public remote MCP server that gives AI clients read access to a user's personal Telegram account, and the writes its Grant's Scopes allow, onboarded with a URL and a QR login.
+A public remote MCP server that gives AI clients read access to a user's personal Telegram account, and writes when its Grant has the `write` Scope, onboarded with a URL and a QR login.
 
 ## Identity and access
 
@@ -17,7 +17,7 @@ The serialized grammers/MTProto state (auth key, DC, peer data) that lets the se
 _Avoid_: session (unqualified), login
 
 **Session key**:
-The random per-Grant symmetric key that encrypts the Telegram session (and, with `send`, the Send allow-list). Never stored in plaintext; recoverable only from a Token.
+The random per-Grant symmetric key that encrypts the Telegram session. Never stored in plaintext; recoverable only from a Token.
 _Avoid_: master key, secret
 
 **Token**:
@@ -53,17 +53,13 @@ The Telegram app compiled into official images from CI secrets (ADR-0007): a sep
 _Avoid_: default app, shared credentials
 
 **Consent**:
-The screen where the user chooses the Grant's Scopes (and, with `send`, its Send allow-list) before a Grant is created.
+The screen where the user chooses the Grant's Scopes before a Grant is created: read only, or read and write. Writing is never chosen in advance, whatever the client asked for.
 
 ## Writing on the Account's behalf
 
 **Scope**:
-A kind of access a Grant has: `read` (always), `draft`, `send`, `organize`. Asked for by the client (`scope` on `/authorize`, pre-checking those boxes), chosen by the user on the Consent screen and stored with the Grant; changing Scopes means a new Grant. A tool needs exactly one Scope and is neither listed nor callable without it. Grants from before Scopes have `read` only.
-_Avoid_: permission, role, right
-
-**Send allow-list**:
-The Chats a Grant with the `send` Scope may send to, react in or mark as read, chosen on the Consent screen from the Account's existing dialogs: Chat folders that are explicit lists (read into their Chats there and then), the 100 most recent Chats, and its own Chats found by name. Never empty; sealed with the Session key, so only a Token opens it. Nothing outside it can be written to, and changing it means a new Grant. Writes into it go out at once: whether a human approves each one is the MCP client's business (ADR-0008).
-_Avoid_: whitelist, allowed chats
+A kind of access a Grant has: `read` (always) and `write` (ADR-0010). `write` covers every tool that isn't read-only, in any Chat the Account already has a dialog with, within the Writes budget, the Send cap and the never-list. Chosen by the user on the Consent screen and stored with the Grant; changing Scopes means a new Grant. A tool is neither listed nor callable without its Scope. Grants stored with the earlier `draft`, `send` or `organize` are read-only.
+_Avoid_: permission, role, right, mode, allow-list
 
 **Writes budget**:
 How many writes (Drafts, sent messages, reactions, marking as read) an Account may make in any 10 minutes, 20 by default, on top of the request budget every call to Telegram shares. A write over it fails at once with the wait; it never waits or queues.

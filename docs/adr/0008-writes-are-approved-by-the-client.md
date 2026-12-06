@@ -1,5 +1,7 @@
 # Writes are approved by the client: no confirmation page
 
+> The Send allow-list this ADR still relied on is superseded by ADR-0010: `write` reaches any Chat the Account has a dialog with. Writes are still approved by the client.
+
 Supersedes the confirmation part of ADR-0005: the confirmation page, the Confirmation cookie, URL elicitation and the per-Grant Auto-send opt-out. tg-mcp is an MCP server: once the user grants a write Scope at Consent, `send_message` sends at once, and whether a human approves each call is the MCP client's business (its permission prompts, auto-approve settings, classifiers), not ours. The page sent the user to a browser for every message, worked only in the browser that gave Consent, and on a phone could only turn the message into a Draft: it got in the way more than it protected. Authority is granted once, as rules at Consent, and those rules stay enforced on our server: the Scopes, the Send allow-list (only Chats the Account already has a dialog with), the writes budget, the per-Chat Send cap, `FLOOD_WAIT` honoured and never forwarding (ADR-0005).
 
 ## Considered Options
