@@ -354,12 +354,22 @@ impl Default for Gate {
 impl Gate {
     /// A place among the admitted, or `None` when they are full.
     fn enter(&self) -> Option<Ticket> {
-        self.admitted
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-                (n < 1 + QUEUE_MAX).then_some(n + 1)
-            })
-            .ok()
-            .map(|_| Ticket(self.admitted.clone()))
+        // A compare-and-swap loop: `fetch_update` is deprecated on newer
+        // toolchains and its successor isn't on older ones.
+        let mut n = self.admitted.load(Ordering::Acquire);
+        loop {
+            // One running and QUEUE_MAX waiting are in already.
+            if n > QUEUE_MAX {
+                return None;
+            }
+            match self
+                .admitted
+                .compare_exchange_weak(n, n + 1, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => return Some(Ticket(self.admitted.clone())),
+                Err(now) => n = now,
+            }
+        }
     }
 
     /// This one's turn to run, once the one before is done.
