@@ -42,8 +42,10 @@ services:
       # (two hops, so the right-most entry may be a proxy, not the client); and
       # Render's own rate-limit example keys on the left-most entry, which the
       # client controls. With it off, the per-IP limits of the OAuth endpoints
-      # see Render's proxy, not the client, so all clients share its bucket:
-      # fine for a personal instance, and no client can pick its own address.
+      # count Render's proxy addresses, not clients: measured on a live service
+      # (2026-12-07), about 4 of them, so the limits hold for all clients
+      # together at about 4x their per-IP value. Fine for a personal instance,
+      # and no client can pick its own bucket with a forged header.
       #
       # Your own Telegram app (optional): add TG_MCP_API_ID and TG_MCP_API_HASH
       # under the service's Environment in the Render Dashboard. They aren't

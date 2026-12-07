@@ -1259,9 +1259,12 @@ Needs a Render account with a payment method (the Blueprint asks for the smalles
 6. **What reaches the app in `X-Forwarded-For`.** `TG_MCP_TRUST_FORWARDED_FOR` is off on Render because Render doesn't document it. Find out what it does, for a later decision:
 
    ```sh
-   for i in 1 2 3 4 5 6; do curl -s -o /dev/null -w '%{http_code} ' -X POST -H "X-Forwarded-For: 203.0.113.$i" -H 'Content-Type: application/json' -d '{"redirect_uris":["http://localhost:9/cb"]}' $U/register; done; echo
-   # expect: 201 201 201 201 201 429 — one bucket whatever the header says (the limit counts Render's proxy)
+   for i in $(seq 1 30); do curl -s -o /dev/null -w '%{http_code} ' -X POST -H "X-Forwarded-For: 203.0.113.$i" -H 'Content-Type: application/json' -d '{"redirect_uris":["http://localhost:9/cb"]}' $U/register; done; echo
+   # expect: about 20 × 201, then 429s. Not 5: Render spreads connections over several proxy
+   # addresses (about 4, each its own bucket of 5), and a forged header never opens a new one
    ```
+
+   Measured on 2026-12-07 (`tg-mcp-7kdm.onrender.com`): 7 requests with forged headers, then 25 without: 23 × `201` before the 429s started.
 
    Then see the header Render actually forwards, with a throwaway echo service: New → Web Service → Existing image `mendhak/http-https-echo:latest`, plan Free, environment `HTTP_PORT=10000`. Once it's live (`E=https://<echo>.onrender.com`):
 
