@@ -375,6 +375,7 @@ async fn serve(
         clients: ClientRegistry::new(pool),
         login,
         connector: Arc::new(connector),
+        stt: None,
     };
     let shutdown = CancellationToken::new();
     let app = tg_mcp::app(&config, deps, shutdown.clone());
@@ -659,6 +660,14 @@ impl Peer for FakeParty {
         _test_account: i64,
         _place: PeerPlace,
         _text: &str,
+    ) -> Result<Option<i32>> {
+        Ok(None)
+    }
+
+    async fn post_clip(
+        &self,
+        _test_account: i64,
+        _clip: crate::world::Clip,
     ) -> Result<Option<i32>> {
         Ok(None)
     }

@@ -4,6 +4,11 @@
 # No emulation: the build stage runs on the builder's own platform and
 # cross-compiles for the target one, with zig (through cargo-zigbuild) as the C
 # compiler (bundled SQLite, mimalloc) and the linker for both targets.
+#
+# The `-stt` image (#59, ADR-0006) is this file with
+# `--build-arg CARGO_FEATURES=stt`: whisper.cpp and libopus compiled in (cmake,
+# zig's C++ for both targets), the same distroless/static final stage. The
+# default build leaves CARGO_FEATURES empty and its stages as they were.
 
 FROM --platform=$BUILDPLATFORM rust:1-slim-bookworm AS build
 ARG TARGETARCH
@@ -19,6 +24,15 @@ RUN set -eu; \
     esac; \
     echo "$triple" > /triple; \
     rustup target add "$triple"
+ARG CARGO_FEATURES=
+# Only the -stt build compiles C++ with cmake (whisper.cpp, libopus). Their
+# Rust bindings come pregenerated (no libclang): both targets are LP64 Linux.
+RUN if [ -n "$CARGO_FEATURES" ]; then \
+      apt-get update \
+      && apt-get install -y --no-install-recommends cmake make \
+      && rm -rf /var/lib/apt/lists/*; \
+    fi
+ENV WHISPER_DONT_GENERATE_BINDINGS=1
 WORKDIR /src
 COPY . .
 # The Built-in app (ADR-0007) comes only as BuildKit secrets, never as ARGs
@@ -43,6 +57,7 @@ RUN --mount=type=cache,id=cargo-registry-$TARGETARCH,target=/usr/local/cargo/reg
       exit 1; \
     fi; \
     cargo zigbuild --release --locked --target "$triple" \
+      ${CARGO_FEATURES:+--features "$CARGO_FEATURES"} \
     && cp "target/$triple/release/tg-mcp" /tg-mcp \
     && mkdir /data-empty
 

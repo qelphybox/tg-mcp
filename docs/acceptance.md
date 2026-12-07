@@ -1237,7 +1237,17 @@ Needs Docker with `buildx`, `gh`, and for steps 4–5 a clone with the deploy va
 
 6. **Health after the switch.** `curl -fsS https://connector.tgmcp.dev/healthz` → `ok`; `curl -fsS https://connector.tgmcp.dev/.well-known/oauth-authorization-server | jq -r .issuer` → `https://connector.tgmcp.dev` (unchanged). The `setup` path (`kamal setup --skip-push --version <sha>`: Docker bootstrap, then the same pull) is read through, not run.
 
-## 74. Deploy to Render: the button makes a working instance with nothing to fill in
+## 74. Server speech-to-text: the `-stt` image transcribes when Telegram won't (#59)
+
+Automated: `cargo accept stt` with `TG_ACCEPT_STT_MODEL` set to a whisper.cpp model (`scripts/stt-model.sh tiny <dir>`); the `acceptance` workflow fetches the tiny model and sets it. The Peer sends the Test account (no Premium) a voice message and a video message of eleven seconds of speech; the scenario checks get_media's description names `transcribed_by` and the server's fallback, that both come back `transcribed_by: "server"` (or Telegram's while the Test account still has trial transcriptions; it fails if neither was the server's) with the words said, and that the server's log has `server transcription done` lines and none of the words. On the fake world, and against an image without the feature, it has nothing to check and says so. The fallback rules, bounds (5 minutes, one at a time and 3 waiting) and the busy answer are covered by `tests/get_media_stt.rs`; real decoding and recognition by CI's `stt` job; the image (both platforms, the model loading, a missing model stopping the start) by CI's `docker-stt` job.
+
+By hand, per release:
+
+1. **The tags.** `for t in X.Y.Z-stt X.Y-stt latest-stt; do docker buildx imagetools inspect ghcr.io/qelphybox/tg-mcp:$t --format '{{json .Manifest.Digest}}'; done` prints one digest three times; `docker buildx imagetools inspect ghcr.io/qelphybox/tg-mcp:X.Y.Z-stt | grep Platform` lists `linux/amd64` and `linux/arm64`. The GitHub Release body names the `-stt` image. `:X.Y.Z` (without `-stt`) is as big as before (§67's smoke test, 25 MB budget).
+2. **A real voice message and video message, without Premium.** Run `ghcr.io/qelphybox/tg-mcp:X.Y.Z-stt` as [docs/stt.md](stt.md) says, with `ggml-base.bin`, and connect an account without Premium whose trial is used up (or that has none). Record a voice message and a video message (in Russian, about a minute each) and ask, in claude.ai or Claude Code, for get_media `transcribe` of each: both answer `transcribed_by: "server"` with roughly what was said. Note the time per call, and the container's peak memory (`docker stats` while it runs), per minute of audio, in #59.
+3. **Nothing on disk, nothing in the log.** During step 2, `docker diff <container>` shows nothing new besides `/data` (the database), and `docker logs <container> | grep -i -e '<a word you said>'` finds nothing; `server transcription done` lines carry `message_id`, `kind`, `bytes`, `audio_s` and `took_ms` only.
+
+## 75. Deploy to Render: the button makes a working instance with nothing to fill in
 
 Needs a Render account with a payment method (the Blueprint asks for the smallest paid plan, `0.5c-512mb`; delete the service afterwards), Claude Code, `curl` and `python3`. Decisions and sources: `render.yaml` comments and `docs/research/render.md`. Locally, `render.yaml` validates against Render's schema and the image run with `PORT=10000 RENDER_EXTERNAL_HOSTNAME=t.onrender.com` answers `/healthz` with issuer `https://t.onrender.com`; everything below needs Render itself.
 

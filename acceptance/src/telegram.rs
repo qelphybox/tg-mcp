@@ -21,8 +21,8 @@ use crate::{
     blocked,
     config::{self, App},
     world::{
-        Driver, EntityKind, OutboxRead, Party, Peer, PeerPlace, ReadState, SeenDraft, SeenEntity,
-        SeenMessage,
+        Clip, Driver, EntityKind, OutboxRead, Party, Peer, PeerPlace, ReadState, SeenDraft,
+        SeenEntity, SeenMessage,
     },
 };
 
@@ -774,6 +774,92 @@ impl Peer for TgClient {
         let (peer, topic) = self.place(test_account, place).await?;
         let id = self.send_text(peer, text, topic).await?;
         id.context("Telegram's answer to the Peer's message names no message id")
+            .map(Some)
+    }
+
+    async fn post_clip(&self, test_account: i64, clip: Clip) -> Result<Option<i32>> {
+        let peer = self.test_account_peer(test_account).await?;
+        let bytes = clip.bytes();
+        let uploaded = self
+            .client
+            .upload_stream(
+                &mut std::io::Cursor::new(bytes.to_vec()),
+                bytes.len(),
+                clip.file_name().into(),
+            )
+            .await
+            .context("uploading the Peer's clip")?;
+        let (mime_type, attribute) = match clip {
+            Clip::Voice => (
+                "audio/ogg",
+                tl::types::DocumentAttributeAudio {
+                    voice: true,
+                    duration: Clip::DURATION_S,
+                    title: None,
+                    performer: None,
+                    waveform: None,
+                }
+                .into(),
+            ),
+            Clip::Round => (
+                "video/mp4",
+                tl::types::DocumentAttributeVideo {
+                    round_message: true,
+                    supports_streaming: true,
+                    nosound: false,
+                    duration: f64::from(Clip::DURATION_S),
+                    w: 240,
+                    h: 240,
+                    preload_prefix_size: None,
+                    video_start_ts: None,
+                    video_codec: None,
+                }
+                .into(),
+            ),
+        };
+        let random_id = random_id();
+        let updates = self
+            .client
+            .invoke(&tl::functions::messages::SendMedia {
+                silent: true,
+                background: false,
+                clear_draft: false,
+                noforwards: false,
+                update_stickersets_order: false,
+                invert_media: false,
+                allow_paid_floodskip: false,
+                peer,
+                reply_to: None,
+                media: tl::types::InputMediaUploadedDocument {
+                    nosound_video: false,
+                    force_file: false,
+                    spoiler: false,
+                    file: uploaded.raw,
+                    thumb: None,
+                    mime_type: mime_type.into(),
+                    attributes: vec![attribute],
+                    stickers: None,
+                    video_cover: None,
+                    video_timestamp: None,
+                    ttl_seconds: None,
+                }
+                .into(),
+                message: String::new(),
+                random_id,
+                reply_markup: None,
+                entities: None,
+                schedule_date: None,
+                schedule_repeat_period: None,
+                send_as: None,
+                quick_reply_shortcut: None,
+                effect: None,
+                allow_paid_stars: None,
+                suggested_post: None,
+            })
+            .await
+            .map_err(|e| telegram(e, "messages.sendMedia"))?;
+        sent_id(&updates, random_id)
+            .context("Telegram's answer to the Peer's clip names no message id")
             .map(Some)
     }
 

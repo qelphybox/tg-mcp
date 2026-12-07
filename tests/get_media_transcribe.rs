@@ -166,6 +166,7 @@ async fn a_finished_transcription_is_the_text() {
     assert_eq!(answer["mode"], "transcribe");
     assert_eq!(answer["kind"], "voice");
     let heard = &answer["transcribe"];
+    assert_eq!(heard["transcribed_by"], "telegram");
     assert_eq!(heard["status"], "done");
     assert_eq!(heard["text"], VOICE);
     assert_eq!(heard["text_truncated"], false);

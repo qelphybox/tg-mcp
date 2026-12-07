@@ -172,12 +172,21 @@ async fn start_server(config: &AcceptConfig) -> Result<StartedServer> {
     command
         .current_dir(workspace())
         .args(["run", "--quiet", "--package", "tg-mcp", "--bin", "tg-mcp"])
+        .args(
+            config
+                .stt_model
+                .as_ref()
+                .map(|_| ["--features", "stt"])
+                .into_iter()
+                .flatten(),
+        )
         .env("TG_MCP_BIND", format!("127.0.0.1:{port}"))
         .env("TG_MCP_PUBLIC_URL", &base)
         .env("TG_MCP_DB_PATH", &files.db)
         .env("TG_MCP_API_ID", config.app.api_id.to_string())
         .env("TG_MCP_API_HASH", config.app.api_hash.as_str())
         .env_remove("TG_MCP_FAKE_TELEGRAM")
+        .env_remove("TG_MCP_STT_MODEL")
         .env_remove("PORT")
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
@@ -185,6 +194,9 @@ async fn start_server(config: &AcceptConfig) -> Result<StartedServer> {
         .kill_on_drop(true);
     for (key, value) in RAISED_LIMITS {
         command.env(key, value);
+    }
+    if let Some(model) = &config.stt_model {
+        command.env("TG_MCP_STT_MODEL", model);
     }
     let mut child = command
         .spawn()
@@ -266,8 +278,14 @@ fn container_env(config: &AcceptConfig, base: &str) -> Vec<(&'static str, String
         ("TG_MCP_API_HASH", config.app.api_hash.to_string()),
     ];
     env.extend(RAISED_LIMITS.iter().map(|(k, v)| (*k, v.to_string())));
+    if config.stt_model.is_some() {
+        env.push(("TG_MCP_STT_MODEL", CONTAINER_STT_MODEL.to_string()));
+    }
     env
 }
+
+/// Where the container finds [`AcceptConfig::stt_model`], mounted read-only.
+const CONTAINER_STT_MODEL: &str = "/models/stt-model.bin";
 
 fn docker() -> std::process::Command {
     std::process::Command::new("docker")
@@ -354,7 +372,16 @@ async fn start_container(config: &AcceptConfig, image: &str) -> Result<StartedCo
     let name = format!("tgmcp-accept-{}", crate::run::new_run_id());
     let env = container_env(config, &base);
     let keys: Vec<&str> = env.iter().map(|(k, _)| *k).collect();
-    let args = docker_run_args(&name, &image, port, &data, &keys);
+    let mut args = docker_run_args(&name, &image, port, &data, &keys);
+    if let Some(model) = &config.stt_model {
+        let model = std::fs::canonicalize(model)
+            .with_context(|| format!("{}: {}", crate::config::STT_MODEL, model.display()))?;
+        // Before the image, the last argument.
+        args.insert(
+            args.len() - 1,
+            format!("--volume={}:{CONTAINER_STT_MODEL}:ro", model.display()),
+        );
+    }
     let out = docker()
         .args(&args)
         .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
@@ -457,6 +484,7 @@ mod tests {
             cloud_password: Zeroizing::new("p".into()),
             driver_session: Zeroizing::new(Vec::new()),
             peer_session: Zeroizing::new(Vec::new()),
+            stt_model: None,
         };
         let env = container_env(&config, "http://127.0.0.1:1");
         let get = |k: &str| {
@@ -468,5 +496,15 @@ mod tests {
         assert_eq!(get("TG_MCP_PUBLIC_URL"), Some("http://127.0.0.1:1"));
         assert_eq!(get("TG_MCP_ACCOUNT_WRITES_PER_10_MIN"), Some("1000"));
         assert_eq!(get("TG_MCP_FAKE_TELEGRAM"), None);
+        assert_eq!(get("TG_MCP_STT_MODEL"), None);
+        let config = AcceptConfig {
+            stt_model: Some("/somewhere/ggml-tiny.bin".into()),
+            ..config
+        };
+        let env = container_env(&config, "http://127.0.0.1:1");
+        assert!(
+            env.contains(&("TG_MCP_STT_MODEL", CONTAINER_STT_MODEL.into())),
+            "the mounted model, not the host path"
+        );
     }
 }
