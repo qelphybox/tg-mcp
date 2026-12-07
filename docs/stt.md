@@ -6,14 +6,15 @@ It is **off unless you turn it on**, it is **not on the hosted instance** (`conn
 
 ## Turn it on
 
-1. Use the `-stt` image of a release: `ghcr.io/qelphybox/tg-mcp:<version>-stt` (or `latest-stt`), `linux/amd64` and `linux/arm64`. Building it yourself: `docker build --build-arg CARGO_FEATURES=stt .`, or `cargo run --features stt`.
-2. Download a model (not in the image). [`scripts/stt-model.sh`](../scripts/stt-model.sh) fetches one and checks its SHA-256:
+1. Check the CPU: on amd64 the `-stt` image needs x86-64-v3 (AVX2, FMA, F16C: Intel Haswell or AMD Zen, 2013 or later; `grep -o avx2 /proc/cpuinfo | head -1`). Without it, turning speech-to-text on stops the start with a message saying so. arm64 needs nothing beyond its baseline.
+2. Use the `-stt` image of a release: `ghcr.io/qelphybox/tg-mcp:<version>-stt` (or `latest-stt`), `linux/amd64` and `linux/arm64`. Building it yourself: `docker build --build-arg CARGO_FEATURES=stt .`, or `cargo run --features stt`.
+3. Download a model (not in the image). [`scripts/stt-model.sh`](../scripts/stt-model.sh) fetches one and checks its SHA-256:
 
    ```sh
    scripts/stt-model.sh base ./models      # → ./models/ggml-base.bin
    ```
 
-3. Mount it read-only and point `TG_MCP_STT_MODEL` at it:
+4. Mount it read-only and point `TG_MCP_STT_MODEL` at it:
 
    ```sh
    docker run -d -p 127.0.0.1:8080:8080 -v tg-mcp-data:/data \
