@@ -375,6 +375,7 @@ async fn serve(
         clients: ClientRegistry::new(pool),
         login,
         connector: Arc::new(connector),
+        stt: None,
     };
     let shutdown = CancellationToken::new();
     let app = tg_mcp::app(&config, deps, shutdown.clone());
