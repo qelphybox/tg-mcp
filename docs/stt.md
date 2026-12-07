@@ -32,7 +32,7 @@ The startup log says `server speech-to-text on` with the model, whether it is mu
 Bounds:
 
 - **Up to 5 minutes** per message. Longer is an error pointing to `download`, before anything is fetched (and again if the decoded sound turns out longer than the message said).
-- **One transcription at a time per server**, at most 3 more waiting. Beyond that the call is an error saying the server is busy and to retry in 30 s; nothing else waits on it.
+- **One transcription at a time per server**, at most 3 more waiting. Beyond that, or after waiting 60 s for its turn, the call is an error saying the server is busy and to retry in 30 s; nothing else waits on it.
 - Files up to 20 MB.
 
 ## Privacy
@@ -45,13 +45,13 @@ Bounds:
 
 Multilingual models detect the language per message. The `.en` models hear English only: don't use them for other languages.
 
-| Model | File | Peak RSS while transcribing | 11 s of speech on 4 vCPU | Quality |
+| Model | File | 66 s of speech on 4 vCPU | Peak RSS (whole process) | Quality |
 | --- | --- | --- | --- | --- |
-| `tiny` | 75 MB | ~220 MB | ~1.1 s | Rough; fine for clear English, weaker for other languages and noise |
-| `base` | 142 MB | ~350 MB | ~2 s | A sensible default for a small VPS |
-| `small` | 466 MB | ~850 MB (whisper.cpp's own figure) | not measured | Noticeably better for Russian and other languages |
+| `tiny` | 75 MB | ~2.3 s | ~280 MB | Rough; fine for clear English, weaker for other languages and noise |
+| `base` | 142 MB | ~4.4 s | ~385 MB | A sensible default for a small VPS |
+| `small` | 466 MB | not measured | ~850 MB (whisper.cpp's own figure) | Noticeably better for Russian and other languages |
 
-`tiny` and `base` measured on this repository's fixtures (`acceptance/fixtures`, release build, 4 threads); `small` was not measured here. whisper.cpp works in 30-second windows, so a minute of audio costs about twice the figures above, and five minutes about ten times. The server uses up to 4 CPU threads for one transcription and runs one at a time, so a long message keeps up to 4 cores busy for a while; the rest of the server keeps answering.
+`tiny` and `base` measured on a release build with 4 threads, on a minute of this repository's speech fixture (`acceptance/fixtures`, looped). So about 2 s per minute of audio for `tiny` and 4 s for `base`; five minutes, about five times that. The server uses up to 4 CPU threads for one transcription and runs one at a time, so a long message keeps up to 4 cores busy for a while; the rest of the server keeps answering.
 
 Memory: the model is loaded once at startup (its file size, roughly, stays resident); each transcription adds its working buffers (tens of MB for `tiny`, more for bigger models) and the decoded sound (64 KB per second of audio, about 19 MB for five minutes), freed when it ends.
 

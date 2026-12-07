@@ -347,6 +347,36 @@ async fn one_runs_three_wait_and_a_fifth_is_told_to_retry() {
 }
 
 #[tokio::test]
+async fn one_that_waits_too_long_for_its_turn_is_told_to_retry() {
+    let stand_in = StandIn::saying(HEARD);
+    stand_in.hold();
+    let stt = Arc::new(Stt::new(stand_in.clone()).with_queue_wait(Duration::from_millis(300)));
+    let server = start_with_stt(vec![data(FakeTranscribeAccess::NoTrial)], stt.clone()).await;
+    let (_, tokens) = server.login().await;
+    let client = Arc::new(server.mcp(tokens["access_token"].as_str().unwrap()).await);
+    let running = {
+        let client = client.clone();
+        tokio::spawn(async move { transcribe(&client, 1).await })
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while stt.admitted() < 1 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the first admitted");
+    let waited = transcribe(&client, 6).await.unwrap_err();
+    assert!(
+        waited.contains("busy") && waited.contains("retry in 30 s"),
+        "{waited}"
+    );
+    assert_eq!(stt.admitted(), 1, "the one that gave up left its place");
+    stand_in.open();
+    let answer = running.await.unwrap().unwrap();
+    assert_eq!(answer["transcribe"]["transcribed_by"], "server");
+}
+
+#[tokio::test]
 async fn a_recogniser_failure_says_what_to_do_instead() {
     let stand_in = Arc::new(StandIn::default());
     *stand_in.says.lock().unwrap() = Some(Err(SttError::Undecodable("not Ogg".into())));

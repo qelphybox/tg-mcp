@@ -77,7 +77,15 @@ jobs:
             echo "::error::scenario ids are lower-case letters, digits and dashes"; exit 2;; esac
           case "$IMAGE" in *[!a-z0-9./:@_-]*)
             echo "::error::an image reference is lower-case letters, digits and ./:@_-"; exit 2;; esac
-          export TG_ACCEPT_STT_MODEL="$HOME/stt-models/ggml-tiny.bin"
+          # The server's speech-to-text only where the `stt` scenario runs (a full
+          # run, or asked by id), and for an image only an -stt one: every
+          # other run tests the default build.
+          case " $SCENARIOS " in
+            "  " | *" stt "*)
+              case "$IMAGE" in "" | *-stt | *-stt@*)
+                export TG_ACCEPT_STT_MODEL="$HOME/stt-models/ggml-tiny.bin";;
+              esac;;
+          esac
           image_args=()
           if [ -n "$IMAGE" ]; then image_args=(--image "$IMAGE"); fi
           set +e

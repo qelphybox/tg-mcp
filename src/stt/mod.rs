@@ -32,7 +32,7 @@ use std::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -57,6 +57,10 @@ pub const QUEUE_MAX: usize = 3;
 
 /// What a busy answer suggests waiting before calling again.
 pub const BUSY_RETRY_S: u32 = 30;
+
+/// How long a transcription waits for its turn before it gives up as busy:
+/// longer, and the MCP client would likely have given up on the call.
+pub const QUEUE_WAIT: Duration = Duration::from_secs(60);
 
 /// The biggest file fetched for the server to hear: five minutes of a
 /// voice message is well under 1 MB, of a video message a few MB.
@@ -110,6 +114,7 @@ pub trait Recogniser: Send + Sync + 'static {
 pub struct Stt {
     recogniser: Arc<dyn Recogniser>,
     gate: Gate,
+    queue_wait: Duration,
 }
 
 impl fmt::Debug for Stt {
@@ -125,7 +130,14 @@ impl Stt {
         Self {
             recogniser,
             gate: Gate::default(),
+            queue_wait: QUEUE_WAIT,
         }
+    }
+
+    /// Waiting for a turn at most `wait` instead of [`QUEUE_WAIT`].
+    pub fn with_queue_wait(mut self, wait: Duration) -> Self {
+        self.queue_wait = wait;
+        self
     }
 
     /// Transcriptions running, waiting, or fetching their file to wait.
@@ -168,7 +180,11 @@ impl Stt {
         while let Some(part) = download.next_part().await? {
             audio.extend_from_slice(&part);
         }
-        let turn = self.gate.turn().await;
+        let turn = tokio::time::timeout(self.queue_wait, self.gate.turn())
+            .await
+            .map_err(|_| TgError::SttBusy {
+                seconds: BUSY_RETRY_S,
+            })?;
         let started = Instant::now();
         let recogniser = self.recogniser.clone();
         let bytes = audio.len();
@@ -267,6 +283,12 @@ pub async fn transcribe(
 /// than that there is nothing to transcribe, or something else failed):
 /// no Premium and no trial, the week's trial used up (a `FLOOD_WAIT` of
 /// class Transcribe), or too long for a trial.
+///
+/// Falling back on that `FLOOD_WAIT` honours it: `messages.transcribeAudio`
+/// is not asked again (the limiter keeps refusing it until the wait ends);
+/// the server only downloads the file, in method class Files, under that
+/// class's own limits. Telegram being unreachable is not "can't": that error
+/// is the caller's, as for every other tool.
 pub fn telegram_cannot(err: &TgError) -> bool {
     matches!(
         err,
