@@ -556,3 +556,178 @@ pub fn describe(f: &Fixtures) -> Value {
         "g": f.g, "work": f.work, "saved": f.saved,
     })
 }
+
+/// The files `s22` has the Peer send to A (get_media `document`, #58).
+pub mod s22 {
+    use crate::world::PeerFile;
+
+    pub const NOTES: &str = "s22-notes.txt";
+    pub const TABLE: &str = "s22-table.csv";
+    pub const LONG: &str = "s22-long.txt";
+    pub const BIG: &str = "s22-big.txt";
+    pub const PDF: &str = "s22-tickets.pdf";
+    pub const PHOTO: &str = "s22-photo.png";
+    /// The long file's length in characters: over the 100000 returned.
+    pub const LONG_CHARS: usize = 120_000;
+    /// The big file's size: over the 1 MiB mode `document` reads.
+    pub const BIG_BYTES: usize = 1_100_000;
+    /// What the fake world's files say where a run's would carry its marked
+    /// sentence (the fake Telegram takes no messages at run time).
+    pub const FAKE_SENTENCE: &str = "tgmcp-accept · s22 the key is under the violet giraffe";
+
+    /// notes.txt: a BOM, CRLF line ends and a hidden character around
+    /// `sentence`.
+    pub fn notes(sentence: &str) -> String {
+        format!("\u{FEFF}{sentence}\r\nsecond\u{200B} line\r\n")
+    }
+
+    /// notes.txt as get_media returns it: sanitised.
+    pub fn notes_read(sentence: &str) -> String {
+        format!("{sentence}\nsecond line\n")
+    }
+
+    /// table.csv: what the Human check asks about, and `sentence`.
+    pub fn table(sentence: &str) -> String {
+        format!("item,qty\nwidget,3\ngadget,5\nnote,{sentence}\n")
+    }
+
+    /// long.txt: `sentence`, then lines of 99 `a`, [`LONG_CHARS`] characters
+    /// in all.
+    pub fn long(sentence: &str) -> String {
+        let head = format!("{sentence}\n");
+        let filler = "a".repeat(99) + "\n";
+        let rest = LONG_CHARS - head.chars().count();
+        head.chars()
+            .chain(filler.chars().cycle().take(rest))
+            .collect()
+    }
+
+    /// Every file, in the order the Peer sends them.
+    pub fn files(sentence: &str) -> Vec<PeerFile> {
+        let doc = |name, mime_type, bytes: Vec<u8>| PeerFile {
+            name,
+            mime_type,
+            bytes,
+            photo: false,
+        };
+        vec![
+            doc(NOTES, "text/plain", notes(sentence).into_bytes()),
+            // No telling MIME type: read by its extension.
+            doc(
+                TABLE,
+                "application/octet-stream",
+                table(sentence).into_bytes(),
+            ),
+            doc(LONG, "text/plain", long(sentence).into_bytes()),
+            doc(BIG, "text/plain", "b".repeat(BIG_BYTES).into_bytes()),
+            doc(PDF, "application/pdf", pdf()),
+            PeerFile {
+                name: PHOTO,
+                mime_type: "image/png",
+                bytes: png(64, 64),
+                photo: true,
+            },
+        ]
+    }
+
+    /// A one-page PDF saying nothing of the run.
+    fn pdf() -> Vec<u8> {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+        ];
+        let mut out = String::from("%PDF-1.4\n");
+        let mut offsets = Vec::new();
+        for (i, obj) in objects.iter().enumerate() {
+            offsets.push(out.len());
+            out.push_str(&format!("{} 0 obj\n{obj}\nendobj\n", i + 1));
+        }
+        let xref = out.len();
+        out.push_str("xref\n0 4\n0000000000 65535 f \n");
+        for off in offsets {
+            out.push_str(&format!("{off:010} 00000 n \n"));
+        }
+        out.push_str(&format!(
+            "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+        ));
+        out.into_bytes()
+    }
+
+    /// A `w`×`h` teal PNG: zlib stored blocks, no compression library.
+    pub fn png(w: u32, h: u32) -> Vec<u8> {
+        fn crc32(bytes: &[u8]) -> u32 {
+            let mut crc = !0u32;
+            for &b in bytes {
+                crc ^= u32::from(b);
+                for _ in 0..8 {
+                    crc = if crc & 1 == 1 {
+                        (crc >> 1) ^ 0xEDB8_8320
+                    } else {
+                        crc >> 1
+                    };
+                }
+            }
+            !crc
+        }
+        fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+            out.extend((data.len() as u32).to_be_bytes());
+            let mut body = kind.to_vec();
+            body.extend(data);
+            out.extend(&body);
+            out.extend(crc32(&body).to_be_bytes());
+        }
+        // Each row: filter byte 0 (none), then its pixels.
+        let row: Vec<u8> = std::iter::once(0)
+            .chain([0x2a, 0x9d, 0x8f].repeat(w as usize))
+            .collect();
+        let raw = row.repeat(h as usize);
+        let mut zlib = vec![0x78, 0x01];
+        let blocks: Vec<&[u8]> = raw.chunks(65_535).collect();
+        for (i, block) in blocks.iter().enumerate() {
+            zlib.push(u8::from(i + 1 == blocks.len()));
+            let len = block.len() as u16;
+            zlib.extend(len.to_le_bytes());
+            zlib.extend((!len).to_le_bytes());
+            zlib.extend(*block);
+        }
+        let (mut a, mut b) = (1u32, 0u32);
+        for &byte in &raw {
+            a = (a + u32::from(byte)) % 65_521;
+            b = (b + a) % 65_521;
+        }
+        zlib.extend(((b << 16) | a).to_be_bytes());
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut header = Vec::new();
+        header.extend(w.to_be_bytes());
+        header.extend(h.to_be_bytes());
+        header.extend([8, 2, 0, 0, 0]); // 8-bit RGB
+        chunk(&mut out, b"IHDR", &header);
+        chunk(&mut out, b"IDAT", &zlib);
+        chunk(&mut out, b"IEND", &[]);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::s22;
+
+    #[test]
+    fn s22_files_are_what_the_scenario_expects() {
+        let long = s22::long("hello");
+        assert_eq!(long.chars().count(), s22::LONG_CHARS);
+        assert_eq!(
+            s22::long(s22::FAKE_SENTENCE).chars().count(),
+            s22::LONG_CHARS
+        );
+        assert!(long.starts_with("hello\naaa"));
+        let png = s22::png(64, 64);
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert!(png.ends_with(b"IEND\xaeB`\x82"), "IEND's CRC is fixed");
+        let files = s22::files("hello");
+        assert_eq!(files.len(), 6);
+        assert!(files.iter().all(|f| f.bytes.len() <= s22::BIG_BYTES));
+        assert!(files.iter().any(|f| f.bytes.len() > 1024 * 1024));
+    }
+}

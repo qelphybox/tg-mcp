@@ -104,12 +104,6 @@ impl<S: Send + Sync + 'static> ScopedTools<S> {
         }
     }
 
-    /// The definition of tool `name`, to adjust what it lists (description,
-    /// schemas) before serving. Its Scope stays as declared.
-    pub fn tool_mut(&mut self, name: &str) -> Option<&mut Tool> {
-        self.router.map.get_mut(name).map(|route| &mut route.attr)
-    }
-
     /// Every tool, whatever the Scope: what the router dispatches to once
     /// [`ScopedTools::check`] passed.
     pub fn router(&self) -> &ToolRouter<S> {
@@ -250,7 +244,7 @@ mod tests {
         let links = Arc::new(MediaLinks::new("http://127.0.0.1"));
         let shutdown = tokio_util::sync::CancellationToken::new();
         let mcp = StreamableHttpService::new(
-            move || Ok(TgMcp::with_tools(links.clone(), tools(), false)),
+            move || Ok(TgMcp::with_tools(links.clone(), tools())),
             Arc::new(LocalSessionManager::default()),
             StreamableHttpServerConfig::default()
                 .with_allowed_hosts(["127.0.0.1"])
@@ -390,18 +384,16 @@ mod tests {
 
     #[test]
     fn every_published_input_schema_forbids_other_parameters() {
-        // As the server serves them, get_media's schema adjusted either way.
+        // As the server serves them.
         let links = Arc::new(MediaLinks::new("http://127.0.0.1"));
-        for documents in [false, true] {
-            let server = TgMcp::new(links.clone(), Arc::default(), documents);
-            for tool in server.tools.listed(every_scope()) {
-                assert_eq!(
-                    tool.input_schema.get("additionalProperties"),
-                    Some(&serde_json::Value::Bool(false)),
-                    "{}",
-                    tool.name
-                );
-            }
+        let server = TgMcp::new(links, Arc::default());
+        for tool in server.tools.listed(every_scope()) {
+            assert_eq!(
+                tool.input_schema.get("additionalProperties"),
+                Some(&serde_json::Value::Bool(false)),
+                "{}",
+                tool.name
+            );
         }
     }
 

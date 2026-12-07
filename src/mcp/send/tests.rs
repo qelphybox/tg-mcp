@@ -148,13 +148,7 @@ async fn server(scopes: Scopes) -> Server {
     let links = Arc::new(MediaLinks::new("http://127.0.0.1"));
     let stop = tokio_util::sync::CancellationToken::new();
     let mcp = StreamableHttpService::new(
-        move || {
-            Ok(TgMcp::with_tools(
-                links.clone(),
-                TgMcp::scoped_tools(),
-                false,
-            ))
-        },
+        move || Ok(TgMcp::with_tools(links.clone(), TgMcp::scoped_tools())),
         Arc::new(LocalSessionManager::default()),
         StreamableHttpServerConfig::default()
             .with_allowed_hosts(["127.0.0.1"])

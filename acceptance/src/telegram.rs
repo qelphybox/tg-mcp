@@ -21,8 +21,8 @@ use crate::{
     blocked,
     config::{self, App},
     world::{
-        Driver, EntityKind, OutboxRead, Party, Peer, PeerPlace, ReadState, SeenDraft, SeenEntity,
-        SeenMessage,
+        Driver, EntityKind, OutboxRead, Party, Peer, PeerFile, PeerPlace, ReadState, SeenDraft,
+        SeenEntity, SeenMessage,
     },
 };
 
@@ -774,6 +774,75 @@ impl Peer for TgClient {
         let (peer, topic) = self.place(test_account, place).await?;
         let id = self.send_text(peer, text, topic).await?;
         id.context("Telegram's answer to the Peer's message names no message id")
+            .map(Some)
+    }
+
+    async fn send_file(&self, test_account: i64, file: &PeerFile) -> Result<Option<i32>> {
+        let (peer, _) = self.place(test_account, PeerPlace::A).await?;
+        let mut stream = std::io::Cursor::new(file.bytes.as_slice());
+        let uploaded = self
+            .client
+            .upload_stream(&mut stream, file.bytes.len(), file.name.to_string())
+            .await
+            .with_context(|| format!("uploading {}", file.name))?;
+        let media = if file.photo {
+            tl::enums::InputMedia::UploadedPhoto(tl::types::InputMediaUploadedPhoto {
+                spoiler: false,
+                live_photo: false,
+                file: uploaded.raw,
+                stickers: None,
+                ttl_seconds: None,
+                video: None,
+            })
+        } else {
+            tl::enums::InputMedia::UploadedDocument(tl::types::InputMediaUploadedDocument {
+                nosound_video: false,
+                force_file: true,
+                spoiler: false,
+                file: uploaded.raw,
+                thumb: None,
+                mime_type: file.mime_type.to_string(),
+                attributes: vec![tl::enums::DocumentAttribute::Filename(
+                    tl::types::DocumentAttributeFilename {
+                        file_name: file.name.to_string(),
+                    },
+                )],
+                stickers: None,
+                video_cover: None,
+                video_timestamp: None,
+                ttl_seconds: None,
+            })
+        };
+        let random_id = random_id();
+        let updates = self
+            .client
+            .invoke(&tl::functions::messages::SendMedia {
+                silent: true,
+                background: false,
+                clear_draft: false,
+                noforwards: false,
+                update_stickersets_order: false,
+                invert_media: false,
+                allow_paid_floodskip: false,
+                peer,
+                reply_to: None,
+                media,
+                message: String::new(),
+                random_id,
+                reply_markup: None,
+                entities: None,
+                schedule_date: None,
+                schedule_repeat_period: None,
+                send_as: None,
+                quick_reply_shortcut: None,
+                effect: None,
+                allow_paid_stars: None,
+                suggested_post: None,
+            })
+            .await
+            .map_err(|e| telegram(e, "messages.sendMedia"))?;
+        sent_id(&updates, random_id)
+            .context("Telegram's answer to the Peer's file names no message id")
             .map(Some)
     }
 

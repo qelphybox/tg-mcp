@@ -240,7 +240,9 @@ async fn s57(run: &mut Run, undo: &mut Undo) -> Result<()> {
         // sent: wait for exactly these three, never older ones.
         seen_in_a(run, &session, &a, &WORDS).await?
     } else {
-        let mut xs = messages_from(&session, &a, peer_account, None, 3).await?;
+        // The Peer's 3 newest among A's latest 20 (A also holds s22's files).
+        let mut xs = messages_from(&session, &a, peer_account, None, 20).await?;
+        xs.truncate(3);
         xs.reverse();
         xs
     };

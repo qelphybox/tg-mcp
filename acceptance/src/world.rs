@@ -114,6 +114,16 @@ impl OutboxRead {
     }
 }
 
+/// A file the Peer sends to the Test account: as a document (with its file
+/// name and MIME type), or as a photo.
+#[derive(Debug, Clone)]
+pub struct PeerFile {
+    pub name: &'static str,
+    pub mime_type: &'static str,
+    pub bytes: Vec<u8>,
+    pub photo: bool,
+}
+
 /// Where the Peer writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PeerPlace {
@@ -191,6 +201,10 @@ pub trait Peer: Party {
     /// Writes plain `text` in `place`; the message's id as the Peer sees it,
     /// or `None` where the world takes no messages at run time.
     async fn post(&self, test_account: i64, place: PeerPlace, text: &str) -> Result<Option<i32>>;
+
+    /// Sends `file` to the Test account in A; the message's id as the Peer
+    /// sees it, or `None` where the world takes no messages at run time.
+    async fn send_file(&self, test_account: i64, file: &PeerFile) -> Result<Option<i32>>;
 
     /// Deletes the Peer's own messages `ids` (its ids, as [`Peer::post`]
     /// gave them) in `place`, for everyone.

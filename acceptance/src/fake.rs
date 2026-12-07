@@ -25,7 +25,7 @@ use tg_mcp::{
         chats::{ChatId, ChatKind, ChatSummary},
         fake::FakeData,
         fake::{FakeChatFolder, FakeTopic},
-        messages::RawHistoryMessage,
+        messages::{Media, MediaKind, RawHistoryMessage},
     },
 };
 use tokio_util::sync::CancellationToken;
@@ -35,8 +35,8 @@ use crate::{
     fixtures,
     invariants::{LogSource, Observed},
     world::{
-        Driver, EntityKind, Party, Peer, PeerPlace, ReadState, SeenDraft, SeenEntity, SeenMessage,
-        Server, World,
+        Driver, EntityKind, Party, Peer, PeerFile, PeerPlace, ReadState, SeenDraft, SeenEntity,
+        SeenMessage, Server, World,
     },
 };
 use tg_mcp::tg::markdown::EntityKind as Markdown;
@@ -126,16 +126,54 @@ fn message(id: i32, text: &str, topic: Option<i32>, from: Option<ChatId>) -> Raw
     }
 }
 
+/// `s22`'s files in A, from the first id on: sent by the Test account itself,
+/// so a scenario's "the Peer's newest message in A" stays the fixture's.
+fn s22_files(first_id: i32) -> Vec<(RawHistoryMessage, Vec<u8>)> {
+    fixtures::s22::files(fixtures::s22::FAKE_SENTENCE)
+        .into_iter()
+        .zip(first_id..)
+        .map(|(file, id)| {
+            let size = Some(file.bytes.len() as u64);
+            let media = if file.photo {
+                Media {
+                    size_bytes: size,
+                    width: Some(64),
+                    height: Some(64),
+                    ..Media::from(MediaKind::Photo)
+                }
+            } else {
+                Media {
+                    size_bytes: size,
+                    mime_type: Some(file.mime_type.into()),
+                    file_name: Some(file.name.into()),
+                    ..Media::from(MediaKind::Document)
+                }
+            };
+            (
+                RawHistoryMessage {
+                    media: Some(media),
+                    ..message(id, "", None, None)
+                },
+                file.bytes,
+            )
+        })
+        .collect()
+}
+
 /// Message ids of private chats and basic groups are one sequence per
-/// account, as on Telegram: A has 1, B 2, G 3 to 5; the forum (a channel)
-/// counts on its own.
+/// account, as on Telegram: A has 1 and `s22`'s files 6 to 11, B 2, G 3 to
+/// 5; the forum (a channel) counts on its own.
 /// The Test account with the fixtures `cargo accept fixtures` makes on real
 /// Telegram: A (the Peer's chat), B, the forum with Releases, G with 👍 only,
 /// the Chat folder Work, and Saved Messages.
 pub fn test_account_with_fixtures() -> FakeData {
     let peer = ChatId::User(PEER);
     let saved = ChatId::User(TEST_ACCOUNT);
-    FakeData::new(test_account())
+    let (files, contents): (Vec<_>, Vec<_>) = s22_files(6).into_iter().unzip();
+    let ids: Vec<i32> = files.iter().map(|m| m.id).collect();
+    let mut a = vec![message(1, fixtures::A_HELLO, None, Some(peer))];
+    a.extend(files);
+    let data = FakeData::new(test_account())
         .with_chats(vec![
             ChatSummary {
                 is_self: true,
@@ -149,7 +187,7 @@ pub fn test_account_with_fixtures() -> FakeData {
             summary(FAKE_FORUM, fixtures::FORUM, ChatKind::Supergroup),
             summary(FAKE_G, fixtures::G, ChatKind::Group),
         ])
-        .with_messages(peer, vec![message(1, fixtures::A_HELLO, None, Some(peer))])
+        .with_messages(peer, a)
         .with_messages(FAKE_B, vec![message(2, "hello B", None, None)])
         .with_messages(
             FAKE_FORUM,
@@ -191,7 +229,12 @@ pub fn test_account_with_fixtures() -> FakeData {
             pinned: Vec::new(),
             included: vec![peer, FAKE_FORUM],
             excluded: Vec::new(),
-        }])
+        }]);
+    ids.into_iter()
+        .zip(contents)
+        .fold(data, |data, (id, bytes)| {
+            data.with_file_contents(peer, id, bytes)
+        })
 }
 
 impl Default for FakeWorldBuilder {
@@ -660,6 +703,12 @@ impl Peer for FakeParty {
         _place: PeerPlace,
         _text: &str,
     ) -> Result<Option<i32>> {
+        Ok(None)
+    }
+
+    /// The fake Telegram takes no messages at run time: `s22`'s files in A
+    /// are the seeded ones.
+    async fn send_file(&self, _test_account: i64, _file: &PeerFile) -> Result<Option<i32>> {
         Ok(None)
     }
 

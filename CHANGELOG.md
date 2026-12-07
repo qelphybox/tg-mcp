@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **get_media mode `document`: plain-text files for clients without a shell** (#58). A `.txt`, `.csv`, `.md` or `.json` file in a chat (`text/*` or `application/json`, or by extension when Telegram reports no telling MIME type) comes back as its text in a text block of its own, after a short text saying what the file is and `document` = { `mime_type`, `size_bytes`, `chars`, `text_truncated` }. Files up to 1 MB, fetched part by part through the account's limiter like `download`; text up to 100000 characters (`text_truncated: true` when cut, with a pointer to `download`); decoded as UTF-8 (bad bytes replaced) and sanitised like message text. A PDF, any other file or media, or a bigger file is an error pointing to `download`. Logs carry the message id and sizes only.
+
+### Changed
+
+- **The experimental `document` prototype is gone**: `TG_MCP_EXPERIMENTAL_DOCUMENTS` is no longer read, and `document` no longer returns an MCP embedded resource. A PDF as an embedded resource didn't reach the model in Claude's apps ([#58](https://github.com/qelphybox/tg-mcp/issues/58#issuecomment-7496665352)); reading PDFs needs text extracted on the server, an ADR first (#160).
+
 ## 0.3.0
 
 ### Read this before upgrading

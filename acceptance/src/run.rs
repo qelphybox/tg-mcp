@@ -493,6 +493,39 @@ impl McpSession {
             .unwrap_or(Value::String(text))))
     }
 
+    /// `tool`'s structured result and its text blocks, in order; an error
+    /// answer is `Err(message)`, as with [`McpSession::try_call`].
+    pub async fn call_with_texts(
+        &self,
+        tool: &str,
+        arguments: Value,
+    ) -> Result<std::result::Result<(Value, Vec<String>), String>> {
+        let Value::Object(arguments) = arguments else {
+            anyhow::bail!("{tool}: arguments must be an object");
+        };
+        let result = match self
+            .client
+            .call_tool(CallToolRequestParams::new(tool.to_string()).with_arguments(arguments))
+            .await
+        {
+            Ok(result) => result,
+            Err(rmcp::ServiceError::McpError(e)) => return Ok(Err(e.message.to_string())),
+            Err(e) => return Err(anyhow::Error::new(e).context(tool.to_string())),
+        };
+        let texts: Vec<String> = result
+            .content
+            .iter()
+            .filter_map(|c| c.as_text().map(|t| t.text.clone()))
+            .collect();
+        if result.is_error == Some(true) {
+            return Ok(Err(texts.join("\n")));
+        }
+        Ok(Ok((
+            result.structured_content.clone().unwrap_or(Value::Null),
+            texts,
+        )))
+    }
+
     /// The server's `initialize` answer (`serverInfo`, `instructions`…), as JSON.
     pub fn initialize_result(&self) -> Result<Value> {
         let info = self
