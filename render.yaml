@@ -20,12 +20,9 @@ services:
       url: ghcr.io/qelphybox/tg-mcp:latest
     # The smallest paid web plan (legacy name `starter`). `free` can't have a disk.
     plan: 0.5c-512mb
-    # Can't be changed after creation. Frankfurt is close to Telegram's European
-    # data centres; change it here before deploying from a fork if you like.
-    region: frankfurt
-    # Exactly one instance, no autoscaling (no `scaling` block): Live clients,
-    # pending sends and Login flows live in memory. A disk pins the service to
-    # one instance anyway.
+    # No `region`: Render's default (Oregon). It can't be changed after creation.
+    # Exactly one instance, no autoscaling (no `scaling` block): Live clients and
+    # Login flows live in memory. A disk pins the service to one instance anyway.
     numInstances: 1
     healthCheckPath: /healthz
     disk:
