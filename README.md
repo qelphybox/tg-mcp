@@ -98,6 +98,10 @@ TG_MCP_DOMAIN=tg.example.com docker compose --profile https up -d   # https://tg
 docker compose up -d                                                # or without a domain: http://localhost:8080/mcp
 ```
 
+**Render:** [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/qelphybox/tg-mcp)
+
+A persistent disk needs a paid Render plan; on the free plan every redeploy loses all connections. The button deploys [`render.yaml`](render.yaml) (what it sets and why is in its comments) and asks for nothing; then add `https://<service>.onrender.com/mcp` as a connector. For a custom domain, also set `TG_MCP_PUBLIC_URL` in the service's Environment. After a release, press **Manual Deploy**: Render doesn't follow `latest`. Each deploy stops the old instance before the new one starts, and Render ends an HTTP request after 100 minutes; either way clients reconnect on their own.
+
 **Your own Telegram app (optional).** Register one at [my.telegram.org/apps](https://my.telegram.org/apps) (please keep "Unofficial" in its title) and pass `-e TG_MCP_API_ID=123456 -e TG_MCP_API_HASH=your_api_hash` (with compose: set them in the shell or in `.env`). That gives your logins their own quota and keeps them independent of the built-in app ([ADR-0007](docs/adr/0007-built-in-telegram-app-in-official-images.md)). The startup log says which app is in use. An image you build yourself has no built-in app and needs them.
 
 **Transcription without Telegram Premium (optional).** The `-stt` image (`ghcr.io/qelphybox/tg-mcp:latest-stt`) can transcribe voice messages and video messages itself, with a whisper.cpp model you download and mount, when Telegram won't for the account: [docs/stt.md](docs/stt.md) has the steps, the model choice and what it costs in CPU and memory.
