@@ -401,6 +401,7 @@ async fn rendering_a_prompt_needs_no_telegram() {
         Arc::new(MediaLinks::new("http://127.0.0.1")),
         Arc::default(),
         false,
+        None,
     );
     tokio::spawn(async move {
         let running = server.serve(server_io).await.unwrap();

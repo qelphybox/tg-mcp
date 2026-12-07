@@ -22,6 +22,86 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
 
+  # The `stt` feature (#59, ADR-0006): its clippy and tests, then real speech
+  # (acceptance/fixtures) heard by whisper.cpp with the tiny model. The
+  # default build above carries none of it.
+  stt:
+    runs-on: ubuntu-latest
+    env:
+      MODEL_SHA256: be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: stt
+      - run: cargo clippy --workspace --all-targets --locked --features tg-mcp/stt -- -D warnings
+      - run: cargo test --workspace --locked --features tg-mcp/stt
+      - uses: actions/cache@v4
+        with:
+          path: ~/stt-models
+          key: ggml-tiny-${{ env.MODEL_SHA256 }}
+      - name: The tiny model
+        run: scripts/stt-model.sh tiny ~/stt-models
+      - name: Real speech, a voice message and a video message
+        env:
+          TG_MCP_STT_TEST_VOICE: acceptance/fixtures/voice-ask-not.ogg
+          TG_MCP_STT_TEST_ROUND: acceptance/fixtures/round-ask-not.mp4
+        run: |
+          export TG_MCP_STT_TEST_MODEL="$HOME/stt-models/ggml-tiny.bin"
+          cargo test --locked --features stt --lib -- --ignored hears --nocapture 2>&1 | tee hears.log
+          grep -q 'OggOpus: ".*ask not what your country' hears.log
+          grep -q 'Mp4: ".*ask not what your country' hears.log
+
+  # The -stt image, both platforms as release.yml builds it, then the amd64
+  # one run: the smoke test (a bigger size budget), a model that loads, and
+  # one that is missing stopping the start.
+  docker-stt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          build-args: CARGO_FEATURES=stt
+          push: false
+          cache-from: type=gha,scope=stt
+          cache-to: type=gha,mode=max,scope=stt
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          build-args: CARGO_FEATURES=stt
+          load: true
+          tags: tg-mcp:ci-stt
+          cache-from: type=gha,scope=stt
+      - run: SMOKE_SIZE_BUDGET_MB=40 scripts/container-smoke-test.sh tg-mcp:ci-stt
+      - uses: actions/cache@v4
+        with:
+          path: ~/stt-models
+          key: ggml-tiny-be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21
+      - run: scripts/stt-model.sh tiny ~/stt-models
+      - name: The model loads; a missing one stops the start
+        run: |
+          set -euo pipefail
+          id="$(docker run -d -e TG_MCP_FAKE_TELEGRAM=1 -e TG_MCP_STT_MODEL=/models/ggml-tiny.bin \
+            -v "$HOME/stt-models:/models:ro" tg-mcp:ci-stt)"
+          for _ in $(seq 1 30); do
+            docker logs "$id" 2>&1 | grep -q 'server speech-to-text on' && break
+            sleep 1
+          done
+          docker logs "$id" 2>&1 | grep 'server speech-to-text on'
+          docker rm -f "$id" >/dev/null
+          if docker run --rm -e TG_MCP_FAKE_TELEGRAM=1 -e TG_MCP_STT_MODEL=/models/missing.bin \
+               tg-mcp:ci-stt > missing.log 2>&1; then
+            echo "::error::the server started without its model"; exit 1
+          fi
+          grep "TG_MCP_STT_MODEL=/models/missing.bin: the speech-to-text model can't be read" missing.log
+
   # The image a self-hoster pulls, run the way they would (#101):
   # scripts/container-smoke-test.sh. No secrets, so forks run it too.
   docker:

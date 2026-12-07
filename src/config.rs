@@ -35,6 +35,9 @@ pub struct Config {
     /// Experimental, off by default (#58 prototype): get_media takes mode
     /// `document` and lists it in its schema and description.
     pub experimental_documents: bool,
+    /// The server's own speech-to-text model (#59, ADR-0006): a whisper.cpp
+    /// ggml file. Only a build with the `stt` feature uses it.
+    pub stt_model: Option<PathBuf>,
 }
 
 /// Where the Telegram app came from (ADR-0007).
@@ -365,6 +368,10 @@ impl Config {
             Some("1" | "true")
         );
 
+        let stt_model = get("TG_MCP_STT_MODEL")
+            .filter(|v| !v.trim().is_empty())
+            .map(PathBuf::from);
+
         Ok(Self {
             bind,
             public_url,
@@ -376,6 +383,7 @@ impl Config {
             limits,
             oauth_limits,
             experimental_documents,
+            stt_model,
         })
     }
 

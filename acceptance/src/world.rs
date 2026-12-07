@@ -192,6 +192,12 @@ pub trait Peer: Party {
     /// or `None` where the world takes no messages at run time.
     async fn post(&self, test_account: i64, place: PeerPlace, text: &str) -> Result<Option<i32>>;
 
+    /// Sends `clip` to the Test account in their private chat (fixture A),
+    /// as Telegram's apps send a voice message or a video message; its id
+    /// as the Peer sees it, or `None` where the world takes no messages at
+    /// run time.
+    async fn post_clip(&self, test_account: i64, clip: Clip) -> Result<Option<i32>>;
+
     /// Deletes the Peer's own messages `ids` (its ids, as [`Peer::post`]
     /// gave them) in `place`, for everyone.
     async fn delete_posts(&self, test_account: i64, place: PeerPlace, ids: &[i32]) -> Result<()>;
@@ -199,6 +205,36 @@ pub trait Peer: Party {
     /// How far the Test account has read what the Peer wrote in A (two
     /// ticks), or `None` where the world can't tell.
     async fn read_by_test_account(&self, test_account: i64) -> Result<Option<OutboxRead>>;
+}
+
+/// Speech the Peer can send (#59): eleven seconds of JFK's inaugural
+/// address (public domain), "…ask not what your country can do for you,
+/// ask what you can do for your country."
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clip {
+    /// A voice message: Opus in Ogg, 48 kHz mono.
+    Voice,
+    /// A video message (round): MP4, H.264 240×240 with AAC sound.
+    Round,
+}
+
+impl Clip {
+    /// How long it is, in whole seconds.
+    pub const DURATION_S: i32 = 11;
+
+    pub fn bytes(self) -> &'static [u8] {
+        match self {
+            Clip::Voice => include_bytes!("../fixtures/voice-ask-not.ogg"),
+            Clip::Round => include_bytes!("../fixtures/round-ask-not.mp4"),
+        }
+    }
+
+    pub fn file_name(self) -> &'static str {
+        match self {
+            Clip::Voice => "voice-ask-not.ogg",
+            Clip::Round => "round-ask-not.mp4",
+        }
+    }
 }
 
 /// Who logs in through the Login flow.

@@ -141,9 +141,17 @@ impl Refusal {
         })
     }
 
-    /// What the caller is told: what happened and what to do instead.
+    /// The refusal of message `id`, as the caller gets it.
     pub fn error(self, id: i32) -> TgError {
-        TgError::InvalidInput(match self {
+        TgError::TranscriptionRefused {
+            refusal: self,
+            message_id: id,
+        }
+    }
+
+    /// What the caller is told: what happened and what to do instead.
+    pub fn message(self, id: i32) -> String {
+        match self {
             Self::PremiumRequired => format!(
                 "Telegram refused to transcribe message {id}: transcription needs Telegram \
                  Premium on this account; without it Telegram allows a few free ones a week \
@@ -163,7 +171,7 @@ impl Refusal {
                 "Telegram couldn't transcribe message {id} (e.g. no speech in it). Use mode \
                  download and transcribe the file locally."
             ),
-        })
+        }
     }
 }
 
@@ -174,6 +182,19 @@ pub struct Transcription {
     pub kind: MediaKind,
     pub transcript: Transcript,
     pub trial: Option<Trial>,
+    /// Who heard it: Telegram, or this server's own speech-to-text (#59).
+    pub by: TranscribedBy,
+}
+
+/// Who transcribed a message (get_media's `transcribed_by`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TranscribedBy {
+    /// Telegram's own transcription (`messages.transcribeAudio`).
+    Telegram,
+    /// This server's speech-to-text model, when Telegram couldn't
+    /// (ADR-0006): the audio never left the server.
+    Server,
 }
 
 impl fmt::Debug for Transcription {
@@ -182,6 +203,7 @@ impl fmt::Debug for Transcription {
             .field("kind", &self.kind)
             .field("transcript", &self.transcript)
             .field("trial", &self.trial)
+            .field("by", &self.by)
             .finish()
     }
 }
@@ -234,6 +256,7 @@ where
         kind,
         transcript: Transcript::Done(text),
         trial: answer.trial,
+        by: TranscribedBy::Telegram,
     };
     if !answer.pending {
         return Ok(done(answer.text));
@@ -262,6 +285,7 @@ where
             kind,
             transcript: Transcript::Pending,
             trial: answer.trial,
+            by: TranscribedBy::Telegram,
         },
     })
 }
@@ -387,6 +411,7 @@ mod tests {
             .unwrap();
         assert_eq!(got.transcript, Transcript::Done("hello".into()));
         assert_eq!(got.kind, MediaKind::Voice);
+        assert_eq!(got.by, TranscribedBy::Telegram);
         assert_eq!(start.elapsed(), Duration::ZERO);
         assert_eq!(*calls.lock().unwrap(), 1);
     }
@@ -589,6 +614,7 @@ mod tests {
                 kind: MediaKind::Voice,
                 transcript: Transcript::Done(secret.into()),
                 trial: None,
+                by: TranscribedBy::Server,
             }
         );
         assert!(!all.contains(secret), "{all}");
