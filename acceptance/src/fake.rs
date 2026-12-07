@@ -128,7 +128,12 @@ fn message(id: i32, text: &str, topic: Option<i32>, from: Option<ChatId>) -> Raw
 
 /// `s22`'s files in A, from the first id on: sent by the Test account itself,
 /// so a scenario's "the Peer's newest message in A" stays the fixture's.
-fn s22_files(first_id: i32) -> Vec<(RawHistoryMessage, Vec<u8>)> {
+/// Only the notes and the table have contents: the fake Telegram session is
+/// all of [`FakeData`] as JSON, written at every login, so megabytes here
+/// slow every scenario down (#172's first CI run: 367 s instead of 8). The
+/// 1.1 MB file, the PDF and the photo are refused before any download; the
+/// long file is served as the fake's pattern, which `s22` knows.
+fn s22_files(first_id: i32) -> Vec<(RawHistoryMessage, Option<Vec<u8>>)> {
     fixtures::s22::files(fixtures::s22::FAKE_SENTENCE)
         .into_iter()
         .zip(first_id..)
@@ -154,7 +159,9 @@ fn s22_files(first_id: i32) -> Vec<(RawHistoryMessage, Vec<u8>)> {
                     media: Some(media),
                     ..message(id, "", None, None)
                 },
-                file.bytes,
+                [fixtures::s22::NOTES, fixtures::s22::TABLE]
+                    .contains(&file.name)
+                    .then_some(file.bytes),
             )
         })
         .collect()
@@ -232,6 +239,7 @@ pub fn test_account_with_fixtures() -> FakeData {
         }]);
     ids.into_iter()
         .zip(contents)
+        .filter_map(|(id, bytes)| Some((id, bytes?)))
         .fold(data, |data, (id, bytes)| {
             data.with_file_contents(peer, id, bytes)
         })

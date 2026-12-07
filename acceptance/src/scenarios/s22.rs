@@ -7,7 +7,7 @@
 //!
 //! The fake Telegram takes no messages at run time: on it the files are the
 //! ones the fake world seeds in A (sent by the Test account itself, saying
-//! [`s22::FAKE_SENTENCE`]).
+//! [`s22::FAKE_SENTENCE`]), and only the notes and the table have contents.
 
 use std::{collections::HashMap, time::Duration};
 
@@ -127,25 +127,32 @@ async fn s22_run(run: &mut Run, undo: &mut Undo) -> Result<()> {
         "the .csv sent as application/octet-stream: read by its extension, word for word (reported as {mime})"
     ));
 
-    // 4. A long file: cut to 100000 characters, and it says so.
+    // 4. A long file: cut to 100000 characters, and it says so. The fake
+    // world's long file has no contents (its session, written at every
+    // login, would carry them): the fake serves a pattern, so there only the
+    // cut is checked; `tests/get_media_document.rs` checks the text.
     let long = s22::long(&sentence);
     let (document, about, text) = read(&session, &a, id(s22::LONG)).await?;
     ensure!(
-        text.chars().count() == 100_000 && long.starts_with(&text),
+        text.chars().count() == 100_000 && (!sent || long.starts_with(&text)),
         "the long file's text is {}, not its first 100000 characters",
         run.describe(&text)
     );
     ensure!(
         document["text_truncated"] == json!(true)
-            && document["chars"] == json!(s22::LONG_CHARS)
-            && document["size_bytes"] == json!(long.len()),
+            && document["size_bytes"] == json!(long.len())
+            && (!sent || document["chars"] == json!(s22::LONG_CHARS)),
         "the long file's document is {document}"
     );
     ensure!(
         about.contains("cut to its first 100000 characters") && about.contains("mode download"),
         "the long file's first text block doesn't say it was cut: {about:?}"
     );
-    run.passed("the long .txt (120000 characters): its first 100000, text_truncated, chars 120000, and the text points to download");
+    run.passed(if sent {
+        "the long .txt (120000 characters): its first 100000, text_truncated, chars 120000, and the text points to download"
+    } else {
+        "the long .txt: cut to 100000 characters, text_truncated, and the text points to download (fake: its contents unchecked)"
+    });
 
     // 5. A PDF, a photo and a file over 1 MB: errors pointing to download.
     for (name, says) in [
