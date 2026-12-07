@@ -1236,3 +1236,42 @@ Needs Docker with `buildx`, `gh`, and for steps 4–5 a clone with the deploy va
 5. **`latest` restored without a rebuild.** Actions → Release → Run workflow, `version` = `0.2.0`: the run's summary shows `0.2.0`, `0.2` and `latest` with one digest and `linux/amd64` and `linux/arm64`. Then `docker buildx imagetools inspect ghcr.io/qelphybox/tg-mcp:latest` lists both platforms, and on Apple silicon `docker pull ghcr.io/qelphybox/tg-mcp` works without `--platform`.
 
 6. **Health after the switch.** `curl -fsS https://connector.tgmcp.dev/healthz` → `ok`; `curl -fsS https://connector.tgmcp.dev/.well-known/oauth-authorization-server | jq -r .issuer` → `https://connector.tgmcp.dev` (unchanged). The `setup` path (`kamal setup --skip-push --version <sha>`: Docker bootstrap, then the same pull) is read through, not run.
+
+## 74. Deploy to Render: the button makes a working instance with nothing to fill in
+
+Needs a Render account with a payment method (the Blueprint asks for the smallest paid plan, `0.5c-512mb`; delete the service afterwards), Claude Code, `curl` and `python3`. Decisions and sources: `render.yaml` comments and `docs/research/render.md`. Locally, `render.yaml` validates against Render's schema and the image run with `PORT=10000 RENDER_EXTERNAL_HOSTNAME=t.onrender.com` answers `/healthz` with issuer `https://t.onrender.com`; everything below needs Render itself.
+
+1. **The button asks nothing.** Press **Deploy to Render** in the README (or on tgmcp.dev, "Don't trust. Verify."). Render shows one web service `tg-mcp` from `ghcr.io/qelphybox/tg-mcp:latest` with a disk `tg-mcp-data` (1 GB at `/data`) and **no field to fill in**. Name the Blueprint, press **Deploy Blueprint**. In the service: Settings shows plan `Starter` (0.5 CPU, 512 MB), region Frankfurt, health check path `/healthz`, 1 instance, no autoscaling; Environment holds `PORT=10000` and nothing else.
+
+2. **It starts and writes to the disk.** The deploy goes live within a few minutes. The service's Logs show `using Telegram app … source=builtin`, then `database ready db=/data/tg-mcp.db` and `listening bind=0.0.0.0:10000 public_url=https://<service>.onrender.com/ public_url_source=Render (RENDER_EXTERNAL_HOSTNAME)`. If it exits instead with `opening the database at /data/tg-mcp.db … unable to open database file`, Render mounted the disk owned by root and the image's `nonroot` user can't write it: record it on #108, the button isn't usable until that's fixed.
+
+3. **Health and issuer** (`U=https://<service>.onrender.com`):
+
+   ```sh
+   curl -fsS $U/healthz   # ok
+   curl -fsS $U/.well-known/oauth-authorization-server | python3 -c 'import json,sys; print(json.load(sys.stdin)["issuer"])'   # https://<service>.onrender.com
+   ```
+
+4. **A real login and a read.** `claude mcp add --transport http render-tg $U/mcp`, then `/mcp` → `render-tg` → Authenticate: the QR page opens on `$U`; scan it, Allow. Ask "list my latest Telegram chats" (`list_chats`): the chats appear. Telegram → Settings → Devices shows the built-in app's session; end it there when done.
+
+5. **The disk keeps the connection.** In the service, **Manual Deploy → Deploy latest reference**. The old instance stops first (a few seconds of `502`/`503`: expected with a disk). Afterwards `list_chats` from step 4 still works without logging in again.
+
+6. **What reaches the app in `X-Forwarded-For`.** `TG_MCP_TRUST_FORWARDED_FOR` is off on Render because Render doesn't document it. Find out what it does, for a later decision:
+
+   ```sh
+   for i in 1 2 3 4 5 6; do curl -s -o /dev/null -w '%{http_code} ' -X POST -H "X-Forwarded-For: 203.0.113.$i" -H 'Content-Type: application/json' -d '{"redirect_uris":["http://localhost:9/cb"]}' $U/register; done; echo
+   # expect: 201 201 201 201 201 429 — one bucket whatever the header says (the limit counts Render's proxy)
+   ```
+
+   Then see the header Render actually forwards, with a throwaway echo service: New → Web Service → Existing image `mendhak/http-https-echo:latest`, plan Free, environment `HTTP_PORT=10000`. Once it's live (`E=https://<echo>.onrender.com`):
+
+   ```sh
+   curl -s -H 'X-Forwarded-For: 203.0.113.7' $E/ | python3 -c 'import json,sys; h=json.load(sys.stdin)["headers"]; print(h.get("x-forwarded-for"), "|", h.get("true-client-ip"), "|", h.get("cf-connecting-ip"))'
+   curl -s https://ifconfig.me; echo   # your own address
+   ```
+
+   Record both lines on #108: whether `203.0.113.7` is kept, and whether the right-most `X-Forwarded-For` entry is your own address or a proxy's. Only if the right-most entry is always your own address may the Blueprint turn `TG_MCP_TRUST_FORWARDED_FOR` on. Delete the echo service.
+
+7. **Streams aren't cut or held.** With the connector from step 4, ask for `get_media` with `download` on a video of a few MB: `curl -sS -o /dev/null -w '%{time_starttransfer} %{time_total} %{size_download}\n' '<the link>'` shows the first byte well before the end and the full size (no buffering, no cut). Leave Claude Code connected and idle for 10 minutes, then call `list_chats` again: it answers without re-authenticating. Render's articles state a 100-minute ceiling per HTTP request: a longer-lived event stream is closed and the client reconnects.
+
+8. **Clean up.** Delete the service and its disk in Render (Settings → Delete Web Service), and `claude mcp remove render-tg`.

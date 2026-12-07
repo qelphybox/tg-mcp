@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Self-hosting
+
+- **Deploy to Render** (#108): a button in the README and on tgmcp.dev (self-host block, both languages) creates a service from the repo's `render.yaml` with nothing to fill in: the official GHCR image, exactly one instance on the smallest paid plan (a persistent disk needs one; on the free plan every redeploy loses all connections), a 1 GB disk at `/data`, health check `/healthz`, `PORT=10000`. The public URL comes from `RENDER_EXTERNAL_HOSTNAME`. `TG_MCP_TRUST_FORWARDED_FOR` stays off on Render, because Render doesn't document how its proxy builds `X-Forwarded-For` (the reasons are in `render.yaml`, the sources in `docs/research/render.md`).
+
 ## 0.3.0
 
 ### Read this before upgrading
