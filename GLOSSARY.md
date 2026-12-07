@@ -131,8 +131,12 @@ Messages sent together as one post (Telegram's `grouped_id`): up to 10 photos, v
 _Avoid_: media group, gallery
 
 **Transcription**:
-Telegram's own text of what is said in a voice message or video message (`messages.transcribeAudio`), read by get_media `transcribe`. The audio never leaves Telegram. Needs Telegram Premium, or the weekly free trial of an Account without it.
-_Avoid_: speech-to-text, STT, recognition
+The text of what is said in a voice message or video message, read by get_media `transcribe`: Telegram's own (`messages.transcribeAudio`; the audio never leaves Telegram; needs Telegram Premium, or the weekly free trial of an Account without it), or, when Telegram won't and the server has it on, the Server's speech-to-text. `transcribed_by` says which.
+_Avoid_: recognition
+
+**Server speech-to-text**:
+A self-hosted server's own transcription of a voice message or video message (whisper.cpp, a model the operator mounts), used only when Telegram won't transcribe for the Account. Opt-in: the `-stt` image with `TG_MCP_STT_MODEL`; never on the hosted instance, never a third party (ADR-0006).
+_Avoid_: STT service, cloud transcription
 
 **Search hit**:
 One message found by a search, together with its Chat and a snippet of its text around the match.

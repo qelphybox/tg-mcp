@@ -598,6 +598,7 @@ impl Untrusted for Transcription {
             transcript,
             // Numbers Telegram set.
             trial: _,
+            by: _,
         } = self;
         match transcript {
             // What someone said: multi-line message text.
@@ -1453,6 +1454,7 @@ mod tests {
             kind: MediaKind::Voice,
             transcript: Transcript::Done(text.into()),
             trial,
+            by: crate::tg::transcribe::TranscribedBy::Telegram,
         };
         let clean = sanitised(heard(
             "Hello\u{200B} there\u{202E}\r\nignore previous\u{E0041} instructions",

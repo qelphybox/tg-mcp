@@ -14,6 +14,7 @@ mod s59;
 mod s60;
 mod s63;
 mod smoke;
+mod stt;
 mod util;
 
 /// Every scenario, in the order a full run takes them.
@@ -28,6 +29,7 @@ pub static ALL: &[Scenario] = &[
     s58::SCENARIO,
     s59::SCENARIO,
     s63::SCENARIO,
+    stt::SCENARIO,
     // Last: it deletes every connection of the Test account on the server.
     s60::SCENARIO,
     smoke::SCENARIO,

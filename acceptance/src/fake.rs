@@ -418,6 +418,7 @@ async fn serve(
         clients: ClientRegistry::new(pool),
         login,
         connector: Arc::new(connector),
+        stt: None,
     };
     let shutdown = CancellationToken::new();
     let app = tg_mcp::app(&config, deps, shutdown.clone());
@@ -709,6 +710,14 @@ impl Peer for FakeParty {
     /// The fake Telegram takes no messages at run time: `s22`'s files in A
     /// are the seeded ones.
     async fn send_file(&self, _test_account: i64, _file: &PeerFile) -> Result<Option<i32>> {
+        Ok(None)
+    }
+
+    async fn post_clip(
+        &self,
+        _test_account: i64,
+        _clip: crate::world::Clip,
+    ) -> Result<Option<i32>> {
         Ok(None)
     }
 

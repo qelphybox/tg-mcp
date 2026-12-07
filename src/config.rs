@@ -32,6 +32,9 @@ pub struct Config {
     pub limits: LimitsConfig,
     /// Per-client limits on the anonymous OAuth endpoints and on Login flows.
     pub oauth_limits: OAuthLimits,
+    /// The server's own speech-to-text model (#59, ADR-0006): a whisper.cpp
+    /// ggml file. Only a build with the `stt` feature uses it.
+    pub stt_model: Option<PathBuf>,
 }
 
 /// Where the Telegram app came from (ADR-0007).
@@ -357,6 +360,10 @@ impl Config {
             )? as usize,
         };
 
+        let stt_model = get("TG_MCP_STT_MODEL")
+            .filter(|v| !v.trim().is_empty())
+            .map(PathBuf::from);
+
         Ok(Self {
             bind,
             public_url,
@@ -367,6 +374,7 @@ impl Config {
             live_client_idle_ttl,
             limits,
             oauth_limits,
+            stt_model,
         })
     }
 

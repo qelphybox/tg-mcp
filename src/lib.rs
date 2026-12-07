@@ -14,6 +14,7 @@ pub mod recent_sends;
 pub mod scope;
 pub mod sessions;
 pub mod stats;
+pub mod stt;
 pub mod tg;
 
 use std::sync::Arc;
@@ -41,6 +42,8 @@ pub struct Deps {
     pub clients: ClientRegistry,
     pub login: Arc<dyn Login>,
     pub connector: Arc<dyn Connector>,
+    /// The server's own speech-to-text (#59), when it is on.
+    pub stt: Option<Arc<stt::Stt>>,
 }
 
 /// Build the whole HTTP surface. `shutdown` ends open MCP streams on graceful shutdown.
@@ -63,8 +66,9 @@ pub fn app(config: &Config, deps: Deps, shutdown: CancellationToken) -> Router {
     auth::spawn_flow_sweeper(&auth);
     spawn_stats(&auth);
 
+    let stt = deps.stt;
     let mcp = StreamableHttpService::new(
-        move || Ok(TgMcp::new(links.clone(), recent_sends.clone())),
+        move || Ok(TgMcp::new(links.clone(), recent_sends.clone(), stt.clone())),
         Arc::new(LocalSessionManager::default()),
         StreamableHttpServerConfig::default()
             .with_allowed_hosts(config.allowed_hosts())

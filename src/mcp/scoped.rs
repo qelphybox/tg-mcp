@@ -104,6 +104,12 @@ impl<S: Send + Sync + 'static> ScopedTools<S> {
         }
     }
 
+    /// The definition of tool `name`, to adjust what it lists (description,
+    /// schemas) before serving. Its Scope stays as declared.
+    pub fn tool_mut(&mut self, name: &str) -> Option<&mut Tool> {
+        self.router.map.get_mut(name).map(|route| &mut route.attr)
+    }
+
     /// Every tool, whatever the Scope: what the router dispatches to once
     /// [`ScopedTools::check`] passed.
     pub fn router(&self) -> &ToolRouter<S> {
@@ -386,7 +392,7 @@ mod tests {
     fn every_published_input_schema_forbids_other_parameters() {
         // As the server serves them.
         let links = Arc::new(MediaLinks::new("http://127.0.0.1"));
-        let server = TgMcp::new(links, Arc::default());
+        let server = TgMcp::new(links, Arc::default(), None);
         for tool in server.tools.listed(every_scope()) {
             assert_eq!(
                 tool.input_schema.get("additionalProperties"),

@@ -5,10 +5,16 @@
 ### New
 
 - **get_media mode `document`: plain-text files for clients without a shell** (#58). A `.txt`, `.csv`, `.md` or `.json` file in a chat (`text/*` or `application/json`, or by extension when Telegram reports no telling MIME type) comes back as its text in a text block of its own, after a short text saying what the file is and `document` = { `mime_type`, `size_bytes`, `chars`, `text_truncated` }. Files up to 1 MiB, fetched part by part through the account's limiter like `download`; text up to 100000 characters (`text_truncated: true` when cut, with a pointer to `download`); decoded as UTF-8 (bad bytes replaced) and sanitised like message text. A PDF, any other file or media, or a bigger file is an error pointing to `download`. Logs carry the message id and sizes only.
+- **Transcription without Telegram Premium, on a self-hosted server that opts in** (#59, [ADR-0006](docs/adr/0006-server-side-stt-is-opt-in.md)). get_media `transcribe` still asks Telegram first; when Telegram won't transcribe for the account (no Premium and no trial, the week's trial used up, too long for a trial) and the server runs the new `-stt` image with `TG_MCP_STT_MODEL` pointing at a whisper.cpp model, the server transcribes the voice message or video message itself: fetched through the account's download limiter, decoded in memory (Opus in Ogg, AAC in MP4), never written to disk, logged or sent anywhere. Up to 5 minutes per message, one at a time per server with up to 3 waiting (beyond that: busy, retry in 30 s). Every transcription now says `transcribed_by`: `telegram` or `server`. Steps, models and costs: [docs/stt.md](docs/stt.md). The hosted instance doesn't turn it on.
 
 ### Changed
 
 - **The experimental `document` prototype is gone**: `TG_MCP_EXPERIMENTAL_DOCUMENTS` is no longer read, and `document` no longer returns an MCP embedded resource. A PDF as an embedded resource didn't reach the model in Claude's apps ([#58](https://github.com/qelphybox/tg-mcp/issues/58#issuecomment-7496665352)); reading PDFs needs text extracted on the server, an ADR first (#160).
+
+### Self-hosting
+
+- **A second image per release, `ghcr.io/qelphybox/tg-mcp:<version>-stt`** (also `X.Y-stt`, `latest-stt`; amd64 and arm64): the default image with whisper.cpp and the audio decoders compiled in (cargo feature `stt`). No model inside: download one (`scripts/stt-model.sh`) and mount it. The default image is unchanged.
+- **Deploy to Render** (#108): a button in the README and on tgmcp.dev (self-host block, both languages) creates a service from the repo's `render.yaml` with nothing to fill in: one instance of the official image with a disk at `/data`, on the smallest paid plan (Render's free plan can't keep a disk). `TG_MCP_TRUST_FORWARDED_FOR` stays off there; `render.yaml` says why, `docs/research/render.md` has the sources.
 
 ## 0.3.0
 
