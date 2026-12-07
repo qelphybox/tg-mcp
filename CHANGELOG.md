@@ -8,7 +8,7 @@
 
 ### Self-hosting
 
-- **A second image per release, `ghcr.io/qelphybox/tg-mcp:<version>-stt`** (also `X.Y-stt`, `latest-stt`; amd64 and arm64): the default image with whisper.cpp and the audio decoders compiled in (cargo feature `stt`). No model inside: download one (`scripts/stt-model.sh`) and mount it. The default image is unchanged.
+- **A second image per release, `ghcr.io/qelphybox/tg-mcp:<version>-stt`** (also `X.Y-stt`, `latest-stt`; amd64 and arm64): the default image with whisper.cpp and the audio decoders compiled in (cargo feature `stt`). No model inside: download one (`scripts/stt-model.sh`) and mount it. The default image is unchanged. On amd64 it needs an x86-64-v3 CPU (AVX2: Intel Haswell or AMD Zen, 2013 or later): ggml is built for it, about 6× faster than for plain x86-64, and the server says so at startup on an older CPU.
 - **Deploy to Render** (#108): a button in the README and on tgmcp.dev (self-host block, both languages) creates a service from the repo's `render.yaml` with nothing to fill in: one instance of the official image with a disk at `/data`, on the smallest paid plan (Render's free plan can't keep a disk). `TG_MCP_TRUST_FORWARDED_FOR` stays off there; `render.yaml` says why, `docs/research/render.md` has the sources.
 
 ## 0.3.0

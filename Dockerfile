@@ -52,7 +52,7 @@ RUN --mount=type=cache,id=cargo-registry-$TARGETARCH,target=/usr/local/cargo/reg
     --mount=type=secret,id=tg_builtin_api_hash,env=TG_MCP_BUILTIN_API_HASH \
     set -eu; triple="$(cat /triple)"; \
     # ggml (whisper.cpp, -stt only) for a CPU family, never the builder's own:
-    # amd64 at x86-64-v3 (AVX2, FMA, F16C: about 2× faster than its SSE2
+    # amd64 at x86-64-v3 (AVX2, FMA, F16C: about 6× faster than its SSE2
     # default; the server refuses to start STT on a CPU without them), arm64
     # at its NEON baseline. whisper-rs-sys passes GGML_* to cmake; nothing
     # else reads them, so the default build is unchanged.
