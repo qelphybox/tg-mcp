@@ -664,6 +664,14 @@ impl Peer for FakeParty {
         Ok(None)
     }
 
+    async fn post_clip(
+        &self,
+        _test_account: i64,
+        _clip: crate::world::Clip,
+    ) -> Result<Option<i32>> {
+        Ok(None)
+    }
+
     async fn delete_posts(&self, _: i64, _: PeerPlace, _ids: &[i32]) -> Result<()> {
         Ok(())
     }
