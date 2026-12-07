@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tg-mcp 0.3.0: messages send at once, /forget, a 15 MB image · tg-mcp blog</title>
+<meta name="description" content="tg-mcp 0.3.0: send_message no longer detours through a browser page, /forget deletes your data without a token, comments and polls are readable, and the Docker image is 15 MB.">
+<link rel="canonical" href="https://tgmcp.dev/blog/tg-mcp-0-3-0/">
+<link rel="alternate" hreflang="en" href="https://tgmcp.dev/blog/tg-mcp-0-3-0/">
+<link rel="alternate" hreflang="ru" href="https://tgmcp.dev/ru/blog/tg-mcp-0-3-0/">
+<link rel="alternate" hreflang="x-default" href="https://tgmcp.dev/blog/tg-mcp-0-3-0/">
+<link rel="alternate" type="application/atom+xml" href="https://tgmcp.dev/blog/feed.xml" title="tg-mcp blog">
+<meta name="theme-color" content="#000000">
+<meta property="og:site_name" content="tg-mcp">
+<meta property="og:type" content="article">
+<meta property="og:title" content="tg-mcp 0.3.0: messages send at once, /forget, a 15 MB image">
+<meta property="og:description" content="send_message no longer detours through a browser page, /forget deletes your data without a token, and the Docker image is 15 MB.">
+<meta property="og:url" content="https://tgmcp.dev/blog/tg-mcp-0-3-0/">
+<meta property="og:locale" content="en_US">
+<meta property="og:image" content="https://tgmcp.dev/og.jpg">
+<meta property="article:published_time" content="2026-12-06">
+<meta name="twitter:card" content="summary_large_image">
+<script defer src="https://cloud.umami.is/script.js" data-website-id="552e4a6b-90d4-4f64-bf3e-ed0e49c563c6" data-domains="tgmcp.dev" data-do-not-track="true"></script>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/unbounded-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/golos-text-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/blog/blog.css">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@type": "BlogPosting",
+ "@id": "https://tgmcp.dev/blog/tg-mcp-0-3-0/#post",
+ "headline": "tg-mcp 0.3.0: messages send at once, /forget, a 15 MB image",
+ "datePublished": "2026-12-06",
+ "inLanguage": "en",
+ "url": "https://tgmcp.dev/blog/tg-mcp-0-3-0/",
+ "image": "https://tgmcp.dev/og.jpg",
+ "author": {"@type": "Person", "@id": "https://github.com/qelphybox#person", "name": "Kirill Bobykin", "url": "https://github.com/qelphybox"},
+ "about": {"@id": "https://tgmcp.dev/#app"}
+}
+</script>
+</head>
+<body>
+<div class="wall" aria-hidden="true"></div>
+<nav class="halo" aria-label="Main">
+<a href="/">← tg-mcp</a>
+<span class="links"><a href="/blog/">Blog</a><span class="lang"><span aria-current="page">EN</span>/<a href="/ru/blog/tg-mcp-0-3-0/" hreflang="ru" lang="ru" aria-label="Русская версия">RU</a></span></span>
+</nav>
+<main>
+<article>
+<h1>tg-mcp 0.3.0: messages send at once, /forget, a 15 MB image</h1>
+<p class="meta"><time datetime="2026-12-06">December 6, 2026</time> · <a href="https://github.com/qelphybox">Kirill Bobykin</a></p>
+
+<p class="lead">tg-mcp is an open-source MCP server that connects your personal Telegram account to Claude, ChatGPT, Gemini, Cursor and other MCP clients. Version 0.3.0 is out. The public server at <code>connector.tgmcp.dev</code> already runs it, and self-hosters can pull <code>ghcr.io/qelphybox/tg-mcp:0.3.0</code>.</p>
+
+<h2>Sending no longer detours through a browser</h2>
+<p>Until now every <code>send_message</code> opened a confirmation page. It worked only in the browser where you had signed in, and on a phone the best it could do was turn the message into a Draft. It got in the way more than it protected.</p>
+<p>From 0.3.0 a message sends at once, and asking you first is your AI app's job: Claude, ChatGPT and the rest already have permission prompts for that. The tool is marked as destructive, so clients ask by default. The limits stay on the server, whatever the client does:</p>
+<ul>
+<li>only the chats you picked at sign-in, and only ones you already have a conversation with;</li>
+<li>at most 5 messages a minute to one chat and 20 writes per 10 minutes for the account;</li>
+<li>never the same text twice within a minute;</li>
+<li>text only, never forwarded.</li>
+</ul>
+<p>The reasoning, and the risk we accepted, are in <a href="https://github.com/qelphybox/tg-mcp/blob/main/docs/adr/0008-writes-are-approved-by-the-client.md">ADR-0008</a>.</p>
+<p><strong>If you connected with "Send messages" before 0.3.0</strong>, that connection now sends without the page too. If you don't want that, remove the connector or connect again without "Send messages".</p>
+
+<h2>/forget: delete your data without the AI app</h2>
+<p>Removing the connector in your AI app doesn't always reach the server: some apps only forget their own tokens. <a href="https://connector.tgmcp.dev/forget">connector.tgmcp.dev/forget</a> fixes that. Log in with the QR code, see which apps hold a connection to your account and press <strong>Delete</strong>. Every connection goes, with its tokens and its encrypted Telegram session, and the login made for the check is ended right after.</p>
+
+<h2>More of Telegram is readable</h2>
+<ul>
+<li><strong>Comments under channel posts.</strong> A post shows how many comments it has, and <code>get_messages</code> with <code>comments_of</code> reads them, newest first.</li>
+<li><strong>Polls.</strong> A message with a poll carries its question, options, vote counts where Telegram shows them, and your own vote. Who voted for what is never fetched.</li>
+</ul>
+
+<h2>Clearer errors for agents</h2>
+<p>A tool called with a parameter it doesn't take used to ignore it silently. Now it is an error that suggests the right name: <code>unknown parameter `pinnedOnly`; did you mean `pinned_only`?</code> Every input schema also says <code>additionalProperties: false</code>, so clients that validate locally catch the typo before the call.</p>
+<p>Also fixed: <code>list_chats</code> no longer drops pinned chats when you have more of them than <code>limit</code>.</p>
+
+<h2>Self-hosting got smaller and simpler</h2>
+<ul>
+<li>The image is a static binary on <code>distroless/static</code>: about 15 MB, down from 45, for amd64 and arm64.</li>
+<li>It comes with a built-in Telegram app, so you don't register one at my.telegram.org.</li>
+<li>The database lives in <code>/data</code> by default: mount a volume there and you're done.</li>
+<li>On Railway, Render, Fly.io and Koyeb the server listens on the platform's <code>PORT</code> and finds its public URL by itself.</li>
+<li><code>compose.yaml</code> runs it on a VPS, with HTTPS through Caddy when you set <code>TG_MCP_DOMAIN</code>.</li>
+</ul>
+<p>The shortest start is one line:</p>
+<pre><code>docker run -d -p 127.0.0.1:8080:8080 -v tg-mcp-data:/data ghcr.io/qelphybox/tg-mcp</code></pre>
+<p><strong>Before upgrading:</strong> a container with <code>PORT</code> in its environment now listens on that port, not 8080. Set <code>TG_MCP_BIND=0.0.0.0:8080</code> to keep 8080.</p>
+
+<h2>The site in Russian</h2>
+<p>The landing page now has a <a href="/ru/" hreflang="ru">Russian version</a>, with the same demo and FAQ.</p>
+
+<p>Everything else is in the <a href="https://github.com/qelphybox/tg-mcp/blob/main/CHANGELOG.md">changelog</a> and on the <a href="https://github.com/qelphybox/tg-mcp/releases/tag/v0.3.0">release page</a>. Found a bug, or missing something in Telegram? <a href="https://github.com/qelphybox/tg-mcp/issues">Open an issue</a>.</p>
+</article>
+<div class="end"><a href="/blog/">All posts</a><a href="/blog/feed.xml">Atom feed</a><a href="/">Connect tg-mcp</a></div>
+</main>
+</body>
+</html>

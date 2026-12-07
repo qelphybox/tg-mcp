@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A blog at [tgmcp.dev/blog/](https://tgmcp.dev/blog/)**, in English and [Russian](https://tgmcp.dev/ru/blog/), on the same GitHub Pages site with no build step: hand-written HTML pages sharing `site/blog/blog.css`, an Atom feed per language, `hreflang` between a post and its translation, JSON-LD `BlogPosting`, the sitemap and `llms.txt`. The first post announces 0.3.0. Both landing pages link to it from the header and the footer. `tests/site/blog-check.cjs` keeps the hand-kept lists honest: every post is in its index, feed and the sitemap, its metadata agrees with the page, its translations link back, and no blog page overflows from 320 to 1920 px. How to add a post: `docs/blog.md`.
+
 ## 0.3.0
 
 ### Read this before upgrading

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tg-mcp 0.3.0: сообщения уходят сразу, /forget, образ на 15 МБ · блог tg-mcp</title>
+<meta name="description" content="tg-mcp 0.3.0: send_message больше не гоняет через страницу в браузере, /forget удаляет ваши данные без токена, читаются комментарии и опросы, Docker-образ весит 15 МБ.">
+<link rel="canonical" href="https://tgmcp.dev/ru/blog/tg-mcp-0-3-0/">
+<link rel="alternate" hreflang="en" href="https://tgmcp.dev/blog/tg-mcp-0-3-0/">
+<link rel="alternate" hreflang="ru" href="https://tgmcp.dev/ru/blog/tg-mcp-0-3-0/">
+<link rel="alternate" hreflang="x-default" href="https://tgmcp.dev/blog/tg-mcp-0-3-0/">
+<link rel="alternate" type="application/atom+xml" href="https://tgmcp.dev/ru/blog/feed.xml" title="Блог tg-mcp">
+<meta name="theme-color" content="#000000">
+<meta property="og:site_name" content="tg-mcp">
+<meta property="og:type" content="article">
+<meta property="og:title" content="tg-mcp 0.3.0: сообщения уходят сразу, /forget, образ на 15 МБ">
+<meta property="og:description" content="send_message больше не гоняет через страницу в браузере, /forget удаляет ваши данные без токена, Docker-образ весит 15 МБ.">
+<meta property="og:url" content="https://tgmcp.dev/ru/blog/tg-mcp-0-3-0/">
+<meta property="og:locale" content="ru_RU">
+<meta property="og:image" content="https://tgmcp.dev/ru/og.jpg">
+<meta property="article:published_time" content="2026-12-06">
+<meta name="twitter:card" content="summary_large_image">
+<script defer src="https://cloud.umami.is/script.js" data-website-id="552e4a6b-90d4-4f64-bf3e-ed0e49c563c6" data-domains="tgmcp.dev" data-do-not-track="true"></script>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/unbounded-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/golos-text-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/blog/blog.css">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@type": "BlogPosting",
+ "@id": "https://tgmcp.dev/ru/blog/tg-mcp-0-3-0/#post",
+ "headline": "tg-mcp 0.3.0: сообщения уходят сразу, /forget, образ на 15 МБ",
+ "datePublished": "2026-12-06",
+ "inLanguage": "ru",
+ "url": "https://tgmcp.dev/ru/blog/tg-mcp-0-3-0/",
+ "image": "https://tgmcp.dev/ru/og.jpg",
+ "author": {"@type": "Person", "@id": "https://github.com/qelphybox#person", "name": "Kirill Bobykin", "url": "https://github.com/qelphybox"},
+ "about": {"@id": "https://tgmcp.dev/#app"}
+}
+</script>
+</head>
+<body>
+<div class="wall" aria-hidden="true"></div>
+<nav class="halo" aria-label="Основное меню">
+<a href="/ru/">← tg-mcp</a>
+<span class="links"><a href="/ru/blog/">Блог</a><span class="lang"><a href="/blog/tg-mcp-0-3-0/" hreflang="en" lang="en" aria-label="English version">EN</a>/<span aria-current="page">RU</span></span></span>
+</nav>
+<main>
+<article>
+<h1>tg-mcp 0.3.0: сообщения уходят сразу, /forget, образ на 15 МБ</h1>
+<p class="meta"><time datetime="2026-12-06">6 декабря 2026</time> · <a href="https://github.com/qelphybox">Кирилл Бобыкин</a></p>
+
+<p class="lead">tg-mcp — MCP-сервер с открытым кодом, который подключает ваш личный аккаунт Telegram к Claude, ChatGPT, Gemini, Cursor и другим MCP-клиентам. Вышла версия 0.3.0. Публичный сервер <code>connector.tgmcp.dev</code> уже на ней, а для своего сервера берите образ <code>ghcr.io/qelphybox/tg-mcp:0.3.0</code>.</p>
+
+<h2>Отправка больше не ходит через браузер</h2>
+<p>До сих пор каждый <code>send_message</code> открывал страницу подтверждения. Работала она только в том браузере, где вы входили, а на телефоне в лучшем случае превращала сообщение в черновик. Мешала она больше, чем защищала.</p>
+<p>С 0.3.0 сообщение уходит сразу, а спрашивать вас перед отправкой — дело вашего ИИ-приложения: у Claude, ChatGPT и остальных для этого уже есть запросы разрешений. Инструмент помечен как необратимый, так что по умолчанию клиенты спрашивают. Ограничения остаются на сервере, что бы ни делал клиент:</p>
+<ul>
+<li>только чаты, которые вы выбрали при входе, и только те, где у вас уже есть переписка;</li>
+<li>не больше 5 сообщений в минуту в один чат и 20 действий на запись за 10 минут на аккаунт;</li>
+<li>один и тот же текст не уходит дважды за минуту;</li>
+<li>только текст, никаких пересылок.</li>
+</ul>
+<p>Почему так и какой риск мы приняли, расписано в <a href="https://github.com/qelphybox/tg-mcp/blob/main/docs/adr/0008-writes-are-approved-by-the-client.md" hreflang="en">ADR-0008</a> (на английском).</p>
+<p><strong>Если вы подключались с «Отправкой сообщений» до 0.3.0</strong>, это подключение теперь тоже отправляет без страницы. Если вам это не нужно, удалите коннектор или подключитесь заново без «Отправки сообщений».</p>
+
+<h2>/forget: удалить свои данные без ИИ-приложения</h2>
+<p>Удаление коннектора в ИИ-приложении не всегда доходит до сервера: некоторые приложения просто забывают свои токены. Для этого есть <a href="https://connector.tgmcp.dev/forget">connector.tgmcp.dev/forget</a>. Войдите по QR-коду, посмотрите, какие приложения подключены к вашему аккаунту, и нажмите <strong>Delete</strong>. Удалятся все подключения вместе с токенами и зашифрованной сессией Telegram, а вход для проверки завершится сразу после этого.</p>
+
+<h2>Из Telegram читается больше</h2>
+<ul>
+<li><strong>Комментарии под постами каналов.</strong> У поста видно, сколько под ним комментариев, а <code>get_messages</code> с <code>comments_of</code> читает их, начиная с новых.</li>
+<li><strong>Опросы.</strong> В сообщении с опросом есть вопрос, варианты, число голосов там, где Telegram его показывает, и ваш собственный голос. Кто за что голосовал, сервер не запрашивает никогда.</li>
+</ul>
+
+<h2>Понятные ошибки для агентов</h2>
+<p>Раньше инструмент молча игнорировал параметр, которого не знает. Теперь это ошибка с подсказкой правильного имени: <code>unknown parameter `pinnedOnly`; did you mean `pinned_only`?</code> Вдобавок во всех схемах входных данных стоит <code>additionalProperties: false</code>, так что клиенты с локальной валидацией ловят опечатку ещё до вызова.</p>
+<p>И исправлено: <code>list_chats</code> больше не теряет закреплённые чаты, когда их больше, чем <code>limit</code>.</p>
+
+<h2>Свой сервер стал меньше и проще</h2>
+<ul>
+<li>Образ — статический бинарник на <code>distroless/static</code>: около 15 МБ вместо 45, для amd64 и arm64.</li>
+<li>Внутри уже есть встроенное приложение Telegram, регистрировать своё на my.telegram.org не нужно.</li>
+<li>База по умолчанию лежит в <code>/data</code>: примонтируйте туда том, и всё.</li>
+<li>На Railway, Render, Fly.io и Koyeb сервер слушает <code>PORT</code> платформы и сам определяет свой публичный адрес.</li>
+<li><code>compose.yaml</code> поднимает его на VPS, а с <code>TG_MCP_DOMAIN</code> ещё и HTTPS через Caddy.</li>
+</ul>
+<p>Самый короткий старт — одна строка:</p>
+<pre><code>docker run -d -p 127.0.0.1:8080:8080 -v tg-mcp-data:/data ghcr.io/qelphybox/tg-mcp</code></pre>
+<p><strong>Перед обновлением:</strong> контейнер с <code>PORT</code> в окружении теперь слушает этот порт, а не 8080. Чтобы остаться на 8080, задайте <code>TG_MCP_BIND=0.0.0.0:8080</code>.</p>
+
+<h2>Сайт на русском</h2>
+<p>У лендинга появилась <a href="/ru/">русская версия</a> с тем же демо и ответами на вопросы.</p>
+
+<p>Всё остальное — в <a href="https://github.com/qelphybox/tg-mcp/blob/main/CHANGELOG.md" hreflang="en">списке изменений</a> и на <a href="https://github.com/qelphybox/tg-mcp/releases/tag/v0.3.0" hreflang="en">странице релиза</a>. Нашли баг или чего-то не хватает? <a href="https://github.com/qelphybox/tg-mcp/issues">Заведите issue</a>.</p>
+</article>
+<div class="end"><a href="/ru/blog/">Все записи</a><a href="/ru/blog/feed.xml">Atom-лента</a><a href="/ru/">Подключить tg-mcp</a></div>
+</main>
+</body>
+</html>
