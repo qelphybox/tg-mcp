@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **Transcription without Telegram Premium, on a self-hosted server that opts in** (#59, [ADR-0006](docs/adr/0006-server-side-stt-is-opt-in.md)). get_media `transcribe` still asks Telegram first; when Telegram won't transcribe for the account (no Premium and no trial, the week's trial used up, too long for a trial) and the server runs the new `-stt` image with `TG_MCP_STT_MODEL` pointing at a whisper.cpp model, the server transcribes the voice message or video message itself: fetched through the account's download limiter, decoded in memory (Opus in Ogg, AAC in MP4), never written to disk, logged or sent anywhere. Up to 5 minutes per message, one at a time per server with up to 3 waiting (beyond that: busy, retry in 30 s). Every transcription now says `transcribed_by`: `telegram` or `server`. Steps, models and costs: [docs/stt.md](docs/stt.md). The hosted instance doesn't turn it on.
+
+### Self-hosting
+
+- **A second image per release, `ghcr.io/qelphybox/tg-mcp:<version>-stt`** (also `X.Y-stt`, `latest-stt`; amd64 and arm64): the default image with whisper.cpp and the audio decoders compiled in (cargo feature `stt`). No model inside: download one (`scripts/stt-model.sh`) and mount it. The default image is unchanged.
+
 ## 0.3.0
 
 ### Read this before upgrading

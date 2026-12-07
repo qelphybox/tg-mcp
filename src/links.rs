@@ -373,7 +373,7 @@ async fn serve(
 fn refused(auth: &AuthState, taken: &Taken, err: TgError) -> Response {
     tracing::warn!(grant_id = %taken.grant_id, error = %err, "media link download refused");
     match err {
-        TgError::InvalidInput(_) => {
+        TgError::InvalidInput(_) | TgError::TranscriptionRefused { .. } => {
             auth.links.forget(&taken.key);
             bare(StatusCode::NOT_FOUND)
         }
@@ -384,7 +384,8 @@ fn refused(auth: &AuthState, taken: &Taken, err: TgError) -> Response {
         TgError::FloodWait { seconds, .. }
         | TgError::RateLimited { seconds }
         | TgError::WritesLimited { seconds, .. }
-        | TgError::SlowMode { seconds } => {
+        | TgError::SlowMode { seconds }
+        | TgError::SttBusy { seconds } => {
             auth.links.refund(&taken.key);
             let mut response = bare(StatusCode::SERVICE_UNAVAILABLE);
             response
