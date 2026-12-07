@@ -4,7 +4,7 @@
 
 ### New
 
-- **get_media mode `document`: plain-text files for clients without a shell** (#58). A `.txt`, `.csv`, `.md` or `.json` file in a chat (`text/*` or `application/json`, or by extension when Telegram reports no telling MIME type) comes back as its text in a text block of its own, after a short text saying what the file is and `document` = { `mime_type`, `size_bytes`, `chars`, `text_truncated` }. Files up to 1 MB, fetched part by part through the account's limiter like `download`; text up to 100000 characters (`text_truncated: true` when cut, with a pointer to `download`); decoded as UTF-8 (bad bytes replaced) and sanitised like message text. A PDF, any other file or media, or a bigger file is an error pointing to `download`. Logs carry the message id and sizes only.
+- **get_media mode `document`: plain-text files for clients without a shell** (#58). A `.txt`, `.csv`, `.md` or `.json` file in a chat (`text/*` or `application/json`, or by extension when Telegram reports no telling MIME type) comes back as its text in a text block of its own, after a short text saying what the file is and `document` = { `mime_type`, `size_bytes`, `chars`, `text_truncated` }. Files up to 1 MiB, fetched part by part through the account's limiter like `download`; text up to 100000 characters (`text_truncated: true` when cut, with a pointer to `download`); decoded as UTF-8 (bad bytes replaced) and sanitised like message text. A PDF, any other file or media, or a bigger file is an error pointing to `download`. Logs carry the message id and sizes only.
 
 ### Changed
 

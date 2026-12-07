@@ -567,6 +567,8 @@ pub mod s22 {
     pub const BIG: &str = "s22-big.txt";
     pub const PDF: &str = "s22-tickets.pdf";
     pub const PHOTO: &str = "s22-photo.png";
+    /// Every file's name, in the order the Peer sends them.
+    pub const NAMES: [&str; 6] = [NOTES, TABLE, LONG, BIG, PDF, PHOTO];
     /// The long file's length in characters: over the 100000 returned.
     pub const LONG_CHARS: usize = 120_000;
     /// The big file's size: over the 1 MiB mode `document` reads.

@@ -158,7 +158,7 @@ fn check(message_id: i32, file: &MediaFile) -> Result<(), TgError> {
     }
     if file.size > MAX_DOCUMENT_BYTES {
         return Err(TgError::InvalidInput(format!(
-            "message {message_id}'s document is {} bytes; mode document reads files up to 1 MB \
+            "message {message_id}'s document is {} bytes; mode document reads files up to 1 MiB \
              ({MAX_DOCUMENT_BYTES} bytes); use mode download",
             file.size
         )));

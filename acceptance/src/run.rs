@@ -466,31 +466,12 @@ impl McpSession {
         tool: &str,
         arguments: Value,
     ) -> Result<std::result::Result<Value, String>> {
-        let Value::Object(arguments) = arguments else {
-            anyhow::bail!("{tool}: arguments must be an object");
-        };
-        let result = self
-            .client
-            .call_tool(CallToolRequestParams::new(tool.to_string()).with_arguments(arguments))
-            .await;
-        let result = match result {
-            Ok(result) => result,
-            Err(rmcp::ServiceError::McpError(e)) => return Ok(Err(e.message.to_string())),
-            Err(e) => return Err(anyhow::Error::new(e).context(tool.to_string())),
-        };
-        let text = result
-            .content
-            .iter()
-            .filter_map(|c| c.as_text().map(|t| t.text.clone()))
-            .collect::<Vec<_>>()
-            .join("\n");
-        if result.is_error == Some(true) {
-            return Ok(Err(text));
-        }
-        Ok(Ok(result
-            .structured_content
-            .clone()
-            .unwrap_or(Value::String(text))))
+        Ok(self.call_with_texts(tool, arguments).await?.map(
+            |(structured, texts)| match structured {
+                Value::Null => Value::String(texts.join("\n")),
+                structured => structured,
+            },
+        ))
     }
 
     /// `tool`'s structured result and its text blocks, in order; an error

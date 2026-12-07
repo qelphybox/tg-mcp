@@ -411,12 +411,12 @@ Then on the server: `kamal app logs | grep -e 'media transcription served' -e 't
 
 ## 22. get_media `document` reads a plain-text file without a shell
 
-#58. Automated (ADR-0009): `cargo accept s22`, `cargo accept --fake s22`. With a `read` Grant, the Peer sends the Test account in A a `.txt`, a `.csv` sent as `application/octet-stream`, a 120000-character `.txt`, a 1.1 MB `.txt`, a PDF and a photo; it checks:
+#58. Automated (ADR-0009): `cargo accept s22`, `cargo accept --fake s22`. With a `read` Grant, the Peer sends the Test account in A a `.txt`, a `.csv` sent as `application/octet-stream`, a 120000-character `.txt`, a 1.1 MB (over 1 MiB) `.txt`, a PDF and a photo; it checks:
 
 1. The `.txt`: two text blocks, `Message N: document "s22-notes.txt", text/plain, <size> bytes. …` then the file's text word for word, its BOM, CRs and hidden character gone; `document` = `{ mime_type: "text/plain", size_bytes, chars, text_truncated: false }`.
 2. The `.csv`: read by its extension, word for word.
 3. The long `.txt`: its first 100000 characters, `text_truncated: true`, `chars: 120000`, and the first block says it was cut and points to `download`.
-4. The PDF, the photo and the 1.1 MB file: errors saying `is a PDF`, `is a photo, not a document`, `up to 1 MB`, each pointing to mode `download`.
+4. The PDF, the photo and the 1.1 MB file: errors saying `is a PDF`, `is a photo, not a document`, `up to 1 MiB`, each pointing to mode `download`.
 5. The server logs `media document served` lines and no file name; the run's sentence inside the files is in neither the logs nor the database (the invariants).
 
 The Peer's files are deleted at the end, but for `s22-table.csv`, which the Human check reads.

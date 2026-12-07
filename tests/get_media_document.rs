@@ -292,7 +292,7 @@ async fn pdfs_other_files_other_media_and_big_files_are_errors_pointing_to_downl
         (10, "is a PDF"),
         (14, "not a plain-text file"),
         (15, "is a voice, not a document"),
-        (16, "up to 1 MB"),
+        (16, "up to 1 MiB"),
     ] {
         let error = read(&client, id).await.unwrap_err();
         assert!(error.contains(says), "{id}: {error}");

@@ -2,7 +2,7 @@
 //! client without a shell. The Peer sends files to the Test account in A: a
 //! `.txt` comes back as its text (sanitised) in a text block of its own, a
 //! `.csv` without a telling MIME type by its extension, a long one cut to
-//! 100000 characters and saying so; a PDF, a photo and a file over 1 MB are
+//! 100000 characters and saying so; a PDF, a photo and a file over 1 MiB are
 //! errors pointing to `download`. Nothing of the files reaches the logs.
 //!
 //! The fake Telegram takes no messages at run time: on it the files are the
@@ -151,7 +151,7 @@ async fn s22_run(run: &mut Run, undo: &mut Undo) -> Result<()> {
     for (name, says) in [
         (s22::PDF, "is a PDF"),
         (s22::PHOTO, "is a photo, not a document"),
-        (s22::BIG, "up to 1 MB"),
+        (s22::BIG, "up to 1 MiB"),
     ] {
         let answer = session
             .try_call("get_media", args(&a, id(name), "document"))
@@ -173,7 +173,7 @@ async fn s22_run(run: &mut Run, undo: &mut Undo) -> Result<()> {
             log.contains("media document served"),
             "the server logged no 'media document served' line"
         );
-        for name in [s22::NOTES, s22::TABLE, s22::LONG] {
+        for name in s22::NAMES {
             ensure!(!log.contains(name), "the server's log names {name}");
         }
         run.passed("the server's log has 'media document served' lines and no file name");
@@ -222,14 +222,7 @@ async fn read(session: &McpSession, chat: &str, id: i64) -> Result<(Value, Strin
 /// in A, by name (the photo by its kind). The Test account sees the Peer's
 /// messages a moment after they are sent: waits up to 30 s for all of them.
 async fn arrived(session: &McpSession, chat: &str, after: i64) -> Result<HashMap<String, i64>> {
-    let names = [
-        s22::NOTES,
-        s22::TABLE,
-        s22::LONG,
-        s22::BIG,
-        s22::PDF,
-        s22::PHOTO,
-    ];
+    let names = s22::NAMES;
     let mut found = HashMap::new();
     for _ in 0..30 {
         let page = session
