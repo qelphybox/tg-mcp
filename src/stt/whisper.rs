@@ -28,6 +28,7 @@ impl Whisper {
     /// The model at `path`. A missing, unreadable or malformed file is an
     /// error saying which.
     pub fn load(path: &Path) -> anyhow::Result<Self> {
+        cpu_supported()?;
         whisper_rs::install_logging_hooks();
         let meta = std::fs::metadata(path).with_context(|| {
             format!(
@@ -75,6 +76,34 @@ impl Whisper {
     pub fn multilingual(&self) -> bool {
         self.context.is_multilingual()
     }
+}
+
+/// The -stt image builds ggml for x86-64-v3 on amd64 (Dockerfile): on an
+/// older CPU it would die with SIGILL on the first transcription, so say so
+/// at startup instead. arm64 builds for its baseline: nothing to check.
+fn cpu_supported() -> anyhow::Result<()> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let missing: Vec<&str> = [
+            ("AVX", std::arch::is_x86_feature_detected!("avx")),
+            ("AVX2", std::arch::is_x86_feature_detected!("avx2")),
+            ("FMA", std::arch::is_x86_feature_detected!("fma")),
+            ("F16C", std::arch::is_x86_feature_detected!("f16c")),
+            ("BMI2", std::arch::is_x86_feature_detected!("bmi2")),
+        ]
+        .into_iter()
+        .filter_map(|(name, has)| (!has).then_some(name))
+        .collect();
+        if !missing.is_empty() {
+            bail!(
+                "TG_MCP_STT_MODEL is set, but this CPU lacks {}: the -stt image's \
+                 speech-to-text needs an x86-64-v3 CPU (AVX2; Intel Haswell or AMD Zen, \
+                 2013 or later). Unset TG_MCP_STT_MODEL to run without it.",
+                missing.join(", ")
+            );
+        }
+    }
+    Ok(())
 }
 
 impl Recogniser for Whisper {
