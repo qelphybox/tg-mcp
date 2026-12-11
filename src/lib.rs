@@ -66,17 +66,9 @@ pub fn app(config: &Config, deps: Deps, shutdown: CancellationToken) -> Router {
     auth::spawn_flow_sweeper(&auth);
     spawn_stats(&auth);
 
-    let experimental_documents = config.experimental_documents;
     let stt = deps.stt;
     let mcp = StreamableHttpService::new(
-        move || {
-            Ok(TgMcp::new(
-                links.clone(),
-                recent_sends.clone(),
-                experimental_documents,
-                stt.clone(),
-            ))
-        },
+        move || Ok(TgMcp::new(links.clone(), recent_sends.clone(), stt.clone())),
         Arc::new(LocalSessionManager::default()),
         StreamableHttpServerConfig::default()
             .with_allowed_hosts(config.allowed_hosts())
