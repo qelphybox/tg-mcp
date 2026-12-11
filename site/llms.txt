@@ -29,6 +29,7 @@ In Russian: https://tgmcp.dev/ru/ (the same page, the same server).
 - [Tools](https://github.com/qelphybox/tg-mcp#tools): every tool with its inputs and outputs
 - [Security model](https://github.com/qelphybox/tg-mcp#security-model): the Telegram session is stored encrypted with a key that only the AI app's tokens carry; message content is never stored or logged
 - [Self-hosting](https://github.com/qelphybox/tg-mcp#self-hosting): one Docker image for amd64 and arm64 (`ghcr.io/qelphybox/tg-mcp`) that runs with no configuration and a built-in Telegram app; `compose.yaml` adds HTTPS through Caddy for claude.ai and Claude desktop
+- [Blog](https://tgmcp.dev/blog/): release notes and engineering posts (Atom feed: https://tgmcp.dev/blog/feed.xml; in Russian: https://tgmcp.dev/ru/blog/)
 - [Privacy policy](https://tgmcp.dev/privacy.html): what the public server stores and what it never stores
 
 ## Optional
