@@ -441,6 +441,7 @@ pub async fn consent_page(
             redirect_is_loopback: redirect_is_loopback(&request.redirect_uri),
             account_name: &account_name,
             account_username: logged_in.account.username.as_deref(),
+            offers_write: auth.writes,
         },
     )
 }
@@ -495,7 +496,12 @@ pub async fn consent_submit(
     if !matches!(login.purpose, Purpose::Authorize(_)) {
         return not_an_authorization();
     }
-    let scopes = form.scopes();
+    // A hand-made form gets no writing the screen didn't offer.
+    let scopes = if auth.writes {
+        form.scopes()
+    } else {
+        Scopes::READ_ONLY
+    };
     drop(login);
     let Some(login) = auth.flows.take_login(&id) else {
         return expired();

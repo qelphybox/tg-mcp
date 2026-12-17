@@ -268,6 +268,9 @@ pub struct ConsentView<'a> {
     pub redirect_is_loopback: bool,
     pub account_name: &'a str,
     pub account_username: Option<&'a str>,
+    /// The write switch is shown: off on a server whose operator turned
+    /// writing off (`TG_MCP_WRITES=off`).
+    pub offers_write: bool,
 }
 
 /// An eye: reading.
@@ -297,6 +300,14 @@ fn consent_body(view: &ConsentView<'_>) -> String {
         "" => "The app gave no name.".to_string(),
         name => format!("The app calls itself “{}” (not verified).", esc(name)),
     };
+    let write = if view.offers_write {
+        format!(
+            r#"
+    <label class="scope"><span class="ico">{WRITE_ICON}</span><input type="checkbox" class="write" name="scope" value="write"> <span><b>Allow it to write</b>: send messages as you, react, mark chats as read and write drafts, in any of your chats.</span></label>"#
+        )
+    } else {
+        String::new()
+    };
     format!(
         r#"<form method="post" action="/login/{id}/consent" class="consent">
 <div class="who">
@@ -304,8 +315,7 @@ fn consent_body(view: &ConsentView<'_>) -> String {
 <p class="muted">{client}</p>
   <fieldset class="scopes">
     <legend class="muted">It may:</legend>
-    <label class="scope"><span class="ico">{READ_ICON}</span><input type="checkbox" checked disabled> <span><b>Read</b> chats and messages, and download their media. Always included.</span></label>
-    <label class="scope"><span class="ico">{WRITE_ICON}</span><input type="checkbox" class="write" name="scope" value="write"> <span><b>Allow it to write</b>: send messages as you, react, mark chats as read and write drafts, in any of your chats.</span></label>
+    <label class="scope"><span class="ico">{READ_ICON}</span><input type="checkbox" checked disabled> <span><b>Read</b> chats and messages, and download their media. Always included.</span></label>{write}
   </fieldset>
   <p class="muted read-only">It can only read: it can't send, edit or delete anything.</p>
   <p class="muted writes" hidden>Its messages go out at once, as you, to any chat or person it can name. Whether you are asked first is up to the app. It can't edit, delete or forward messages.</p>
@@ -411,6 +421,7 @@ mod tests {
             redirect_is_loopback: loopback,
             account_name: "Alice",
             account_username: Some("alice"),
+            offers_write: true,
         }
     }
 
@@ -510,6 +521,7 @@ mod tests {
             redirect_is_loopback: false,
             account_name: "<i>Mallory</i>",
             account_username: Some("m&m"),
+            offers_write: true,
         });
         assert!(!html.contains("<script>"), "{html}");
         assert!(
@@ -532,6 +544,7 @@ mod tests {
             redirect_is_loopback: false,
             account_name: "Al\u{202E}ice\u{2066}",
             account_username: Some("ali\u{200F}ce"),
+            offers_write: true,
         });
         assert!(html.contains("Claude"), "{html}");
         assert!(html.contains("edoC"), "{html}");
@@ -601,6 +614,25 @@ mod tests {
         assert!(
             html.contains(r#"<p class="muted writes" hidden>"#),
             "{html}"
+        );
+    }
+
+    #[test]
+    fn with_writing_turned_off_there_is_no_switch() {
+        let html = consent_body(&ConsentView {
+            offers_write: false,
+            ..view("Claude", "claude.ai", false)
+        });
+        let page = text(&shown(&html));
+        assert!(
+            page.starts_with("Allow claude.ai read-only access to all chats of Alice (@alice)?"),
+            "{page}"
+        );
+        assert!(!html.contains(r#"name="scope""#), "{html}");
+        assert!(!page.contains("Allow it to write"), "{page}");
+        assert!(
+            page.contains("It can only read: it can't send, edit or delete anything."),
+            "{page}"
         );
     }
 

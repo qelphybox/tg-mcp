@@ -98,6 +98,15 @@ async fn main() -> anyhow::Result<()> {
         public_url_source = %config.public_url_source,
         "listening"
     );
+    // ADR-0010: an operator may run a read-only instance.
+    if config.writes {
+        tracing::info!(TG_MCP_WRITES = "on", "writing is on: Consent offers it");
+    } else {
+        tracing::info!(
+            TG_MCP_WRITES = "off",
+            "writing is off: every connection is read-only"
+        );
+    }
 
     axum::serve(
         listener,

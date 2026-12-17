@@ -59,6 +59,8 @@ pub struct Scopes(u8);
 
 /// The mark of a Grant that predates `write`; above every Scope's bit.
 const PREDATES_WRITE: u8 = 1 << 7;
+/// The mark of a Grant on a server whose operator turned writing off.
+const WRITES_OFF: u8 = 1 << 6;
 
 /// Longest `scope` value `/authorize` accepts: every name once, with room for
 /// repeats, never a reason to parse kilobytes.
@@ -104,6 +106,19 @@ impl Scopes {
     /// `organize` before `write` existed: connecting again gets writes back.
     pub fn predates_write(self) -> bool {
         self.0 & PREDATES_WRITE != 0
+    }
+
+    /// These Scopes on a server whose operator turned writing off
+    /// (`TG_MCP_WRITES=off`): `read` only, marked so a refused write and the
+    /// `instructions` say why. The stored Grant keeps its Scopes: with writing
+    /// on again, it writes again.
+    pub fn writes_turned_off(self) -> Scopes {
+        Scopes((self.0 & !Scope::Write.bit()) | WRITES_OFF)
+    }
+
+    /// Read-only because the server's operator turned writing off.
+    pub fn writes_off(self) -> bool {
+        self.0 & WRITES_OFF != 0
     }
 
     /// An OAuth `scope` request value (space-separated, RFC 6749 §3.3). Missing or
@@ -166,11 +181,14 @@ impl fmt::Display for Scopes {
 
 impl fmt::Debug for Scopes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Scopes({self}")?;
         if self.predates_write() {
-            write!(f, "Scopes({self}, predates write)")
-        } else {
-            write!(f, "Scopes({self})")
+            f.write_str(", predates write")?;
         }
+        if self.writes_off() {
+            f.write_str(", writes off")?;
+        }
+        f.write_str(")")
     }
 }
 
@@ -262,5 +280,20 @@ mod tests {
         assert!(!Scopes::from_stored("read").predates_write());
         // Never written by us, but `write` wins over a legacy name.
         assert_eq!(Scopes::from_stored("read draft write"), Scopes::READ_WRITE);
+    }
+
+    #[test]
+    fn writes_turned_off_leaves_read_and_says_why() {
+        for scopes in [
+            Scopes::READ_WRITE,
+            Scopes::READ_ONLY,
+            Scopes::from_stored("read draft send"),
+        ] {
+            let off = scopes.writes_turned_off();
+            assert!(!off.writes(), "{scopes:?}");
+            assert!(off.writes_off(), "{scopes:?}");
+            assert_eq!(off.to_string(), "read");
+        }
+        assert!(!Scopes::READ_WRITE.writes_off());
     }
 }

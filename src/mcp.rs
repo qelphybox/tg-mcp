@@ -155,7 +155,7 @@ pub struct Whoami {
 
 /// The server's `instructions` for a Grant with `scopes`: what it can and
 /// can't do, exactly. Read-only, read and write, or read-only because the
-/// Grant predates `write`.
+/// server's operator turned writing off or the Grant predates `write`.
 pub fn instructions(scopes: Scopes) -> String {
     let access = if scopes.writes() {
         "Access to the connected Telegram account: you can read chats, messages and media, \
@@ -163,6 +163,10 @@ pub fn instructions(scopes: Scopes) -> String {
          and write Drafts (text left in a chat's message field, replacing the Draft there; only \
          the user sends it). Each write may or may not be approved by the user's app: write \
          only what the user asked for. You cannot edit, delete or forward messages."
+    } else if scopes.writes_off() {
+        "Read-only access to the connected Telegram account: nothing is ever sent, edited or \
+         deleted. The operator of this server turned writing off, for every connection: \
+         connecting again doesn't change that."
     } else if scopes.predates_write() {
         "Read-only access to the connected Telegram account: nothing is ever sent, edited or \
          deleted. This connection was made before writing became one choice, so it can no \
@@ -210,6 +214,21 @@ mod instructions_tests {
                  {UNTRUSTED}"
             )
         );
+    }
+
+    #[test]
+    fn with_writing_turned_off_every_grant_is_told_why() {
+        for scopes in [Scopes::READ_WRITE, Scopes::READ_ONLY] {
+            assert_eq!(
+                instructions(scopes.writes_turned_off()),
+                format!(
+                    "Unofficial Telegram MCP server (uses the Telegram API). Read-only access to \
+                     the connected Telegram account: nothing is ever sent, edited or deleted. The \
+                     operator of this server turned writing off, for every connection: \
+                     connecting again doesn't change that. {UNTRUSTED}"
+                )
+            );
+        }
     }
 
     #[test]
