@@ -19,7 +19,7 @@ In Russian: https://tgmcp.dev/ru/ (the same page, the same server).
 ## What the AI can do
 
 - Read: list chats (unread only, by Chat folder, archived), read messages and threads, search messages across chats, find chats and contacts by name, read chat and profile info, list group members, read Drafts
-- Media: look at photos and video thumbnails, transcribe voice messages and video notes with Telegram's own transcription, or download files through a short-lived link
+- Media: look at photos and video thumbnails; transcribe voice messages and video notes with Telegram's own transcription, which needs Telegram Premium or Telegram's weekly free trial (without them, only a self-hosted server with the `-stt` image and a speech model transcribes, see [docs/stt.md](https://github.com/qelphybox/tg-mcp/blob/main/docs/stt.md); it is off on the public server); read a plain-text file (`.txt`, `.csv`, `.md`, `.json`, up to 1 MiB, text up to 100,000 characters) as text with `get_media` mode `document` (PDFs and other files are not read); or download files through a short-lived link
 - Write, only when allowed at sign-in: `save_draft` (text in a chat's message field that you send yourself); `send_message`, `react` and `mark_read` in the chats you picked, sent at once (your AI app decides whether to ask you first; the server enforces the chats and the limits)
 - Never: edit, delete or forward messages
 
@@ -28,7 +28,7 @@ In Russian: https://tgmcp.dev/ru/ (the same page, the same server).
 - [README](https://github.com/qelphybox/tg-mcp/blob/main/README.md): quick start, full tool reference, prompts, security model, self-hosting
 - [Tools](https://github.com/qelphybox/tg-mcp#tools): every tool with its inputs and outputs
 - [Security model](https://github.com/qelphybox/tg-mcp#security-model): the Telegram session is stored encrypted with a key that only the AI app's tokens carry; message content is never stored or logged
-- [Self-hosting](https://github.com/qelphybox/tg-mcp#self-hosting): one Docker image for amd64 and arm64 (`ghcr.io/qelphybox/tg-mcp`) that runs with no configuration and a built-in Telegram app; `compose.yaml` adds HTTPS through Caddy for claude.ai and Claude desktop
+- [Self-hosting](https://github.com/qelphybox/tg-mcp#self-hosting): one Docker image for amd64 and arm64 (`ghcr.io/qelphybox/tg-mcp`) that runs with no configuration and a built-in Telegram app, plus a `-stt` variant that, with a speech model you mount, transcribes voice messages without Telegram Premium; `compose.yaml` adds HTTPS through Caddy for claude.ai and Claude desktop
 - [Blog](https://tgmcp.dev/blog/): release notes and engineering posts (Atom feed: https://tgmcp.dev/blog/feed.xml; in Russian: https://tgmcp.dev/ru/blog/)
 - [Privacy policy](https://tgmcp.dev/privacy.html): what the public server stores and what it never stores
 

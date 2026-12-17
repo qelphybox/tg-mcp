@@ -11,6 +11,10 @@
 
 - **`TG_MCP_WRITES=off` makes an instance read-only** (#152): `scopes_supported` is `read`, Consent shows no write switch, a `write` request is granted `read`, and connections made with writing are read-only while it stays off: their write tools are not listed, a call and the `instructions` say the server's operator turned writing off. Back `on` (the default), they write again. Any other value stops the server at startup; the startup log says whether writing is on. connector.tgmcp.dev keeps writing on.
 
+### Landing page
+
+- **Voice messages say what they need.** The "What is a Telegram MCP server?" answer (both languages, the visible text and its FAQ schema) and `llms.txt` now say that transcribing a voice message takes Telegram Premium or Telegram's free trial, and that without them only a self-hosted server with speech-to-text does it. `llms.txt` also lists get_media's `document` mode (plain-text files read as text) and the `-stt` image.
+
 ## 0.4.0
 
 ### New
