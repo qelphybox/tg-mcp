@@ -49,6 +49,7 @@ use super::{
         Trial,
     },
     view::{self, Album, Picture, PictureSize, RawViewMessage, SizeForm},
+    wait::{MessageFeed, Pushed, Watch},
 };
 use crate::{
     limits::MethodClass,
@@ -407,6 +408,54 @@ impl FakeReads {
             .entry(account)
             .or_default()
             .push(read);
+    }
+}
+
+/// Messages that reach the Account while the server runs, as Telegram keeps
+/// them for all of its Grants, and how often each Account read a Chat's
+/// history (`messages.getHistory` and the like, one per get_messages page).
+#[derive(Debug, Default)]
+pub struct FakeInbox {
+    state: Mutex<InboxState>,
+}
+
+#[derive(Debug, Default)]
+struct InboxState {
+    arrived: std::collections::HashMap<(i64, ChatId), Vec<RawHistoryMessage>>,
+    reads: std::collections::HashMap<i64, usize>,
+}
+
+impl FakeInbox {
+    /// How many history pages the Account read.
+    pub fn reads(&self, account: i64) -> usize {
+        self.state
+            .lock()
+            .unwrap()
+            .reads
+            .get(&account)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn arrive(&self, account: i64, chat: ChatId, message: RawHistoryMessage) {
+        self.state
+            .lock()
+            .unwrap()
+            .arrived
+            .entry((account, chat))
+            .or_default()
+            .push(message);
+    }
+
+    /// One history read of `chat`: what arrived there so far.
+    fn read(&self, account: i64, chat: ChatId) -> Vec<RawHistoryMessage> {
+        let mut state = self.state.lock().unwrap();
+        *state.reads.entry(account).or_default() += 1;
+        state
+            .arrived
+            .get(&(account, chat))
+            .cloned()
+            .unwrap_or_default()
     }
 }
 
@@ -1250,6 +1299,10 @@ fn media_matches(filter: MediaFilter, m: &RawHistoryMessage) -> bool {
 #[derive(Debug, Clone)]
 pub struct FakeTelegram {
     data: FakeData,
+    /// The Grant's feed of new-message hints.
+    messages: MessageFeed,
+    /// Messages that reached the Account at run time, and its history reads.
+    inbox: Arc<FakeInbox>,
     known: KnownPeers,
     /// Like a Live client's, kept across requests per Grant.
     folder_cache: Arc<FolderCache>,
@@ -1767,6 +1820,8 @@ impl FakeTelegram {
         drafts.seed(data.account.id, &data.drafts);
         Self {
             data,
+            messages: MessageFeed::default(),
+            inbox: Arc::default(),
             known: Arc::default(),
             folder_cache: Arc::default(),
             folder_rpcs: Arc::default(),
@@ -2062,8 +2117,9 @@ impl Telegram for FakeTelegram {
         if let Some(topic) = query.topic {
             self.check_topic(chat, topic)?;
         }
-        let history = self.data.messages.get(&chat).map_or(&[][..], Vec::as_slice);
-        self.history_page(id, history, &query).await
+        let mut history = self.data.messages.get(&chat).cloned().unwrap_or_default();
+        history.extend(self.inbox.read(self.data.account.id, chat));
+        self.history_page(id, &history, &query).await
     }
 
     async fn get_chat_info(&self, id: ChatRef) -> Result<ChatInfo, TgError> {
@@ -2427,6 +2483,10 @@ impl Telegram for FakeTelegram {
 
     /// Like `messages.getAllDrafts`: one `updateDraftMessage` per Draft,
     /// with the Chats and users they are in.
+    fn watch_messages(&self) -> Result<Watch, TgError> {
+        self.messages.watch()
+    }
+
     async fn get_drafts(&self) -> Result<Drafts, TgError> {
         self.flood()?;
         let peers = self.peers();
@@ -3325,6 +3385,11 @@ struct FakeTelegramSide {
     drafts: Arc<FakeDrafts>,
     /// Every Account's sent messages.
     sent: Arc<FakeSent>,
+    /// Messages that reached every Account at run time.
+    inbox: Arc<FakeInbox>,
+    /// Each Grant's feed of new-message hints, as its Live client has one,
+    /// closed when the Live client goes.
+    feeds: Mutex<std::collections::HashMap<String, MessageFeed>>,
     /// Every Account's reactions.
     reactions: Arc<FakeReactions>,
     /// What every Account marked read.
@@ -3407,6 +3472,33 @@ impl FakeConnector {
         std::mem::take(&mut *self.telegram.folder_rpcs.lock().unwrap())
     }
 
+    /// Every Account's history reads, and messages that reached it at run time.
+    pub fn inbox(&self) -> Arc<FakeInbox> {
+        self.telegram.inbox.clone()
+    }
+
+    /// `message` reaches the Account in `chat`; with `push`, Telegram pushes
+    /// it to every Live client of the Account (a hint to its waiters), else
+    /// only a later read finds it.
+    pub fn arrive(&self, account: i64, chat: ChatId, message: RawHistoryMessage, push: bool) {
+        let hint = Pushed::Message {
+            chat,
+            id: message.id,
+            outgoing: message.out,
+        };
+        self.telegram.inbox.arrive(account, chat, message);
+        if !push {
+            return;
+        }
+        let live = self.telegram.live.lock().unwrap();
+        let feeds = self.telegram.feeds.lock().unwrap();
+        for (grant, _) in live.iter().filter(|(_, a)| **a == account) {
+            if let Some(feed) = feeds.get(grant) {
+                feed.publish(hint);
+            }
+        }
+    }
+
     /// Make every call to Telegram fail as if it were down.
     pub fn set_unreachable(&self, unreachable: bool) {
         self.telegram
@@ -3431,6 +3523,15 @@ impl FakeConnector {
             .lock()
             .unwrap()
             .remove(grant_id.as_str());
+        if let Some(feed) = self
+            .telegram
+            .feeds
+            .lock()
+            .unwrap()
+            .remove(grant_id.as_str())
+        {
+            feed.close();
+        }
         self.telegram.live.lock().unwrap().remove(grant_id.as_str())
     }
 
@@ -3490,8 +3591,18 @@ impl Connector for FakeConnector {
             .entry(grant.grant_id.as_str().to_string())
             .or_default()
             .clone();
+        let messages = self
+            .telegram
+            .feeds
+            .lock()
+            .unwrap()
+            .entry(grant.grant_id.as_str().to_string())
+            .or_default()
+            .clone();
         Ok(Arc::new(FakeTelegram {
             data,
+            messages,
+            inbox: self.telegram.inbox.clone(),
             known,
             folder_cache,
             folder_rpcs: self.telegram.folder_rpcs.clone(),
@@ -3530,6 +3641,9 @@ impl Connector for FakeConnector {
 
     /// Nothing is held open; the peer caches go, as with the Live clients.
     async fn shutdown(&self) {
+        for (_, feed) in self.telegram.feeds.lock().unwrap().drain() {
+            feed.close();
+        }
         self.telegram.live.lock().unwrap().clear();
         self.telegram.known.lock().unwrap().clear();
         self.telegram

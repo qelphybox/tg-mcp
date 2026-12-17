@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **get_messages waits for an answer** (#175). `after_id` with `wait` (1 to 25 seconds) holds the call until someone other than the account writes in the chat, then returns the newer messages (the account's own included); when nobody does, an empty page whose `next_after_id` is the same `after_id`, and `waited`, so the AI calls again. "Send this, then wait for the reply" now takes one call per 25 s instead of a model turn per poll. What Telegram pushes only wakes the waiter (ids, never text); the chat's history, re-read through the account's limiter at once, on each push, every 10 s and at the deadline, is what comes back, so a missed push costs latency, never a message. Cancelling the call stops it; revoking the connection ends it with an error; at most 4 waits per connection at once, a fifth is refused; `notifications/progress` every 10 s for clients that ask. 25 s stays under the 30 s the hosted instance's proxy allows a silent response.
+
 ## 0.5.0
 
 ### Read this before upgrading

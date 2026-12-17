@@ -1184,3 +1184,9 @@ Needs a Render account with a payment method (the Blueprint asks for the smalles
 7. **Streams aren't cut or held.** With the connector from step 4, ask for `get_media` with `download` on a video of a few MB: `curl -sS -o /dev/null -w '%{time_starttransfer} %{time_total} %{size_download}\n' '<the link>'` shows the first byte well before the end and the full size (no buffering, no cut). Leave Claude Code connected and idle for 10 minutes, then call `list_chats` again: it answers without re-authenticating. Render's articles state a 100-minute ceiling per HTTP request: a longer-lived event stream is closed and the client reconnects.
 
 8. **Clean up.** Delete the service and its disk in Render (Settings → Delete Web Service), and `claude mcp remove render-tg`.
+
+## 76. get_messages `wait`: a message from the other side ends the wait at once; nobody writing, an empty page with the same cursor
+
+#175. Automated (ADR-0009): `cargo accept wait` on the Test account, `cargo accept --fake wait` without Telegram. With a `read` Grant it calls get_messages in A with `after_id` = A's newest message and `wait: 20`; the Peer writes into A 3 s later: the call returns that message (not `outgoing`) in under 10 s. Called again from that message, with nobody writing: an empty page after about 20 s, `next_after_id` = the cursor, `waited: 20`. The run's own checks: no message text in the server's logs or database. The Fake world takes no messages at run time: there only the empty wait runs. `tests/get_messages_wait.rs` covers the rest on the fake: a missed push caught by the 10 s recheck, the account's own message not ending the wait, cancellation, revocation, the fifth concurrent wait refused, and `wait` without `after_id` or over 25.
+
+Still by hand: in claude.ai, ask "wait for A to answer me on Telegram" and answer from the phone within 20 s: the reply shows up in the same tool call.
