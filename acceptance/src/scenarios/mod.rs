@@ -2,6 +2,7 @@
 
 use crate::run::Scenario;
 
+mod audience;
 mod login;
 mod login_peer;
 mod s22;
@@ -23,6 +24,7 @@ mod write;
 pub static ALL: &[Scenario] = &[
     login::SCENARIO,
     login_peer::SCENARIO,
+    audience::SCENARIO,
     s22::SCENARIO,
     s42::SCENARIO,
     s53::SCENARIO,

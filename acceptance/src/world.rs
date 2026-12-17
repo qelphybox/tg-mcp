@@ -253,6 +253,11 @@ pub trait Peer: Party {
         emoji: &str,
     ) -> Result<bool>;
 
+    /// Reads `place` up to its newest message, as the Peer's phone does when
+    /// it opens the chat (`messages.readHistory`). False where the world
+    /// can't.
+    async fn read_place(&self, test_account: i64, place: PeerPlace) -> Result<bool>;
+
     /// Sends `file` to the Test account in A; the message's id as the Peer
     /// sees it, or `None` where the world takes no messages at run time.
     async fn send_file(&self, test_account: i64, file: &PeerFile) -> Result<Option<i32>>;

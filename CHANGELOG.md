@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Who read and who reacted** (#164). `get_messages` `audience_of: <message id>` returns that message with its `audience`: for the account's own message, when the other side of a private chat read it (`messages.getOutboxReadDate`) or who in a small group read it and when (`messages.getMessageReadParticipants`); and who reacted with which emoji and when (`messages.getMessageReactionsList`), paged by `audience_cursor`. When Telegram doesn't tell (privacy, too old, group too big, a channel, not the account's message), `read_unknown` / `reactions_unknown` says why instead of an empty list. Nothing is marked read.
 - **Unread mentions and reactions** (#162). `list_chats` shows each chat's `unread_mentions` and `unread_reactions` (from the dialog Telegram already sends; absent when 0), and `get_messages` `unread: "mentions"` / `"reactions"` reads only those messages, newest first, paged by `before_id`, in a forum with `topic` (`messages.getUnreadMentions` / `getUnreadReactions`). Reading never marks them read. The `catch_up` prompt reads them too.
 
 ## 0.5.0
