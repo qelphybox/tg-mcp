@@ -897,8 +897,13 @@ impl Telegram for LiveClient {
         Ok(page)
     }
 
-    async fn find_chats(&self, query: &str, limit: usize) -> Result<FoundChats, TgError> {
-        find::find(query, limit, &|chat| self.cached(chat), self).await
+    async fn find_chats(
+        &self,
+        query: &str,
+        limit: usize,
+        public: bool,
+    ) -> Result<FoundChats, TgError> {
+        find::find(query, limit, public, &|chat| self.cached(chat), self).await
     }
 
     async fn media_file(&self, id: ChatRef, message_id: i32) -> Result<MediaFile, TgError> {
@@ -2616,6 +2621,12 @@ fn found_answer(found: tl::types::contacts::Found) -> FoundAnswer {
     FoundAnswer {
         my_results: found.my_results.iter().map(chat_id).collect(),
         results: found.results.iter().map(chat_id).collect(),
+        left: found
+            .chats
+            .iter()
+            .filter(|c| !chat_joined(c))
+            .map(tl_chat_id)
+            .collect(),
         peers: found
             .users
             .into_iter()
@@ -5395,7 +5406,7 @@ mod resolve_tests {
     #[tokio::test]
     async fn find_chats_asks_contacts_search_for_more_than_the_caller_wants() {
         let (live, _dir) = cold_client().await;
-        assert!(live.find_chats("acc", 10).await.is_err(), "offline");
+        assert!(live.find_chats("acc", 10, false).await.is_err(), "offline");
         assert_eq!(
             sent(&live),
             [tl::functions::contacts::Search {
@@ -5412,10 +5423,13 @@ mod resolve_tests {
     async fn links_and_whole_usernames_resolve_and_invites_are_only_checked() {
         let (live, _dir) = cold_client().await;
         assert!(
-            live.find_chats("t.me/durov/5", 10).await.is_err(),
+            live.find_chats("t.me/durov/5", 10, false).await.is_err(),
             "offline"
         );
-        assert!(live.find_chats("t.me/+AbCd", 10).await.is_err(), "offline");
+        assert!(
+            live.find_chats("t.me/+AbCd", 10, false).await.is_err(),
+            "offline"
+        );
         assert_eq!(
             sent(&live),
             [
@@ -5527,7 +5541,7 @@ mod resolve_tests {
         let (live, _dir) = cold_client().await;
         flood_once::<tl::functions::contacts::ResolveUsername>(&live).await;
         for query in ["t.me/durov", "t.me/+AbCd"] {
-            match live.find_chats(query, 10).await {
+            match live.find_chats(query, 10, false).await {
                 Err(TgError::FloodWait {
                     class: MethodClass::Resolve,
                     ..
@@ -5541,7 +5555,7 @@ mod resolve_tests {
         );
         // Searching by words and reading still go out (and fail offline).
         assert!(!matches!(
-            live.find_chats("alice", 10).await,
+            live.find_chats("alice", 10, false).await,
             Err(TgError::FloodWait { .. })
         ));
         let channel = ChatRef::new(ChatId::Channel(5), Some(7));
@@ -5581,7 +5595,7 @@ mod resolve_tests {
                 other => panic!("expected {scope:?} to fail fast, got {other:?}"),
             }
         }
-        match live.find_chats("alice", 10).await {
+        match live.find_chats("alice", 10, false).await {
             Err(TgError::FloodWait {
                 class: MethodClass::Search,
                 ..

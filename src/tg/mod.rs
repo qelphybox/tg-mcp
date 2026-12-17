@@ -199,7 +199,14 @@ pub trait Telegram: Send + Sync + 'static {
     /// `@username` or a t.me link also resolves a public Chat the Account
     /// isn't in (`joined: false`), a message link adds the message's id, an
     /// invite link is previewed. Nothing is ever joined.
-    async fn find_chats(&self, query: &str, limit: usize) -> Result<find::FoundChats, TgError>;
+    /// With `public`, words also list Telegram's global matches after the
+    /// Account's own (#166).
+    async fn find_chats(
+        &self,
+        query: &str,
+        limit: usize,
+        public: bool,
+    ) -> Result<find::FoundChats, TgError>;
 
     /// The file of message `message_id`'s media in a Chat, fetched by id
     /// ([`download::locate`]): what it is (as get_messages describes it),

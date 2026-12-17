@@ -1225,6 +1225,7 @@ fn peer_matches(peer: &RawPeer, q: &str) -> bool {
 ///   contacts that match, in the given order;
 /// - `results`: public peers that match, the Account's own public Chats among
 ///   them (so a peer can be in both lists), and public ones it isn't in;
+/// - the public groups and channels it isn't in are `left`;
 /// - each list holds at most `limit` peers; `users`/`chats` describe them all,
 ///   `min` ones without a hash.
 pub fn contacts_search(
@@ -1259,6 +1260,14 @@ pub fn contacts_search(
     FoundAnswer {
         my_results: mine.iter().map(|p| p.id).collect(),
         results: global.iter().map(|p| p.id).collect(),
+        // A public group or channel's object says `left`; users say nothing.
+        left: public
+            .iter()
+            .map(|p| p.id)
+            .filter(|id| !matches!(id, ChatId::User(_)))
+            .filter(|id| global.iter().any(|p| p.id == *id))
+            .filter(|id| !own.iter().any(|p| p.id == *id))
+            .collect(),
         peers,
     }
 }
@@ -2238,8 +2247,13 @@ impl Telegram for FakeTelegram {
 
     /// The same `contacts.search` call as the Live client, answered by
     /// [`contacts_search`].
-    async fn find_chats(&self, query: &str, limit: usize) -> Result<FoundChats, TgError> {
-        find::find(query, limit, &|chat| self.known(chat), self).await
+    async fn find_chats(
+        &self,
+        query: &str,
+        limit: usize,
+        public: bool,
+    ) -> Result<FoundChats, TgError> {
+        find::find(query, limit, public, &|chat| self.known(chat), self).await
     }
 
     /// The same getMessages call as the Live client (and a reply chain),
