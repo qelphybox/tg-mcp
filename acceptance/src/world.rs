@@ -158,6 +158,14 @@ pub trait Driver: Party {
         bail!("this world can't find @{username}")
     }
 
+    /// When `user` joined `chat` as Telegram tells the Test account (its
+    /// participant's `date`), Unix seconds; `None` where it gives none or
+    /// the world can't tell.
+    async fn joined(&self, chat: &str, user: i64) -> Result<Option<i64>> {
+        let _ = (chat, user);
+        Ok(None)
+    }
+
     /// Types a Draft into `chat` as another app would (plain text).
     async fn type_draft(&self, chat: &str, text: &str) -> Result<()>;
 

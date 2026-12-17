@@ -677,6 +677,65 @@ impl Driver for TgClient {
         })
     }
 
+    async fn joined(&self, chat: &str, user: i64) -> Result<Option<i64>> {
+        let peer = input_peer(chat)?;
+        if let Some(channel) = input_channel(&peer) {
+            let them = self
+                .dialogs()
+                .await?
+                .users
+                .into_iter()
+                .find_map(|u| match u {
+                    tl::enums::User::User(u) if u.id == user => u.access_hash,
+                    _ => None,
+                })
+                .context("the user is not among the Test account's dialogs")?;
+            let tl::enums::channels::ChannelParticipant::Participant(p) = self
+                .client
+                .invoke(&tl::functions::channels::GetParticipant {
+                    channel,
+                    participant: tl::enums::InputPeer::User(tl::types::InputPeerUser {
+                        user_id: user,
+                        access_hash: them,
+                    }),
+                })
+                .await
+                .map_err(|e| telegram(e, "channels.getParticipant"))?;
+            use tl::enums::ChannelParticipant as P;
+            return Ok(match p.participant {
+                P::Participant(p) => Some(p.date),
+                P::ParticipantSelf(p) => Some(p.date),
+                P::Admin(p) => Some(p.date),
+                _ => None,
+            }
+            .map(i64::from));
+        }
+        let tl::enums::InputPeer::Chat(c) = peer else {
+            bail!("{chat} is no group");
+        };
+        let tl::enums::messages::ChatFull::Full(full) = self
+            .client
+            .invoke(&tl::functions::messages::GetFullChat { chat_id: c.chat_id })
+            .await
+            .map_err(|e| telegram(e, "messages.getFullChat"))?;
+        let tl::enums::ChatFull::Full(f) = full.full_chat else {
+            bail!("{chat} is no basic group");
+        };
+        let tl::enums::ChatParticipants::Participants(ps) = f.participants else {
+            return Ok(None);
+        };
+        use tl::enums::ChatParticipant as P;
+        Ok(ps
+            .participants
+            .into_iter()
+            .find_map(|p| match p {
+                P::Participant(p) if p.user_id == user => Some(p.date),
+                P::Admin(p) if p.user_id == user => Some(p.date),
+                _ => None,
+            })
+            .map(i64::from))
+    }
+
     async fn type_draft(&self, chat: &str, text: &str) -> Result<()> {
         self.save_draft(input_peer(chat)?, text).await
     }

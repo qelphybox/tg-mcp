@@ -18,6 +18,8 @@ type Client = rmcp::service::RunningService<rmcp::RoleClient, rmcp::model::Clien
 const ME: i64 = 42;
 const TEAM: ChatId = ChatId::Channel(300);
 const FAMILY: ChatId = ChatId::Chat(404);
+/// A basic group the account left.
+const LEFT: ChatId = ChatId::Chat(405);
 /// A broadcast channel the account only reads.
 const NEWS: ChatId = ChatId::Channel(500);
 const OLGA: i64 = 1;
@@ -60,6 +62,7 @@ async fn client() -> (common::TestServer, Client) {
             chat(TEAM, "Team", ChatKind::Supergroup),
             chat(FAMILY, "Family", ChatKind::Group),
             chat(NEWS, "News", ChatKind::Channel),
+            chat(LEFT, "Old group", ChatKind::Group),
             chat(ChatId::User(STRANGER), "Stranger", ChatKind::Private),
         ])
         .with_members(
@@ -117,6 +120,13 @@ async fn client() -> (common::TestServer, Client) {
                         },
                     ),
                 ],
+                ..FakeMembers::default()
+            },
+        )
+        .with_members(
+            LEFT,
+            FakeMembers {
+                forbidden: true,
                 ..FakeMembers::default()
             },
         )
@@ -258,4 +268,17 @@ async fn a_channel_that_shows_its_subscribers_only_to_admins_says_so() {
         .await,
     );
     assert!(message.contains("only to its admins"), "{message}");
+}
+
+#[tokio::test]
+async fn a_group_the_account_left_says_so_rather_than_not_a_member() {
+    let (_server, client) = client().await;
+    let message = invalid_params(
+        call(
+            &client,
+            json!({ "chat_id": fake_issued_id(LEFT), "user": user(JOE) }),
+        )
+        .await,
+    );
+    assert!(message.contains("no longer in this group"), "{message}");
 }

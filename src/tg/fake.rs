@@ -2637,7 +2637,7 @@ impl MemberSource for FakeTelegram {
         self.check_hash(user)?;
         let group = self.group(chat)?;
         if matches!(chat.chat(), ChatId::Chat(_)) && group.forbidden {
-            return Ok(OneMemberAnswer::default());
+            return Err(members::left_group(chat.chat()));
         }
         if matches!(chat.chat(), ChatId::Channel(_)) && group.admins_required {
             return Err(members::admin_required(chat.chat(), false));

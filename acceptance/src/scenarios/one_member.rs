@@ -35,6 +35,20 @@ async fn one_member(run: &mut Run) -> Result<()> {
                 && page.get("not_a_member").is_none(),
             "the Peer in {name}: {page}"
         );
+        // When Telegram says the Peer joined, through the Driver.
+        if let Some(date) = run
+            .world
+            .driver
+            .joined(chat, run.world.peer_account)
+            .await?
+        {
+            let want = tg_mcp::tg::chats::rfc3339(i32::try_from(date)?);
+            ensure!(
+                member["joined_at"] == json!(want),
+                "the Peer in {name} joined {want}, get_members says {}",
+                member["joined_at"]
+            );
+        }
         // Only a basic group names who added a member; the Test account did.
         if chat == &fixtures.g {
             ensure!(
@@ -46,7 +60,7 @@ async fn one_member(run: &mut Run) -> Result<()> {
             );
         }
         run.passed(format!(
-            "the Peer in {name}: one member, role member, joined {}{}",
+            "the Peer in {name}: one member, role member, joined {} as Telegram holds it{}",
             member["joined_at"].as_str().unwrap_or_default(),
             if chat == &fixtures.g {
                 ", added by the Test account"

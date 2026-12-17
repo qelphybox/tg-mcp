@@ -251,6 +251,13 @@ pub fn admin_required(chat: ChatId, admins_only: bool) -> TgError {
     ))
 }
 
+/// What a basic group the Account left says of its members.
+pub fn left_group(chat: ChatId) -> TgError {
+    TgError::InvalidInput(format!(
+        "{chat}: this account is no longer in this group, so Telegram doesn't show its members"
+    ))
+}
+
 /// What get_members on a user id says.
 pub fn not_a_group(chat: ChatId) -> TgError {
     TgError::InvalidInput(format!(
@@ -311,12 +318,7 @@ pub async fn get_members(
         ChatId::User(_) => Err(not_a_group(chat)),
         ChatId::Chat(chat_id) => {
             let answer = source.group_members(chat_id).await?;
-            let members = answer.members.ok_or_else(|| {
-                TgError::InvalidInput(format!(
-                    "{chat}: this account is no longer in this group, so Telegram doesn't show \
-                     its members"
-                ))
-            })?;
+            let members = answer.members.ok_or_else(|| left_group(chat))?;
             let issuer = Issuer::new(&answer.peers, known);
             Ok(paging.local(&issuer, &members, text.as_deref(), query.admins_only))
         }

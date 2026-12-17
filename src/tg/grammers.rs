@@ -2218,9 +2218,16 @@ impl MemberSource for LiveClient {
                             .into_iter()
                             .map(one_chat_member)
                             .find(|(m, _)| ChatId::User(m.user) == user.chat()),
-                        tl::enums::ChatParticipants::Forbidden(_) => None,
+                        // The Account left: Telegram shows nobody's membership.
+                        tl::enums::ChatParticipants::Forbidden(_) => {
+                            return Err(members::left_group(chat));
+                        }
                     },
-                    _ => None,
+                    _ => {
+                        return Err(TgError::Upstream(format!(
+                            "Telegram didn't describe {chat} as a basic group"
+                        )));
+                    }
                 };
                 Ok(OneMemberAnswer { member, peers })
             }
@@ -2260,10 +2267,10 @@ fn one_channel_member(
             inviter: p.inviter_id,
             promoted_by: Some(p.promoted_by),
         },
-        // Restricted but still in: a member, with what Telegram says.
+        // Restricted but still in: a member. Its `date` is when the
+        // restriction came, not when they joined.
         P::Banned(p) if !p.left => MemberDetail {
             rank: p.rank.clone(),
-            joined: Some(p.date),
             ..MemberDetail::default()
         },
         P::Banned(_) | P::Left(_) => return None,
