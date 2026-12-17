@@ -239,7 +239,7 @@ async fn wait_for_counts(
     g: &str,
     before: Option<UnreadCounts>,
 ) -> Result<UnreadCounts> {
-    let floor = before.map_or(UnreadCounts::default(), |b| b);
+    let floor = before.unwrap_or_default();
     let mut last = UnreadCounts::default();
     for _ in 0..10 {
         last = counts(session, g).await?;
