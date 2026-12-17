@@ -29,8 +29,9 @@ use super::{
     markdown::FormattedText,
     media::{FileLocation, StoredFile},
     members::{
-        self, ChannelAccess, GroupAnswer, MemberPage, MemberSource, MembersQuery,
-        ParticipantsAnswer, ParticipantsFilter, ParticipantsRequest, RawMember, Role,
+        self, ChannelAccess, GroupAnswer, MemberDetail, MemberPage, MemberSource, MembersQuery,
+        OneMemberAnswer, ParticipantsAnswer, ParticipantsFilter, ParticipantsRequest, RawMember,
+        Role,
     },
     messages::{
         HistoryAnswer, HistoryQuery, HistoryRequest, MediaKind, MediaSummary, MessageAnswer,
@@ -849,6 +850,10 @@ pub struct FakeMember {
     #[serde(default)]
     pub bot: bool,
     pub role: Role,
+    /// What `channels.getParticipant` (or the basic group's participant)
+    /// says of them beyond their role.
+    #[serde(default)]
+    pub detail: MemberDetail,
 }
 
 impl FakeMember {
@@ -2621,6 +2626,44 @@ impl MemberSource for FakeTelegram {
                     role: m.role,
                 })
                 .collect(),
+            peers,
+        })
+    }
+
+    /// Like Telegram: a member of the group with their details; anyone else
+    /// is `USER_NOT_PARTICIPANT` (no member); a broadcast channel that shows
+    /// its subscribers only to admins is `CHAT_ADMIN_REQUIRED`.
+    async fn one_member(&self, chat: ChatRef, user: ChatRef) -> Result<OneMemberAnswer, TgError> {
+        self.check_hash(user)?;
+        let group = self.group(chat)?;
+        if matches!(chat.chat(), ChatId::Chat(_)) && group.forbidden {
+            return Ok(OneMemberAnswer::default());
+        }
+        if matches!(chat.chat(), ChatId::Channel(_)) && group.admins_required {
+            return Err(members::admin_required(chat.chat(), false));
+        }
+        let Some(found) = group
+            .members
+            .iter()
+            .find(|m| ChatId::User(m.id) == user.chat())
+        else {
+            return Ok(OneMemberAnswer::default());
+        };
+        let named = [
+            Some(found.id),
+            found.detail.inviter,
+            found.detail.promoted_by,
+        ];
+        let peers = self.member_peers(group.members.iter().filter(|m| named.contains(&Some(m.id))));
+        self.remember(&peers);
+        Ok(OneMemberAnswer {
+            member: Some((
+                RawMember {
+                    user: found.id,
+                    role: found.role,
+                },
+                found.detail.clone(),
+            )),
             peers,
         })
     }

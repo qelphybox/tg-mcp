@@ -71,7 +71,26 @@ pub struct Member {
     /// The connected account itself.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_self: bool,
+    /// Only for one member (`user`): their admin title (custom rank), cut
+    /// to Telegram's 16 characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = MAX_RANK_CHARS))]
+    pub rank: Option<String>,
+    /// Only for one member: when they joined, UTC, RFC 3339 (a creator has
+    /// none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined_at: Option<String>,
+    /// Only for one member: who added them (a `user:N~H` id), when Telegram
+    /// says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invited_by: Option<String>,
+    /// Only for one admin: who made them one (a `user:N~H` id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub promoted_by: Option<String>,
 }
+
+/// Telegram's longest admin title.
+pub const MAX_RANK_CHARS: usize = 16;
 
 /// One page of a Chat's members.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -91,6 +110,10 @@ pub struct MemberPage {
     /// `admins_only`, for the next page; absent on the last page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
+    /// Only for one member (`user`): they aren't a member of this Chat (never
+    /// were, left, or were removed); `members` is empty.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_a_member: bool,
 }
 
 /// Which members to list. The tool has checked the bounds already.
@@ -103,6 +126,9 @@ pub struct MembersQuery {
     pub limit: usize,
     /// A `next_cursor` of the same listing.
     pub cursor: Option<String>,
+    /// Only this member (a user), with their details: no listing, so no
+    /// `query`, `admins_only` or `cursor`.
+    pub user: Option<ChatRef>,
 }
 
 // ── What goes to Telegram and comes back ────────────────────────────────────
@@ -132,6 +158,29 @@ pub struct ParticipantsRequest {
 pub struct RawMember {
     pub user: i64,
     pub role: Role,
+}
+
+/// What Telegram says of one member beyond their role
+/// (`channels.getParticipant`, a basic group's `chatParticipant*`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MemberDetail {
+    /// The admin title (`rank`).
+    pub rank: Option<String>,
+    /// When they joined (`date`), Unix seconds.
+    pub joined: Option<i32>,
+    /// Who added them (`inviter_id`).
+    pub inviter: Option<i64>,
+    /// Who made them an admin (`promoted_by`).
+    pub promoted_by: Option<i64>,
+}
+
+/// What Telegram answered about one user in a Chat.
+#[derive(Debug, Clone, Default)]
+pub struct OneMemberAnswer {
+    /// `None`: not a member (never was, left, or removed).
+    pub member: Option<(RawMember, MemberDetail)>,
+    pub peers: Vec<RawPeer>,
 }
 
 /// What Telegram answered to one [`ParticipantsRequest`].
@@ -181,6 +230,12 @@ pub trait MemberSource: Sync {
 
     /// One `messages.getFullChat` call.
     async fn group_members(&self, chat_id: i64) -> Result<GroupAnswer, TgError>;
+
+    /// One member of `chat` with their details: `channels.getParticipant`
+    /// for a supergroup or channel (`USER_NOT_PARTICIPANT` is no member,
+    /// `CHAT_ADMIN_REQUIRED` [`admin_required`]), or the basic group's
+    /// participants from `messages.getFullChat`.
+    async fn one_member(&self, chat: ChatRef, user: ChatRef) -> Result<OneMemberAnswer, TgError>;
 }
 
 /// Telegram's `CHAT_ADMIN_REQUIRED` for a member listing, as the tools report it.
@@ -225,6 +280,9 @@ pub async fn get_members(
     source: &(dyn MemberSource + '_),
 ) -> Result<MemberPage, TgError> {
     let chat = query.chat.chat();
+    if let Some(user) = query.user {
+        return one_member(query.chat, user, known, source).await;
+    }
     if !(1..=MAX_MEMBERS_PER_PAGE).contains(&query.limit) {
         return Err(TgError::InvalidInput("limit is out of range".into()));
     }
@@ -300,6 +358,48 @@ pub async fn get_members(
     }
 }
 
+/// `user` in `chat`, with what Telegram says of them, as a page of one; a
+/// page of none with `not_a_member` if they aren't one.
+async fn one_member(
+    chat: ChatRef,
+    user: ChatRef,
+    known: KnownHashes<'_>,
+    source: &(dyn MemberSource + '_),
+) -> Result<MemberPage, TgError> {
+    if matches!(chat.chat(), ChatId::User(_)) {
+        return Err(not_a_group(chat.chat()));
+    }
+    if !matches!(user.chat(), ChatId::User(_)) {
+        return Err(TgError::InvalidInput(format!(
+            "user must be a user id (user:N~H), not {}",
+            user.chat()
+        )));
+    }
+    let answer = source.one_member(chat, user).await?;
+    let issuer = Issuer::new(&answer.peers, known);
+    let issue = |id: i64| {
+        let id = ChatId::User(id);
+        issuer.issue(id, ChatRef::from(id)).to_string()
+    };
+    let members = match answer.member {
+        None => Vec::new(),
+        Some((raw, detail)) => vec![Member {
+            rank: detail.rank.filter(|r| !r.trim().is_empty()),
+            joined_at: detail.joined.map(super::chats::rfc3339),
+            invited_by: detail.inviter.map(issue),
+            promoted_by: detail.promoted_by.map(issue),
+            ..member(&issuer, raw)
+        }],
+    };
+    Ok(MemberPage {
+        not_a_member: members.is_empty(),
+        members,
+        total: None,
+        members_hidden: false,
+        next_cursor: None,
+    })
+}
+
 /// Where a page starts and how long it is, and which listing it belongs to.
 struct Paging {
     fingerprint: u64,
@@ -346,6 +446,7 @@ impl Paging {
             total: i32::try_from(matching.len()).ok(),
             members: matching[start..end].to_vec(),
             members_hidden: false,
+            not_a_member: false,
         }
     }
 
@@ -381,6 +482,7 @@ impl Paging {
             total: Some(count.max(0)),
             members_hidden: hidden,
             next_cursor: more.then(|| self.cursor(next, hidden)).flatten(),
+            not_a_member: false,
         }
     }
 }
@@ -395,6 +497,10 @@ fn member(issuer: &Issuer<'_>, raw: RawMember) -> Member {
         role: raw.role,
         bot: peer.is_some_and(|p| p.kind == ChatKind::Bot),
         is_self: peer.is_some_and(|p| p.is_self),
+        rank: None,
+        joined_at: None,
+        invited_by: None,
+        promoted_by: None,
     }
 }
 
@@ -505,6 +611,10 @@ mod tests {
         async fn group_members(&self, _: i64) -> Result<GroupAnswer, TgError> {
             Ok(self.group.clone())
         }
+
+        async fn one_member(&self, _: ChatRef, _: ChatRef) -> Result<OneMemberAnswer, TgError> {
+            Ok(OneMemberAnswer::default())
+        }
     }
 
     fn query(chat: ChatId, text: Option<&str>, admins_only: bool) -> MembersQuery {
@@ -514,6 +624,7 @@ mod tests {
             admins_only,
             limit: 2,
             cursor: None,
+            user: None,
         }
     }
 

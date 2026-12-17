@@ -5,6 +5,7 @@ use crate::run::Scenario;
 mod bot_commands;
 mod login;
 mod login_peer;
+mod one_member;
 mod s22;
 mod s42;
 mod s53;
@@ -24,6 +25,7 @@ pub static ALL: &[Scenario] = &[
     login::SCENARIO,
     login_peer::SCENARIO,
     bot_commands::SCENARIO,
+    one_member::SCENARIO,
     s22::SCENARIO,
     s42::SCENARIO,
     s53::SCENARIO,

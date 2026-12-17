@@ -30,8 +30,9 @@ use super::{
     media,
     media::{FileLocation, StoredFile},
     members::{
-        self, ChannelAccess, GroupAnswer, MemberPage, MemberSource, MembersQuery,
-        ParticipantsAnswer, ParticipantsFilter, ParticipantsRequest, RawMember, Role,
+        self, ChannelAccess, GroupAnswer, MemberDetail, MemberPage, MemberSource, MembersQuery,
+        OneMemberAnswer, ParticipantsAnswer, ParticipantsFilter, ParticipantsRequest, RawMember,
+        Role,
     },
     messages::{
         HistoryAnswer, HistoryQuery, HistoryRequest, MessageAnswer, MessageAt, MessageLink,
@@ -2158,6 +2159,151 @@ impl MemberSource for LiveClient {
         };
         Ok(GroupAnswer { members, peers })
     }
+
+    async fn one_member(&self, id: ChatRef, user: ChatRef) -> Result<OneMemberAnswer, TgError> {
+        let chat = id.chat();
+        let tl::enums::InputPeer::User(who) = self.resolve(user).await? else {
+            return Err(TgError::InvalidInput(format!(
+                "user must be a user id (user:N~H), not {}",
+                user.chat()
+            )));
+        };
+        let participant = tl::enums::InputPeer::User(who);
+        match chat {
+            ChatId::Channel(_) => {
+                let channel = self.input_channel(id).await?;
+                let answer = self
+                    .call_refusing(
+                        &tl::functions::channels::GetParticipant {
+                            channel,
+                            participant,
+                        },
+                        Some(chat),
+                        |err| {
+                            if err.is("USER_NOT_PARTICIPANT") {
+                                Some(TgError::InvalidInput(NOT_PARTICIPANT.into()))
+                            } else if err.is("CHAT_ADMIN_REQUIRED") {
+                                Some(members::admin_required(chat, false))
+                            } else {
+                                None
+                            }
+                        },
+                    )
+                    .await;
+                match answer {
+                    Ok(tl::enums::channels::ChannelParticipant::Participant(p)) => {
+                        Ok(OneMemberAnswer {
+                            member: one_channel_member(p.participant),
+                            peers: self.described(p.users, p.chats),
+                        })
+                    }
+                    Err(TgError::InvalidInput(m)) if m == NOT_PARTICIPANT => {
+                        Ok(OneMemberAnswer::default())
+                    }
+                    Err(err) => Err(err),
+                }
+            }
+            ChatId::Chat(chat_id) => {
+                let tl::enums::messages::ChatFull::Full(full) = self
+                    .call(
+                        &tl::functions::messages::GetFullChat { chat_id },
+                        Some(chat),
+                    )
+                    .await?;
+                let peers = self.described(full.users, full.chats);
+                let member = match full.full_chat {
+                    tl::enums::ChatFull::Full(c) => match c.participants {
+                        tl::enums::ChatParticipants::Participants(p) => p
+                            .participants
+                            .into_iter()
+                            .map(one_chat_member)
+                            .find(|(m, _)| ChatId::User(m.user) == user.chat()),
+                        tl::enums::ChatParticipants::Forbidden(_) => None,
+                    },
+                    _ => None,
+                };
+                Ok(OneMemberAnswer { member, peers })
+            }
+            ChatId::User(_) => Err(members::not_a_group(chat)),
+        }
+    }
+}
+
+/// `channels.getParticipant`'s `USER_NOT_PARTICIPANT`, on its way to "no member".
+const NOT_PARTICIPANT: &str = "not a participant";
+
+/// One channel participant with what Telegram says of them; one who left or
+/// was removed is no member.
+fn one_channel_member(
+    participant: tl::enums::ChannelParticipant,
+) -> Option<(RawMember, MemberDetail)> {
+    use tl::enums::ChannelParticipant as P;
+    let detail = match &participant {
+        P::Participant(p) => MemberDetail {
+            rank: p.rank.clone(),
+            joined: Some(p.date),
+            ..MemberDetail::default()
+        },
+        P::ParticipantSelf(p) => MemberDetail {
+            rank: p.rank.clone(),
+            joined: Some(p.date),
+            inviter: Some(p.inviter_id),
+            promoted_by: None,
+        },
+        P::Creator(p) => MemberDetail {
+            rank: p.rank.clone(),
+            ..MemberDetail::default()
+        },
+        P::Admin(p) => MemberDetail {
+            rank: p.rank.clone(),
+            joined: Some(p.date),
+            inviter: p.inviter_id,
+            promoted_by: Some(p.promoted_by),
+        },
+        // Restricted but still in: a member, with what Telegram says.
+        P::Banned(p) if !p.left => MemberDetail {
+            rank: p.rank.clone(),
+            joined: Some(p.date),
+            ..MemberDetail::default()
+        },
+        P::Banned(_) | P::Left(_) => return None,
+    };
+    let member = match participant {
+        P::Banned(tl::types::ChannelParticipantBanned {
+            peer: tl::enums::Peer::User(u),
+            ..
+        }) => RawMember {
+            user: u.user_id,
+            role: Role::Member,
+        },
+        P::Banned(_) => return None,
+        other => raw_channel_member(other)?,
+    };
+    Some((member, detail))
+}
+
+/// One basic group participant with what Telegram says of them.
+fn one_chat_member(participant: tl::enums::ChatParticipant) -> (RawMember, MemberDetail) {
+    use tl::enums::ChatParticipant as P;
+    let detail = match &participant {
+        P::Participant(p) => MemberDetail {
+            rank: p.rank.clone(),
+            joined: Some(p.date),
+            inviter: Some(p.inviter_id),
+            promoted_by: None,
+        },
+        P::Creator(p) => MemberDetail {
+            rank: p.rank.clone(),
+            ..MemberDetail::default()
+        },
+        P::Admin(p) => MemberDetail {
+            rank: p.rank.clone(),
+            joined: Some(p.date),
+            inviter: Some(p.inviter_id),
+            promoted_by: None,
+        },
+    };
+    (raw_chat_member(participant), detail)
 }
 
 impl LiveClient {
@@ -4679,6 +4825,7 @@ mod resolve_tests {
             admins_only,
             limit: 50,
             cursor: None,
+            user: None,
         }
     }
 

@@ -4,6 +4,7 @@
 
 ### Added
 
+- **One member of a group** (#169). `get_members` `user: <user id>` answers for one member instead of a page: role, admin title (`rank`), `joined_at`, `invited_by` and `promoted_by` (`channels.getParticipant`; a basic group's participants from the full chat). Someone who isn't a member is `not_a_member: true`, not an empty page.
 - **Channel post authors and bot commands** (#170). `get_messages` shows `post_author` on a post of a channel that signs its posts, and `get_chat_info` on a bot lists its `commands` (command and description, at most 100, `commands_truncated` when it has more): both come with what Telegram already sends.
 
 ## 0.5.0

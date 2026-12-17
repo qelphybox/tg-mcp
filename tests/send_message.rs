@@ -59,6 +59,7 @@ fn data() -> FakeData {
                     username: None,
                     bot: false,
                     role: Role::Member,
+                    detail: Default::default(),
                 }],
                 ..FakeMembers::default()
             },
