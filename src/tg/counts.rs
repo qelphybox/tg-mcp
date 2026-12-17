@@ -54,7 +54,7 @@ pub struct RawCounter {
 pub struct MessageCounts {
     pub photos: u32,
     pub videos: u32,
-    /// Files (documents): neither photos, videos, voice, music nor GIFs.
+    /// Files sent as documents, as Telegram's document filter counts them.
     pub files: u32,
     /// Messages with a link in their text.
     pub links: u32,

@@ -451,7 +451,7 @@ impl Untrusted for ChatInfo {
             common_chats,
             topics,
             topics_truncated: _,
-            // Counts.
+            // Numbers only.
             counts: _,
         } = self;
         clean(title);
