@@ -2147,6 +2147,60 @@ impl Telegram for FakeTelegram {
         Ok(info)
     }
 
+    /// Like `messages.getSearchCounters`: each kind counted in the Chat's
+    /// history (or the Topic's), with the search filters' own rules.
+    async fn message_counts(
+        &self,
+        id: ChatRef,
+        topic: Option<i32>,
+    ) -> Result<crate::tg::counts::MessageCounts, TgError> {
+        use crate::tg::counts::{Counted, RawCounter, assemble};
+        self.flood()?;
+        self.check_hash(id)?;
+        let chat = id.chat();
+        if !self.knows(chat) {
+            return Err(TgError::InvalidInput(format!(
+                "{chat} is not one of your chats; chat ids come from list_chats"
+            )));
+        }
+        if let Some(topic) = topic {
+            self.check_topic(chat, topic)?;
+        }
+        let history: Vec<&RawHistoryMessage> = self
+            .data
+            .messages
+            .get(&chat)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter(|m| topic.is_none_or(|t| topic_of(m.topic) == t))
+            .collect();
+        let is = |m: &RawHistoryMessage, counted: Counted| {
+            let kind = |k| m.media.as_ref().is_some_and(|media| media.kind == k);
+            match counted {
+                Counted::Photos => kind(MediaKind::Photo),
+                Counted::Videos => kind(MediaKind::Video),
+                Counted::Files => kind(MediaKind::Document),
+                Counted::Links => m.text.contains("://"),
+                Counted::Voice => kind(MediaKind::Voice),
+                Counted::VideoNotes => kind(MediaKind::VideoNote),
+                Counted::Gifs => kind(MediaKind::Gif),
+                Counted::Music => kind(MediaKind::Audio),
+                Counted::Polls => kind(MediaKind::Poll),
+                Counted::Pinned => m.pinned,
+            }
+        };
+        let counters: Vec<RawCounter> = Counted::ALL
+            .into_iter()
+            .map(|counted| RawCounter {
+                kind: counted,
+                count: i32::try_from(history.iter().filter(|m| is(m, counted)).count())
+                    .unwrap_or(i32::MAX),
+                inexact: false,
+            })
+            .collect();
+        Ok(assemble(&counters))
+    }
+
     /// Like Telegram: the user's common Chats as `messages.getCommonChats`
     /// describes them, cut to `limit`.
     async fn common_chats(&self, user: ChatRef, limit: usize) -> Result<FoundChats, TgError> {

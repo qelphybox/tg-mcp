@@ -901,7 +901,16 @@ impl Peer for TgClient {
     }
 
     async fn send_file(&self, test_account: i64, file: &PeerFile) -> Result<Option<i32>> {
-        let (peer, _) = self.place(test_account, PeerPlace::A).await?;
+        self.send_file_to(test_account, PeerPlace::A, file).await
+    }
+
+    async fn send_file_to(
+        &self,
+        test_account: i64,
+        place: PeerPlace,
+        file: &PeerFile,
+    ) -> Result<Option<i32>> {
+        let (peer, _) = self.place(test_account, place).await?;
         let mut stream = std::io::Cursor::new(file.bytes.as_slice());
         let uploaded = self
             .client

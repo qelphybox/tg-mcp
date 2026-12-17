@@ -740,6 +740,10 @@ impl Peer for FakeParty {
         Ok(false)
     }
 
+    async fn send_file_to(&self, _: i64, _: PeerPlace, _: &PeerFile) -> Result<Option<i32>> {
+        Ok(None)
+    }
+
     /// The fake Telegram takes no messages at run time: `s22`'s files in A
     /// are the seeded ones.
     async fn send_file(&self, _test_account: i64, _file: &PeerFile) -> Result<Option<i32>> {

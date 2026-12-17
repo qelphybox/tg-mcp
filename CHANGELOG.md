@@ -5,6 +5,7 @@
 ### Added
 
 - **Unread mentions and reactions** (#162). `list_chats` shows each chat's `unread_mentions` and `unread_reactions` (from the dialog Telegram already sends; absent when 0), and `get_messages` `unread: "mentions"` / `"reactions"` reads only those messages, newest first, paged by `before_id`, in a forum with `topic` (`messages.getUnreadMentions` / `getUnreadReactions`). Reading never marks them read. The `catch_up` prompt reads them too.
+- **Message counts by kind** (#168). `get_chat_info` `counts: true` says how many photos, videos, files, links, voice messages, video messages, GIFs, music files, polls and pinned messages a chat has (`messages.getSearchCounters`, one call), in a forum per `topic`.
 
 ## 0.5.0
 
