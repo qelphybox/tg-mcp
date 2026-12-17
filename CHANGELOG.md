@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Similar channels and bots** (#171): `get_chat_info` with `similar: true` on a channel lists Telegram's recommended similar channels (`channels.getChannelRecommendations`), on a bot similar bots (`bots.getBotRecommendations`): id, title, type, @username, at most 20, `joined: false` for a channel the account isn't in. Any other kind of chat is invalid params.
 - **find_chats understands what you paste** (#165): a whole `@username` or a `t.me/name` link also finds a public chat, channel, user or bot the account hasn't joined, marked `joined: false`, and `get_messages`, `get_chat_info` and `get_media` read it without joining. A message link (`t.me/name/123`, `t.me/c/123/456`, with a Topic part in forums) answers the chat with `message_id` for `get_messages` `around_id`. An invite link (`t.me/+…`, `t.me/joinchat/…`) is previewed (`invite`: title, type, member count, `joined`, description) with `messages.checkChatInvite`, never imported. Resolving runs in a method class of its own: its `FLOOD_WAIT` (Telegram's limits on `contacts.resolveUsername` are tight) says how long and holds back nothing else. The server refuses to call any method that joins or leaves a chat, whatever asks for it.
 
 ## 0.5.0
