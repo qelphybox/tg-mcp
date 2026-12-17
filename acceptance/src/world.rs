@@ -140,6 +140,15 @@ pub trait Driver: Party {
     /// for a forum, as Telegram holds it on the Test account.
     async fn draft(&self, chat: &str, topic: Option<i32>) -> Result<Option<SeenDraft>>;
 
+    /// Saves the newest of the latest messages of `chat` reading exactly
+    /// `text` to Saved Messages, as the phone's "Forward → Saved Messages"
+    /// does; the copy's id in Saved Messages, or `None` where the world
+    /// takes no messages at run time.
+    async fn save_to_saved(&self, chat: &str, text: &str) -> Result<Option<i32>> {
+        let _ = (chat, text);
+        Ok(None)
+    }
+
     /// Types a Draft into `chat` as another app would (plain text).
     async fn type_draft(&self, chat: &str, text: &str) -> Result<()>;
 

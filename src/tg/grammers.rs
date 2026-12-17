@@ -41,6 +41,7 @@ use super::{
     pool::{Evicted, Live, Pool},
     reactions::{self, NewReaction, Reacted},
     rich::message_text,
+    saved::{self, RawSavedDialog, SavedDialogsAnswer},
     search::{
         self, ChatType, MediaFilter, QUERY_REQUIRED, RawFoundMessage, RequestScope, SearchAnswer,
         SearchFrom, SearchPage, SearchQuery, SearchRequest, SearchScope,
@@ -710,6 +711,9 @@ impl Telegram for LiveClient {
     }
 
     async fn get_messages(&self, id: ChatRef, query: HistoryQuery) -> Result<MessagePage, TgError> {
+        if query.saved_from.is_some() && id.chat() != ChatId::User(self.account_id) {
+            return Err(saved::not_saved_messages(id.chat()));
+        }
         let peer = self.resolve(id).await?;
         let peer = &peer;
         if query.topic.is_some() {
@@ -817,6 +821,12 @@ impl Telegram for LiveClient {
         // A forum's Topics (#28): the full channel's answer said it is one.
         if self.known_forum(chat) == Some(true) {
             (info.topics, info.topics_truncated) = self.list_topics(id).await?;
+        }
+        // Saved Messages' saved dialogs (#163).
+        if info.is_self {
+            let answer = self.saved_dialogs().await?;
+            let (dialogs, truncated) = saved::listed(&answer, &|chat| self.cached(chat));
+            (info.saved_dialogs, info.saved_dialogs_truncated) = (Some(dialogs), truncated);
         }
         Ok(info)
     }
@@ -1462,6 +1472,71 @@ fn file_refusal(err: &InvocationError, dc_id: i32, home_dc: i32) -> FileRefusal 
 const RESOLVE_MAX_PAGES: usize = 5;
 
 impl LiveClient {
+    /// One `messages.getSavedDialogs` of [`saved::MAX_SAVED_DIALOGS`]: where
+    /// the Account's Saved Messages came from, most recent first.
+    async fn saved_dialogs(&self) -> Result<SavedDialogsAnswer, TgError> {
+        let answer = self
+            .call(
+                &tl::functions::messages::GetSavedDialogs {
+                    exclude_pinned: false,
+                    parent_peer: None,
+                    offset_date: 0,
+                    offset_id: 0,
+                    offset_peer: tl::enums::InputPeer::Empty,
+                    limit: saved::MAX_SAVED_DIALOGS as i32,
+                    hash: 0,
+                },
+                None,
+            )
+            .await?;
+        let (dialogs, messages, chats, users, count) = match answer {
+            tl::enums::messages::SavedDialogs::Dialogs(d) => {
+                let n = d.dialogs.len();
+                (d.dialogs, d.messages, d.chats, d.users, n)
+            }
+            tl::enums::messages::SavedDialogs::Slice(d) => {
+                let n = usize::try_from(d.count).unwrap_or(0);
+                (d.dialogs, d.messages, d.chats, d.users, n)
+            }
+            tl::enums::messages::SavedDialogs::NotModified(_) => {
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new(), 0)
+            }
+        };
+        let dates: std::collections::HashMap<i32, i32> = messages
+            .iter()
+            .filter_map(|m| match m {
+                tl::enums::Message::Message(m) => Some((m.id, m.date)),
+                tl::enums::Message::Service(m) => Some((m.id, m.date)),
+                tl::enums::Message::Empty(_) => None,
+            })
+            .collect();
+        let dialogs = dialogs
+            .into_iter()
+            .filter_map(|d| match d {
+                tl::enums::SavedDialog::Dialog(d) => Some(RawSavedDialog {
+                    peer: chat_id(&d.peer),
+                    date: dates.get(&d.top_message).copied(),
+                }),
+                // A channel's direct-messages dialogs: not Saved Messages.
+                tl::enums::SavedDialog::MonoForumDialog(_) => None,
+            })
+            .collect::<Vec<_>>();
+        Ok(SavedDialogsAnswer {
+            count: count.max(dialogs.len()),
+            dialogs,
+            peers: self.described(users, chats),
+        })
+    }
+
+    /// The Chat Saved Messages' `saved_from` names, as getSavedHistory
+    /// takes it: the Account's own notes are `inputPeerSelf`.
+    async fn resolve_saved_source(&self, source: ChatRef) -> Result<tl::enums::InputPeer, TgError> {
+        if source.chat() == ChatId::User(self.account_id) {
+            return Ok(tl::enums::InputPeer::PeerSelf);
+        }
+        self.resolve(source).await
+    }
+
     /// One `messages.getHistory` call; for pinned messages one
     /// `messages.search` call with the pinned filter (method class Search).
     async fn get_history(
@@ -1479,10 +1554,28 @@ impl LiveClient {
             min_id,
             pinned,
             topic,
+            saved_from,
         } = request;
         let unknown_topic =
             |err: &InvocationError| topic_refusal((topic != 0).then_some(topic), err);
-        let answer = if pinned {
+        let answer = if let Some(source) = saved_from {
+            let source_peer = self.resolve_saved_source(source).await?;
+            self.call(
+                &tl::functions::messages::GetSavedHistory {
+                    parent_peer: None,
+                    peer: source_peer,
+                    offset_id,
+                    offset_date,
+                    add_offset,
+                    limit,
+                    max_id,
+                    min_id,
+                    hash: 0,
+                },
+                Some(chat),
+            )
+            .await?
+        } else if pinned {
             self.call_refusing(
                 &tl::functions::messages::Search {
                     peer: peer.clone(),

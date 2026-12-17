@@ -297,6 +297,14 @@ pub struct ChatInfo {
     /// The forum has more Topics than `topics` lists.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub topics_truncated: bool,
+    /// Saved Messages only: where its messages came from, most recent first,
+    /// at most 50.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = super::saved::MAX_SAVED_DIALOGS))]
+    pub saved_dialogs: Option<Vec<super::saved::SavedDialog>>,
+    /// Saved Messages came from more Chats than `saved_dialogs` lists.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub saved_dialogs_truncated: bool,
 }
 
 /// A user's last-seen status as Telegram shows it to this account: exact
@@ -417,6 +425,8 @@ pub fn chat_info(
         common_chats: None,
         topics: None,
         topics_truncated: false,
+        saved_dialogs: None,
+        saved_dialogs_truncated: false,
     }
 }
 

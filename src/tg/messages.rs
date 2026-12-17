@@ -47,6 +47,10 @@ pub struct HistoryQuery {
     /// `messages.getHistory` (the same offsets), or the pinned search with
     /// its `top_msg_id`. The adapter has checked the Chat is a forum.
     pub topic: Option<i32>,
+    /// Saved Messages only: the messages saved from this Chat
+    /// (`messages.getSavedHistory`), paged with `before_id`. The adapter has
+    /// checked the Chat is the Account's Saved Messages.
+    pub saved_from: Option<ChatRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -491,6 +495,9 @@ pub struct HistoryRequest {
     /// `msg_id` and the same offsets, or the pinned search with it as
     /// `top_msg_id`.
     pub topic: i32,
+    /// Only the messages of Saved Messages saved from this Chat:
+    /// `messages.getSavedHistory` with the same offsets.
+    pub saved_from: Option<ChatRef>,
 }
 
 /// What Telegram answered to one [`HistoryRequest`].
@@ -553,6 +560,15 @@ where
     let dated = query.since.is_some() || query.until.is_some();
     let anchored =
         query.around_id.is_some() || query.after_id.is_some() || query.thread_of.is_some();
+    if query.saved_from.is_some()
+        && (anchored || dated || query.pinned_only || query.topic.is_some())
+    {
+        return Err(TgError::InvalidInput(
+            "saved_from doesn't combine with around_id, after_id, thread_of, since, until, \
+             pinned_only or topic: page it with before_id"
+                .into(),
+        ));
+    }
     if query.pinned_only && (anchored || dated) {
         return Err(TgError::InvalidInput(
             "pinned_only doesn't combine with around_id, after_id, thread_of, since or until"
@@ -581,6 +597,7 @@ where
         (_, None, None) => {
             let answer = get_history(HistoryRequest {
                 pinned: query.pinned_only,
+                saved_from: query.saved_from,
                 topic,
                 offset_id: query.before_id.unwrap_or(0),
                 // getHistory returns messages strictly before offset_date.

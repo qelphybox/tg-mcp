@@ -27,6 +27,7 @@ mod pool;
 pub mod reactions;
 pub mod rich;
 pub mod sanitise;
+pub mod saved;
 pub mod search;
 pub mod send;
 /// Public for the acceptance harness, whose Driver and Peer keep their logins in

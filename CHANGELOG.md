@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Saved Messages as Topics** (#163). `get_chat_info` on Saved Messages lists its `saved_dialogs`, the chats its messages were saved from (`messages.getSavedDialogs`: chat id, title, last message date; at most 50, `saved_dialogs_truncated` beyond), and `get_messages` `saved_from: <chat_id>` reads only the messages saved from that chat (`messages.getSavedHistory`), paged by `before_id`. `saved_from` on any other chat is an error.
+
 ## 0.5.0
 
 ### Read this before upgrading

@@ -1828,6 +1828,51 @@ pub fn fake_issued_id(chat: ChatId) -> String {
 }
 
 impl FakeTelegram {
+    /// Where a message of Saved Messages came from, as Telegram's
+    /// `saved_peer_id` says: its original author, else the Account itself.
+    fn saved_source(&self, m: &RawHistoryMessage) -> ChatId {
+        m.forwarded_from
+            .unwrap_or(ChatId::User(self.data.account.id))
+    }
+
+    /// `messages.getSavedDialogs` of 50: each source of the Account's Saved
+    /// Messages once, with its newest message, most recent first.
+    fn saved_dialogs(&self) -> crate::tg::saved::SavedDialogsAnswer {
+        use crate::tg::saved::{MAX_SAVED_DIALOGS, RawSavedDialog, SavedDialogsAnswer};
+        let me = ChatId::User(self.data.account.id);
+        let mut newest: Vec<RawSavedDialog> = Vec::new();
+        let mut history: Vec<&RawHistoryMessage> = self
+            .data
+            .messages
+            .get(&me)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .collect();
+        history.sort_by_key(|m| std::cmp::Reverse(m.id));
+        for m in history {
+            let source = self.saved_source(m);
+            if !newest.iter().any(|d| d.peer == source) {
+                newest.push(RawSavedDialog {
+                    peer: source,
+                    date: Some(m.date),
+                });
+            }
+        }
+        let count = newest.len();
+        newest.truncate(MAX_SAVED_DIALOGS);
+        let peers: Vec<RawPeer> = self
+            .peers()
+            .into_iter()
+            .filter(|p| newest.iter().any(|d| d.peer == p.id))
+            .collect();
+        self.remember(&peers);
+        SavedDialogsAnswer {
+            dialogs: newest,
+            count,
+            peers,
+        }
+    }
+
     /// A page of `history`, `id`'s messages (all of them, or a thread), as
     /// getHistory and getMessages would serve it.
     async fn history_page(
@@ -1850,6 +1895,20 @@ impl FakeTelegram {
                         class: MethodClass::Search,
                     }));
                 }
+                // getSavedHistory: the same slicing, among the messages
+                // saved from that Chat.
+                let saved: Vec<RawHistoryMessage>;
+                let history = match request.saved_from {
+                    None => history,
+                    Some(source) => {
+                        saved = history
+                            .iter()
+                            .filter(|m| self.saved_source(m) == source.chat())
+                            .cloned()
+                            .collect();
+                        &saved
+                    }
+                };
                 let messages = get_history(history, &request, self.data.past_newest);
                 // The Chat, the senders of these messages and the original
                 // authors of forwarded ones, as Telegram describes them in a
@@ -2062,6 +2121,9 @@ impl Telegram for FakeTelegram {
         if let Some(topic) = query.topic {
             self.check_topic(chat, topic)?;
         }
+        if query.saved_from.is_some() && chat != ChatId::User(self.data.account.id) {
+            return Err(crate::tg::saved::not_saved_messages(chat));
+        }
         let history = self.data.messages.get(&chat).map_or(&[][..], Vec::as_slice);
         self.history_page(id, history, &query).await
     }
@@ -2083,7 +2145,14 @@ impl Telegram for FakeTelegram {
         if let ChatId::User(_) = chat {
             let profile = self.data.profiles.get(&chat).cloned().unwrap_or_default();
             let now = time::OffsetDateTime::now_utc().unix_timestamp();
-            return Ok(user_info(&peer, profile.profile, now));
+            let mut info = user_info(&peer, profile.profile, now);
+            if info.is_self {
+                let answer = self.saved_dialogs();
+                let (dialogs, truncated) =
+                    crate::tg::saved::listed(&answer, &|chat| self.known(chat));
+                (info.saved_dialogs, info.saved_dialogs_truncated) = (Some(dialogs), truncated);
+            }
+            return Ok(info);
         }
         let details = self.data.details.get(&chat).cloned().unwrap_or_default();
         let mut info = chat_info(&peer, details.description, details.member_count);
