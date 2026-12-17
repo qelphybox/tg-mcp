@@ -114,6 +114,7 @@ async fn catch_up_without_a_query_runs_its_default() {
         "and more",
         "Needs your reply",
         "the language most of the chats you read use",
+        "`get_messages(chat_id, unread: \"mentions\")`",
     ] {
         assert!(plain.contains(rule), "{rule}: {plain}");
     }

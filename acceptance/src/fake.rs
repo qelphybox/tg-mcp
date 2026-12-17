@@ -90,6 +90,8 @@ pub const FAKE_FORUM: ChatId = ChatId::Channel(9002);
 pub const FAKE_RELEASES: i32 = 10;
 pub const FAKE_G: ChatId = ChatId::Chat(9003);
 pub const FAKE_WORK: i32 = 2;
+/// The Peer's message in G that mentions the Test account, unseen.
+pub const FAKE_G_MENTION: i32 = 12;
 
 fn summary(id: ChatId, title: &str, kind: ChatKind) -> ChatSummary {
     ChatSummary {
@@ -99,6 +101,8 @@ fn summary(id: ChatId, title: &str, kind: ChatKind) -> ChatSummary {
         username: None,
         is_self: false,
         unread_count: 0,
+        unread_mentions: 0,
+        unread_reactions: 0,
         pinned: false,
         muted: false,
         marked_unread: false,
@@ -169,7 +173,7 @@ fn s22_files(first_id: i32) -> Vec<(RawHistoryMessage, Option<Vec<u8>>)> {
 
 /// Message ids of private chats and basic groups are one sequence per
 /// account, as on Telegram: A has 1 and `s22`'s files 6 to 11, B 2, G 3 to
-/// 5; the forum (a channel) counts on its own.
+/// 5 and 12; the forum (a channel) counts on its own.
 /// The Test account with the fixtures `cargo accept fixtures` makes on real
 /// Telegram: A (the Peer's chat), B, the forum with Releases, G with 👍 only,
 /// the Chat folder Work, and Saved Messages.
@@ -225,8 +229,18 @@ pub fn test_account_with_fixtures() -> FakeData {
             FAKE_G,
             (1..=3)
                 .map(|n| message(2 + n, &fixtures::g_message(n), None, None))
+                .chain([message(
+                    FAKE_G_MENTION,
+                    "tgmcp-accept · the Peer mentions you",
+                    None,
+                    Some(peer),
+                )])
                 .collect(),
         )
+        // The fake takes no messages or reactions at run time: `unread`
+        // finds these, the Peer's mention and a reaction on G's third.
+        .with_unread_mentions(FAKE_G, &[FAKE_G_MENTION])
+        .with_unread_reactions(FAKE_G, &[5])
         .with_allowed_reactions(FAKE_G, &[fixtures::G_REACTION])
         .with_chat_folders(vec![FakeChatFolder {
             id: FAKE_WORK,
@@ -713,6 +727,17 @@ impl Peer for FakeParty {
         _text: &str,
     ) -> Result<Option<i32>> {
         Ok(None)
+    }
+
+    /// The fake Telegram takes no messages at run time: G's unread mention
+    /// is a seeded one.
+    async fn mention(&self, _: i64, _: PeerPlace, _text: &str) -> Result<Option<i32>> {
+        Ok(None)
+    }
+
+    /// Nor reactions: G's unread reaction is a seeded one.
+    async fn react_to(&self, _: i64, _: PeerPlace, _: &str, _: Option<&str>) -> Result<bool> {
+        Ok(false)
     }
 
     /// The fake Telegram takes no messages at run time: `s22`'s files in A

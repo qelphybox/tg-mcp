@@ -15,6 +15,7 @@ mod s60;
 mod s63;
 mod smoke;
 mod stt;
+mod unread;
 mod util;
 mod write;
 
@@ -31,6 +32,7 @@ pub static ALL: &[Scenario] = &[
     s59::SCENARIO,
     s63::SCENARIO,
     stt::SCENARIO,
+    unread::SCENARIO,
     write::SCENARIO,
     // Last: it deletes every connection of the Test account on the server.
     s60::SCENARIO,

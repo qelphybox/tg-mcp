@@ -539,6 +539,8 @@ mod tests {
                     chat: p.chat(),
                     top_message: 1,
                     unread_count: 0,
+                    unread_mentions: 0,
+                    unread_reactions: 0,
                     pinned: false,
                     folder_id: 0,
                     unread_mark: false,

@@ -47,6 +47,21 @@ pub struct HistoryQuery {
     /// `messages.getHistory` (the same offsets), or the pinned search with
     /// its `top_msg_id`. The adapter has checked the Chat is a forum.
     pub topic: Option<i32>,
+    /// Only the messages that mention the Account, or got reactions, it
+    /// hasn't seen (`messages.getUnreadMentions` / `getUnreadReactions`,
+    /// with `topic` as `top_msg_id`), paged with `before_id`. Reading them
+    /// never marks them read.
+    pub unread: Option<Unread>,
+}
+
+/// Which unseen messages get_messages `unread` reads (#162).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Unread {
+    /// Messages that mention the Account (or reply to it) it hasn't seen.
+    Mentions,
+    /// The Account's messages with reactions it hasn't seen.
+    Reactions,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -491,6 +506,10 @@ pub struct HistoryRequest {
     /// `msg_id` and the same offsets, or the pinned search with it as
     /// `top_msg_id`.
     pub topic: i32,
+    /// Only unseen mentions or reactions: `messages.getUnreadMentions` /
+    /// `messages.getUnreadReactions` with the same offsets (no
+    /// `offset_date`), the Topic as `top_msg_id`.
+    pub unread: Option<Unread>,
 }
 
 /// What Telegram answered to one [`HistoryRequest`].
@@ -553,6 +572,13 @@ where
     let dated = query.since.is_some() || query.until.is_some();
     let anchored =
         query.around_id.is_some() || query.after_id.is_some() || query.thread_of.is_some();
+    if query.unread.is_some() && (anchored || dated || query.pinned_only) {
+        return Err(TgError::InvalidInput(
+            "unread doesn't combine with around_id, after_id, thread_of, since, until or \
+             pinned_only: page it with before_id"
+                .into(),
+        ));
+    }
     if query.pinned_only && (anchored || dated) {
         return Err(TgError::InvalidInput(
             "pinned_only doesn't combine with around_id, after_id, thread_of, since or until"
@@ -581,6 +607,7 @@ where
         (_, None, None) => {
             let answer = get_history(HistoryRequest {
                 pinned: query.pinned_only,
+                unread: query.unread,
                 topic,
                 offset_id: query.before_id.unwrap_or(0),
                 // getHistory returns messages strictly before offset_date.

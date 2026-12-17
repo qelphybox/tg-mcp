@@ -206,6 +206,14 @@ pub struct ChatSummary {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_self: bool,
     pub unread_count: i32,
+    /// Messages mentioning the account (or replying to it) it hasn't seen;
+    /// absent when none. get_messages `unread: "mentions"` reads them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unread_mentions: u32,
+    /// The account's messages with reactions it hasn't seen; absent when
+    /// none. get_messages `unread: "reactions"` reads them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unread_reactions: u32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
     /// The user muted this chat's notifications, for a while or for good (its
@@ -217,6 +225,10 @@ pub struct ChatSummary {
     pub marked_unread: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_message: Option<MessagePreview>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -515,6 +527,9 @@ pub struct RawDialog {
     pub chat: ChatId,
     pub top_message: i32,
     pub unread_count: i32,
+    /// `unread_mentions_count` / `unread_reactions_count`.
+    pub unread_mentions: u32,
+    pub unread_reactions: u32,
     pub pinned: bool,
     /// Telegram's peer folder: 0 (absent in TL) is the main list, 1 the Archive.
     pub folder_id: i32,
@@ -723,6 +738,8 @@ pub(super) fn summary(
         username: peer.and_then(|p| p.username.clone()),
         is_self: peer.is_some_and(|p| p.is_self),
         unread_count: dialog.unread_count,
+        unread_mentions: dialog.unread_mentions,
+        unread_reactions: dialog.unread_reactions,
         pinned: dialog.pinned,
         muted: dialog.muted,
         marked_unread: dialog.unread_mark,
@@ -904,6 +921,8 @@ mod tests {
             chat: ChatId::User(n),
             top_message: n as i32,
             unread_count: 0,
+            unread_mentions: 0,
+            unread_reactions: 0,
             pinned,
             folder_id: 0,
             unread_mark: false,
@@ -951,6 +970,8 @@ mod tests {
                 chat: ChatId::User(42),
                 top_message: 1,
                 unread_count: 0,
+                unread_mentions: 0,
+                unread_reactions: 0,
                 pinned: false,
                 folder_id: 0,
                 unread_mark: false,
@@ -960,6 +981,8 @@ mod tests {
                 chat: ChatId::User(7),
                 top_message: 2,
                 unread_count: 0,
+                unread_mentions: 0,
+                unread_reactions: 0,
                 pinned: false,
                 folder_id: 0,
                 unread_mark: false,
@@ -1273,6 +1296,8 @@ mod tests {
                 chat: team,
                 top_message: 900,
                 unread_count: 3,
+                unread_mentions: 0,
+                unread_reactions: 0,
                 pinned: true,
                 folder_id: 0,
                 unread_mark: false,
@@ -1282,6 +1307,8 @@ mod tests {
                 chat: alice,
                 top_message: 55,
                 unread_count: 0,
+                unread_mentions: 0,
+                unread_reactions: 0,
                 pinned: false,
                 folder_id: 0,
                 unread_mark: false,
@@ -1359,6 +1386,8 @@ mod tests {
             chat: bob,
             top_message: 77,
             unread_count: 0,
+            unread_mentions: 0,
+            unread_reactions: 0,
             pinned: false,
             folder_id: 1,
             unread_mark: false,
@@ -1398,6 +1427,8 @@ mod tests {
             chat: alice,
             top_message: 55,
             unread_count: 0,
+            unread_mentions: 0,
+            unread_reactions: 0,
             pinned: false,
             folder_id: 0,
             unread_mark: false,
@@ -1421,6 +1452,8 @@ mod tests {
             chat: ghost,
             top_message: 1,
             unread_count: 0,
+            unread_mentions: 0,
+            unread_reactions: 0,
             pinned: false,
             folder_id: 0,
             unread_mark: false,
@@ -1595,6 +1628,8 @@ mod tests {
                 .map(|d| RawDialog {
                     folder_id: listing.folder_id(),
                     unread_count: i32::from(self.unread.contains(&(d.top_message as i64))),
+                    unread_mentions: 0,
+                    unread_reactions: 0,
                     unread_mark: self.marked.contains(&(d.top_message as i64)),
                     ..d
                 })
@@ -1697,6 +1732,8 @@ mod tests {
     fn an_unread_listing_keeps_unread_and_marked_chats_and_says_which_are_muted() {
         let unread = |d: RawDialog| RawDialog {
             unread_count: 4,
+            unread_mentions: 0,
+            unread_reactions: 0,
             ..d
         };
         let dialogs = [

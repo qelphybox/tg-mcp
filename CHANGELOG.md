@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Unread mentions and reactions** (#162). `list_chats` shows each chat's `unread_mentions` and `unread_reactions` (from the dialog Telegram already sends; absent when 0), and `get_messages` `unread: "mentions"` / `"reactions"` reads only those messages, newest first, paged by `before_id`, in a forum with `topic` (`messages.getUnreadMentions` / `getUnreadReactions`). Reading never marks them read. The `catch_up` prompt reads them too.
+
 ## 0.5.0
 
 ### Read this before upgrading
