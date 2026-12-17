@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tg-mcp 0.4.0: voice messages without Premium, text files, Deploy to Render · tg-mcp blog</title>
+<meta name="description" content="tg-mcp 0.4.0: the AI reads .txt, .csv, .md and .json files straight from a chat, a self-hosted server can transcribe voice messages without Telegram Premium, and a Deploy to Render button.">
+<link rel="canonical" href="https://tgmcp.dev/blog/tg-mcp-0-4-0/">
+<link rel="alternate" hreflang="en" href="https://tgmcp.dev/blog/tg-mcp-0-4-0/">
+<link rel="alternate" hreflang="ru" href="https://tgmcp.dev/ru/blog/tg-mcp-0-4-0/">
+<link rel="alternate" hreflang="x-default" href="https://tgmcp.dev/blog/tg-mcp-0-4-0/">
+<link rel="alternate" type="application/atom+xml" href="https://tgmcp.dev/blog/feed.xml" title="tg-mcp blog">
+<meta name="theme-color" content="#000000">
+<meta property="og:site_name" content="tg-mcp">
+<meta property="og:type" content="article">
+<meta property="og:title" content="tg-mcp 0.4.0: voice messages without Premium, text files, Deploy to Render">
+<meta property="og:description" content="The AI reads text files straight from a chat, a self-hosted server can transcribe voice messages without Telegram Premium, and a Deploy to Render button.">
+<meta property="og:url" content="https://tgmcp.dev/blog/tg-mcp-0-4-0/">
+<meta property="og:locale" content="en_US">
+<meta property="og:image" content="https://tgmcp.dev/og.jpg">
+<meta property="article:published_time" content="2026-12-17">
+<meta name="twitter:card" content="summary_large_image">
+<script defer src="https://cloud.umami.is/script.js" data-website-id="552e4a6b-90d4-4f64-bf3e-ed0e49c563c6" data-domains="tgmcp.dev" data-do-not-track="true"></script>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/unbounded-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/golos-text-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/blog/blog.css">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@type": "BlogPosting",
+ "@id": "https://tgmcp.dev/blog/tg-mcp-0-4-0/#post",
+ "headline": "tg-mcp 0.4.0: voice messages without Premium, text files, Deploy to Render",
+ "datePublished": "2026-12-17",
+ "inLanguage": "en",
+ "url": "https://tgmcp.dev/blog/tg-mcp-0-4-0/",
+ "image": "https://tgmcp.dev/og.jpg",
+ "author": {"@type": "Person", "@id": "https://github.com/qelphybox#person", "name": "Kirill Bobykin", "url": "https://github.com/qelphybox"},
+ "about": {"@id": "https://tgmcp.dev/#app"}
+}
+</script>
+</head>
+<body>
+<div class="wall" aria-hidden="true"></div>
+<nav class="halo" aria-label="Main">
+<a href="/">← tg-mcp</a>
+<span class="links"><a href="/blog/">Blog</a><span class="lang"><span aria-current="page">EN</span>/<a href="/ru/blog/tg-mcp-0-4-0/" hreflang="ru" lang="ru" aria-label="Русская версия">RU</a></span></span>
+</nav>
+<main>
+<article>
+<h1>tg-mcp 0.4.0: voice messages without Premium, text files, Deploy to Render</h1>
+<p class="meta"><time datetime="2026-12-17">December 17, 2026</time> · <a href="https://github.com/qelphybox">Kirill Bobykin</a></p>
+
+<p class="lead">tg-mcp is an open-source MCP server that connects your personal Telegram account to Claude, ChatGPT, Gemini, Cursor and other MCP clients. Version 0.4.0 is out. The public server at <code>connector.tgmcp.dev</code> already runs it; self-hosters pull <code>ghcr.io/qelphybox/tg-mcp:0.4.0</code>, or <code>0.4.0-stt</code> for speech-to-text.</p>
+
+<h2>Text files, read straight from the chat</h2>
+<p>Until now, a file in a chat came to the AI only as a download link. An AI app without a shell can't do much with a link: it never sees what is inside. Now <code>get_media</code> in the new <code>document</code> mode returns a <code>.txt</code>, <code>.csv</code>, <code>.md</code> or <code>.json</code> file as text, and the AI reads it like a message.</p>
+<ul>
+<li>Files up to 1 MiB, text up to 100,000 characters. A longer text is cut, and the answer says so.</li>
+<li>PDFs and other files still go through <code>download</code>. Reading a PDF needs its text extracted on the server, and that is a decision of its own (<a href="https://github.com/qelphybox/tg-mcp/issues/160">#160</a>).</li>
+</ul>
+<p><strong>If you set <code>TG_MCP_EXPERIMENTAL_DOCUMENTS</code></strong> on your own server: the prototype it switched on is gone, and the variable is no longer read. A PDF sent as an MCP embedded resource didn't reach the model in Claude's apps anyway.</p>
+
+<h2>Voice messages without Telegram Premium, on your own server</h2>
+<p><code>get_media</code> can transcribe voice messages and video messages, but it uses Telegram's own transcription, and Telegram does that only with Premium or a few free tries a week. A self-hosted server can now fill the gap. The new <code>-stt</code> image comes with <a href="https://github.com/ggml-org/whisper.cpp">whisper.cpp</a>: point <code>TG_MCP_STT_MODEL</code> at a model, and when Telegram won't transcribe for your account, the server does it itself.</p>
+<ul>
+<li>Telegram is always asked first. Every answer says who transcribed it: <code>transcribed_by</code> is <code>telegram</code> or <code>server</code>.</li>
+<li>The audio and its text never leave your server: no third-party service, nothing written to disk, no words in the logs.</li>
+<li>Up to 5 minutes per message, one transcription at a time, up to 3 waiting.</li>
+<li>The <code>base</code> model takes about 4 seconds per minute of speech on 4 vCPU and about 400 MB of memory. <code>small</code> hears Russian and other languages noticeably better, at about 850 MB.</li>
+</ul>
+<p>Download a model and run the image with it:</p>
+<pre><code>scripts/stt-model.sh base ./models
+docker run -d -p 127.0.0.1:8080:8080 -v tg-mcp-data:/data \
+  -v "$PWD/models:/models:ro" -e TG_MCP_STT_MODEL=/models/ggml-base.bin \
+  ghcr.io/qelphybox/tg-mcp:0.4.0-stt</code></pre>
+<p>On amd64 the <code>-stt</code> image needs a CPU with AVX2 (Intel Haswell or AMD Zen, 2013 or later): whisper.cpp is built for it and runs about 6 times faster than for plain x86-64. On an older CPU the server says so at startup. The default image is unchanged and carries no audio code. The public server doesn't turn speech-to-text on; why is in <a href="https://github.com/qelphybox/tg-mcp/blob/main/docs/adr/0006-server-side-stt-is-opt-in.md">ADR-0006</a>. Models, speeds and memory: <a href="https://github.com/qelphybox/tg-mcp/blob/main/docs/stt.md">docs/stt.md</a>.</p>
+
+<h2>Deploy to Render in one click</h2>
+<p>The <a href="https://render.com/deploy?repo=https://github.com/qelphybox/tg-mcp">Deploy to Render</a> button, in the README and in the self-hosting block on this site, creates a service from the repository's <code>render.yaml</code> and asks for nothing: the official image with a disk at <code>/data</code>, on Render's smallest paid plan (the free plan can't keep a disk). Then add <code>https://&lt;service&gt;.onrender.com/mcp</code> to your AI app. After a new release, press <strong>Manual Deploy</strong>: Render doesn't follow <code>latest</code>.</p>
+
+<h2>And this blog</h2>
+<p>The blog you're reading arrived in this release too, in English and <a href="/ru/blog/">Russian</a>, with an <a href="/blog/feed.xml">Atom feed</a>. The previous post: <a href="/blog/tg-mcp-0-3-0/">tg-mcp 0.3.0</a>.</p>
+
+<p>Everything else is in the <a href="https://github.com/qelphybox/tg-mcp/blob/main/CHANGELOG.md">changelog</a> and on the <a href="https://github.com/qelphybox/tg-mcp/releases/tag/v0.4.0">release page</a>. Found a bug, or missing something in Telegram? <a href="https://github.com/qelphybox/tg-mcp/issues">Open an issue</a>.</p>
+</article>
+<div class="end"><a href="/blog/">All posts</a><a href="/blog/feed.xml">Atom feed</a><a href="/">Connect tg-mcp</a></div>
+</main>
+</body>
+</html>
