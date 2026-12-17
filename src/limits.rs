@@ -44,6 +44,10 @@ pub enum MethodClass {
     Search,
     /// `upload.*`: file downloads (`upload.getFile`, `upload.getCdnFile`, ...).
     Files,
+    /// `contacts.resolveUsername` and `messages.checkChatInvite` (#165):
+    /// Telegram's flood limits on resolving public names are tight, and a
+    /// long `FLOOD_WAIT` there must not hold back reading.
+    Resolve,
     /// `messages.transcribeAudio`. Without Premium, Telegram answers a used-up
     /// weekly trial with a `FLOOD_WAIT` lasting until the trial resets (days,
     /// as TDLib reads it), which must not hold back anything else.
@@ -57,10 +61,11 @@ pub enum MethodClass {
 }
 
 impl MethodClass {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Default,
         Self::Search,
         Self::Files,
+        Self::Resolve,
         Self::Transcribe,
         Self::Writes,
     ];
@@ -69,6 +74,7 @@ impl MethodClass {
     pub fn of(method: &str) -> Self {
         match method {
             "messages.searchGlobal" | "messages.search" | "contacts.search" => Self::Search,
+            "contacts.resolveUsername" | "messages.checkChatInvite" => Self::Resolve,
             "messages.transcribeAudio" => Self::Transcribe,
             "messages.saveDraft"
             | "messages.sendMessage"
@@ -86,6 +92,7 @@ impl MethodClass {
             Self::Default => "default",
             Self::Search => "search",
             Self::Files => "files",
+            Self::Resolve => "resolve",
             Self::Transcribe => "transcribe",
             Self::Writes => "writes",
         }
@@ -94,6 +101,21 @@ impl MethodClass {
     pub(crate) fn index(self) -> usize {
         self as usize
     }
+}
+
+/// Telegram methods no request of this server may make, whatever the Scope
+/// (ADR-0010's never-list): joining or leaving a Chat. Reading a public
+/// Chat the Account isn't in (#165) must never turn into joining it.
+pub const NEVER: [&str; 4] = [
+    "channels.joinChannel",
+    "channels.leaveChannel",
+    "messages.importChatInvite",
+    "messages.deleteChatUser",
+];
+
+/// Whether a Telegram method (by TL name) is on [`NEVER`].
+pub fn is_never(method: &str) -> bool {
+    NEVER.contains(&method)
 }
 
 /// Whether a Telegram method (by TL name) sends a message, which counts against
@@ -785,6 +807,11 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_resolve_flood_blocks_only_resolving() {
+        only_the_flooded_class_is_blocked(MethodClass::Resolve).await;
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_transcribe_flood_blocks_only_transcribe() {
         only_the_flooded_class_is_blocked(MethodClass::Transcribe).await;
     }
@@ -1114,6 +1141,26 @@ mod tests {
         ] {
             assert_eq!(MethodClass::of(write), MethodClass::Writes, "{write}");
             assert_eq!(is_send(write), write == "messages.sendMessage", "{write}");
+        }
+        // Resolving public names floods early and long (#165): never with reading.
+        for resolve in ["contacts.resolveUsername", "messages.checkChatInvite"] {
+            assert_eq!(MethodClass::of(resolve), MethodClass::Resolve, "{resolve}");
+        }
+        // Joining or leaving a Chat is on the never-list, reading stays allowed.
+        for never in [
+            "channels.joinChannel",
+            "channels.leaveChannel",
+            "messages.importChatInvite",
+            "messages.deleteChatUser",
+        ] {
+            assert!(is_never(never), "{never}");
+        }
+        for allowed in [
+            "messages.checkChatInvite",
+            "contacts.resolveUsername",
+            "messages.getHistory",
+        ] {
+            assert!(!is_never(allowed), "{allowed}");
         }
         // Without Premium, a used-up weekly trial is FLOOD_WAIT_X for days:
         // it must not hold back reading.

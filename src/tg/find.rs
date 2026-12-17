@@ -1,12 +1,17 @@
-//! Finding Chats by name or @username (`find_chats`), independent of
-//! grammers/TL (ADR-0004: Telegram searches, we keep no index).
+//! Finding Chats by name or @username, or by what a user pastes: a t.me
+//! link or an invite link (`find_chats`), independent of grammers/TL
+//! (ADR-0004: Telegram searches, we keep no index).
 //!
-//! One `contacts.search` call. Its answer has two lists: `my_results`, the
-//! Account's own Chats and contacts that match, and `results`, public Chats
-//! and users found globally, which may include ones the Account hasn't joined
-//! and may repeat its own. Only `my_results` is kept (#19: no Chats the Account
-//! isn't in); which Chats are shown, once each, and the ids handed out are
-//! decided here. The fake answers the same request with a model of Telegram.
+//! Words are one `contacts.search` call. Its answer has two lists:
+//! `my_results`, the Account's own Chats and contacts that match, and
+//! `results`, public Chats and users found globally, which may include ones
+//! the Account hasn't joined and may repeat its own. Only `my_results` is kept
+//! for words. A whole `@username` not among them, and a `t.me/name` link, is
+//! one `contacts.resolveUsername` (#165): a public Chat the Account hasn't
+//! joined comes back marked `joined: false`, readable but never joined. An
+//! invite link is previewed with `messages.checkChatInvite`, never imported.
+//! Which Chats are shown, once each, and the ids handed out are decided here;
+//! the fake answers the same requests with a model of Telegram.
 
 use std::collections::HashSet;
 
@@ -29,13 +34,51 @@ pub struct FoundChat {
     pub kind: ChatKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
+    /// `false`: a public group or channel the account isn't in. It can be
+    /// read (get_messages, get_chat_info, get_media) but is never joined.
+    /// Absent: the account is in it (or it is a user).
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub joined: bool,
+    /// From a message link: the message, for get_messages `around_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<i32>,
+    /// From a message link into a forum: the message's Topic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<i32>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_yes(joined: &bool) -> bool {
+    *joined
 }
 
 /// What `find_chats` answers: the matching Chats in Telegram's order. No
 /// paging: `limit` is all there is.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct FoundChats {
     pub chats: Vec<FoundChat>,
+    /// Only for an invite link: what Telegram shows of the Chat before
+    /// joining. Nothing is ever joined.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invite: Option<InvitePreview>,
+}
+
+/// An invite link's Chat as `messages.checkChatInvite` describes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct InvitePreview {
+    pub title: String,
+    #[serde(rename = "type")]
+    pub kind: ChatKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member_count: Option<i32>,
+    /// Whether the account is in it already (then it is in `chats` too).
+    pub joined: bool,
+    /// The Chat's description, if the invite shows one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
 }
 
 /// How many peers `contacts.search` is asked for, whatever the caller's
@@ -67,6 +110,302 @@ pub struct FoundAnswer {
 /// Telegram's `QUERY_TOO_SHORT`, as the tools report it.
 pub const QUERY_TOO_SHORT: &str = "Telegram refuses so short a query for its chat search: give \
 more of the name, title or @username.";
+
+/// What a `find_chats` query asks for ([`parse`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wanted {
+    /// The beginning of a name, title or @username: `contacts.search`.
+    Words(String),
+    /// `@name` with a whole username: searched like words, then resolved if
+    /// none of the Account's own matches has exactly that username.
+    Username(String),
+    /// A t.me link to a Chat, or to one of its messages (in a Topic).
+    Link {
+        chat: LinkChat,
+        topic: Option<i32>,
+        message_id: Option<i32>,
+    },
+    /// An invite link's hash (`t.me/+hash`, `t.me/joinchat/hash`).
+    Invite(String),
+}
+
+/// The Chat a t.me link names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkChat {
+    /// `t.me/name`: a public Chat or user, by @username.
+    Username(String),
+    /// `t.me/c/<id>`: a channel or supergroup by id, readable only by its
+    /// members (the link carries no access hash).
+    Channel(i64),
+}
+
+/// The hosts of Telegram's links.
+const LINK_HOSTS: [&str; 3] = ["t.me/", "telegram.me/", "telegram.dog/"];
+
+/// t.me paths that are no Chat: sticker sets, proxies, shares and the like.
+const NOT_CHATS: [&str; 14] = [
+    "addstickers",
+    "addemoji",
+    "addtheme",
+    "addlist",
+    "boost",
+    "confirmphone",
+    "contact",
+    "giftcode",
+    "invoice",
+    "login",
+    "proxy",
+    "setlanguage",
+    "share",
+    "socks",
+];
+
+/// Telegram's @username syntax: a letter, then letters, digits and
+/// underscores, 4 to 32 characters (4 for collectible ones).
+pub fn is_username(name: &str) -> bool {
+    let mut chars = name.chars();
+    (4..=32).contains(&name.len())
+        && chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// What `query` (trimmed) asks for: a t.me link (with or without
+/// `https://`), `@` and a whole username, or words. A link that names no Chat
+/// is [`TgError::InvalidInput`].
+pub fn parse(query: &str) -> Result<Wanted, TgError> {
+    let query = query.trim();
+    if let Some(path) = link_path(query) {
+        return parse_link(path);
+    }
+    match query.strip_prefix('@').map(str::trim) {
+        Some(name) if is_username(name) => Ok(Wanted::Username(name.to_string())),
+        Some(name) => Ok(Wanted::Words(name.to_string())),
+        None => Ok(Wanted::Words(query.to_string())),
+    }
+}
+
+/// The path of a t.me link, after the host.
+fn link_path(query: &str) -> Option<&str> {
+    let lower = query.to_ascii_lowercase();
+    let mut start = 0;
+    for scheme in ["https://", "http://"] {
+        if lower.starts_with(scheme) {
+            start = scheme.len();
+        }
+    }
+    if lower[start..].starts_with("www.") {
+        start += "www.".len();
+    }
+    LINK_HOSTS
+        .iter()
+        .find(|host| lower[start..].starts_with(*host))
+        .map(|host| &query[start + host.len()..])
+}
+
+fn parse_link(path: &str) -> Result<Wanted, TgError> {
+    let invalid = |why: &str| TgError::InvalidInput(format!("this t.me link {why}"));
+    let path = path.split(['?', '#']).next().unwrap_or_default();
+    let mut parts = path.split('/').filter(|p| !p.is_empty());
+    let first = parts.next().ok_or_else(|| invalid("names no chat"))?;
+    if let Some(hash) = first.strip_prefix('+') {
+        if !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(invalid(
+                "is a phone number: find_chats doesn't look up phone numbers",
+            ));
+        }
+        return invite(hash, parts.next());
+    }
+    if first.eq_ignore_ascii_case("joinchat") {
+        let hash = parts.next().unwrap_or_default();
+        return invite(hash, parts.next());
+    }
+    let chat = if first == "c" {
+        let id = parts
+            .next()
+            .and_then(|id| id.parse::<i64>().ok())
+            .filter(|id| *id > 0)
+            .ok_or_else(|| invalid("has no chat id after /c/"))?;
+        LinkChat::Channel(id)
+    } else {
+        let name = if first == "s" {
+            parts.next().unwrap_or_default()
+        } else {
+            first
+        };
+        if !is_username(name) || NOT_CHATS.iter().any(|n| name.eq_ignore_ascii_case(n)) {
+            return Err(invalid(
+                "names no chat: find_chats understands t.me/name, t.me/name/123, t.me/c/123/456 \
+                 and invite links",
+            ));
+        }
+        LinkChat::Username(name.to_string())
+    };
+    let numbers: Vec<&str> = parts.collect();
+    let number = |part: &str| {
+        part.parse::<i32>()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| invalid("has a message id that isn't one"))
+    };
+    let (topic, message_id) = match numbers[..] {
+        [] => (None, None),
+        [message] => (None, Some(number(message)?)),
+        [topic, message] => (Some(number(topic)?), Some(number(message)?)),
+        _ => return Err(invalid("has more parts than a message link")),
+    };
+    Ok(Wanted::Link {
+        chat,
+        topic,
+        message_id,
+    })
+}
+
+fn invite(hash: &str, rest: Option<&str>) -> Result<Wanted, TgError> {
+    let valid = (1..=64).contains(&hash.len())
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if !valid || rest.is_some() {
+        return Err(TgError::InvalidInput(
+            "this invite link is malformed: expected t.me/+HASH or t.me/joinchat/HASH".into(),
+        ));
+    }
+    Ok(Wanted::Invite(hash.to_string()))
+}
+
+/// One Chat or user Telegram resolved, and whether the Account is in it.
+#[derive(Debug, Clone)]
+pub struct Resolved {
+    pub peer: RawPeer,
+    /// `false` only for a group or channel the Account isn't a member of.
+    pub joined: bool,
+}
+
+/// What `messages.checkChatInvite` answered.
+#[derive(Debug, Clone)]
+pub enum RawInvite {
+    /// `chatInviteAlready`: the Account is in it.
+    Already(Resolved),
+    /// `chatInvitePeek`: readable for a while without joining.
+    Peek(Resolved),
+    /// `chatInvite`: only what the invite shows.
+    Preview(InvitePreview),
+}
+
+/// What `find_chats` needs of Telegram, one call each, through the Account's
+/// limiter. Nothing here may join a Chat.
+#[async_trait::async_trait]
+pub trait FindSource: Sync {
+    /// One `contacts.search`.
+    async fn contacts_search(&self, request: FindRequest) -> Result<FoundAnswer, TgError>;
+    /// One `contacts.resolveUsername`; `None` when nobody has `name`.
+    async fn resolve_username(&self, name: &str) -> Result<Option<Resolved>, TgError>;
+    /// A channel or supergroup of the Account's, by id (`t.me/c/<id>`): only
+    /// its members can address it.
+    async fn own_channel(&self, id: i64) -> Result<Resolved, TgError>;
+    /// One `messages.checkChatInvite`: a preview, never a join.
+    async fn check_invite(&self, hash: &str) -> Result<RawInvite, TgError>;
+}
+
+/// `find_chats` whatever `query` is ([`parse`]): words and `@name` search the
+/// Account's own Chats ([`find_chats`]), a whole `@name` not among them and a
+/// t.me link resolve the name, an invite link is previewed. At most `limit`.
+pub async fn find<S: FindSource + ?Sized>(
+    query: &str,
+    limit: usize,
+    known: KnownHashes<'_>,
+    source: &S,
+) -> Result<FoundChats, TgError> {
+    if !(1..=TELEGRAM_LIMIT as usize).contains(&limit) {
+        return Err(TgError::InvalidInput("limit is out of range".into()));
+    }
+    match parse(query)? {
+        Wanted::Words(words) => {
+            find_chats(&words, limit, known, |r| source.contacts_search(r)).await
+        }
+        Wanted::Username(name) => {
+            let mut found = find_chats(&name, limit, known, |r| source.contacts_search(r)).await?;
+            let exact = |c: &FoundChat| {
+                c.username
+                    .as_deref()
+                    .is_some_and(|u| u.eq_ignore_ascii_case(&name))
+            };
+            if found.chats.iter().any(exact) {
+                return Ok(found);
+            }
+            match source.resolve_username(&name).await {
+                Ok(Some(resolved)) => {
+                    let chat = found_chat(&resolved, known);
+                    found.chats.retain(|c| c.id != chat.id);
+                    found.chats.insert(0, chat);
+                    found.chats.truncate(limit);
+                    Ok(found)
+                }
+                Ok(None) => Ok(found),
+                // The search found something: that answers a prefix of a name.
+                Err(_) if !found.chats.is_empty() => Ok(found),
+                Err(err) => Err(err),
+            }
+        }
+        Wanted::Link {
+            chat,
+            topic,
+            message_id,
+        } => {
+            let resolved = match chat {
+                LinkChat::Username(name) => {
+                    source.resolve_username(&name).await?.ok_or_else(|| {
+                        TgError::InvalidInput(format!(
+                            "nobody on Telegram has the username @{name}"
+                        ))
+                    })?
+                }
+                LinkChat::Channel(id) => source.own_channel(id).await?,
+            };
+            let mut chat = found_chat(&resolved, known);
+            chat.topic = topic;
+            chat.message_id = message_id;
+            Ok(FoundChats {
+                chats: vec![chat],
+                invite: None,
+            })
+        }
+        Wanted::Invite(hash) => Ok(match source.check_invite(&hash).await? {
+            RawInvite::Already(resolved) | RawInvite::Peek(resolved) => {
+                let chat = found_chat(&resolved, known);
+                FoundChats {
+                    invite: Some(InvitePreview {
+                        title: chat.title.clone(),
+                        kind: chat.kind,
+                        member_count: None,
+                        joined: resolved.joined,
+                        about: None,
+                    }),
+                    chats: vec![chat],
+                }
+            }
+            RawInvite::Preview(preview) => FoundChats {
+                chats: Vec::new(),
+                invite: Some(preview),
+            },
+        }),
+    }
+}
+
+/// A resolved peer as a found Chat, with its issued id.
+fn found_chat(resolved: &Resolved, known: KnownHashes<'_>) -> FoundChat {
+    let peer = &resolved.peer;
+    let issuer = Issuer::new(std::slice::from_ref(peer), known);
+    FoundChat {
+        id: issuer.issue(peer.id, ChatRef::from(peer.id)).to_string(),
+        title: peer.title.clone(),
+        kind: peer.kind,
+        username: peer.username.clone(),
+        joined: resolved.joined,
+        message_id: None,
+        topic: None,
+    }
+}
 
 /// Find the Account's Chats and contacts matching `query` (already trimmed,
 /// without a leading `@`), at most `limit`, with one call sent through `send`;
@@ -114,10 +453,16 @@ fn assemble(answer: FoundAnswer, known: KnownHashes<'_>, limit: usize) -> FoundC
                 title: peer.map_or_else(|| "Unknown chat".into(), |p| p.title.clone()),
                 kind: peer.map_or_else(|| fallback_kind(chat), |p| p.kind),
                 username: peer.and_then(|p| p.username.clone()),
+                joined: true,
+                message_id: None,
+                topic: None,
             }
         })
         .collect();
-    FoundChats { chats }
+    FoundChats {
+        chats,
+        invite: None,
+    }
 }
 
 /// How many common chats `messages.getCommonChats` is asked for: get_chat_info
@@ -140,9 +485,15 @@ pub fn common_chats(peers: &[RawPeer], known: KnownHashes<'_>, limit: usize) -> 
             title: p.title.clone(),
             kind: p.kind,
             username: p.username.clone(),
+            joined: true,
+            message_id: None,
+            topic: None,
         })
         .collect();
-    FoundChats { chats }
+    FoundChats {
+        chats,
+        invite: None,
+    }
 }
 
 #[cfg(test)]
@@ -293,5 +644,298 @@ mod tests {
             }));
             assert!(matches!(result, Err(TgError::InvalidInput(_))));
         }
+    }
+
+    #[test]
+    fn queries_are_words_a_whole_username_or_links() {
+        let words = |w: &str| Ok(Wanted::Words(w.into()));
+        let user = |w: &str| Ok(Wanted::Username(w.into()));
+        let link = |chat: LinkChat, topic, message_id| {
+            Ok(Wanted::Link {
+                chat,
+                topic,
+                message_id,
+            })
+        };
+        let name = |n: &str| LinkChat::Username(n.into());
+        for (query, wanted) in [
+            ("acc", words("acc")),
+            ("Alice Smith", words("Alice Smith")),
+            ("@acc", words("acc")),
+            ("@ alice_s ", user("alice_s")),
+            ("@durov", user("durov")),
+            ("@1abc", words("1abc")),
+            ("t.me", words("t.me")),
+            ("t.me/durov", link(name("durov"), None, None)),
+            ("https://t.me/durov/", link(name("durov"), None, None)),
+            ("HTTPS://T.ME/Durov", link(name("Durov"), None, None)),
+            (
+                "http://www.telegram.me/durov/42",
+                link(name("durov"), None, Some(42)),
+            ),
+            (
+                "telegram.dog/durov/42?single",
+                link(name("durov"), None, Some(42)),
+            ),
+            ("t.me/s/durov/42", link(name("durov"), None, Some(42))),
+            (
+                "t.me/forum_x/7/42#x",
+                link(name("forum_x"), Some(7), Some(42)),
+            ),
+            (
+                "t.me/c/1234567890",
+                link(LinkChat::Channel(1234567890), None, None),
+            ),
+            (
+                "t.me/c/1234567890/5",
+                link(LinkChat::Channel(1234567890), None, Some(5)),
+            ),
+            (
+                "https://t.me/c/1234567890/3/5?thread=3",
+                link(LinkChat::Channel(1234567890), Some(3), Some(5)),
+            ),
+            ("t.me/+AbC-d_9", Ok(Wanted::Invite("AbC-d_9".into()))),
+            ("t.me/joinchat/AbCd", Ok(Wanted::Invite("AbCd".into()))),
+        ] {
+            assert_eq!(
+                parse(query).map_err(|e| e.to_string()),
+                wanted.map_err(|e: TgError| e.to_string()),
+                "{query}"
+            );
+        }
+        for bad in [
+            "t.me/",
+            "t.me/ab",
+            "t.me/addstickers/Animals",
+            "t.me/share/url?url=x",
+            "t.me/proxy?server=x",
+            "t.me/+79001234567",
+            "t.me/+",
+            "t.me/+abc/1",
+            "t.me/joinchat/",
+            "t.me/joinchat/a%20b",
+            "t.me/c/abc/1",
+            "t.me/c/-5/1",
+            "t.me/durov/0",
+            "t.me/durov/x",
+            "t.me/durov/1/2/3",
+            "t.me/durov/99999999999",
+        ] {
+            assert!(
+                matches!(parse(bad), Err(TgError::InvalidInput(_))),
+                "{bad}: {:?}",
+                parse(bad)
+            );
+        }
+    }
+
+    /// A [`FindSource`] answering from fixed data, counting its calls.
+    #[derive(Default)]
+    struct Source {
+        mine: Vec<RawPeer>,
+        public: Vec<RawPeer>,
+        own_channels: Vec<RawPeer>,
+        invite: Option<RawInvite>,
+        resolve_fails: bool,
+        calls: std::sync::Mutex<Vec<String>>,
+    }
+
+    #[async_trait::async_trait]
+    impl FindSource for Source {
+        async fn contacts_search(&self, request: FindRequest) -> Result<FoundAnswer, TgError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("search {}", request.q));
+            let q = request.q.to_lowercase();
+            let mine: Vec<&RawPeer> = self
+                .mine
+                .iter()
+                .filter(|p| {
+                    p.title.to_lowercase().starts_with(&q)
+                        || p.username.as_deref().is_some_and(|u| u.starts_with(&q))
+                })
+                .collect();
+            Ok(FoundAnswer {
+                my_results: mine.iter().map(|p| p.id).collect(),
+                results: Vec::new(),
+                peers: mine.into_iter().cloned().collect(),
+            })
+        }
+
+        async fn resolve_username(&self, name: &str) -> Result<Option<Resolved>, TgError> {
+            self.calls.lock().unwrap().push(format!("resolve {name}"));
+            if self.resolve_fails {
+                return Err(TgError::FloodWait {
+                    seconds: 9000,
+                    class: crate::limits::MethodClass::Resolve,
+                });
+            }
+            let named = |p: &&RawPeer| p.username.as_deref() == Some(name);
+            Ok(self
+                .mine
+                .iter()
+                .find(named)
+                .map(|p| (p, true))
+                .or_else(|| self.public.iter().find(named).map(|p| (p, false)))
+                .map(|(peer, joined)| Resolved {
+                    peer: peer.clone(),
+                    joined,
+                }))
+        }
+
+        async fn own_channel(&self, id: i64) -> Result<Resolved, TgError> {
+            self.calls.lock().unwrap().push(format!("channel {id}"));
+            self.own_channels
+                .iter()
+                .find(|p| p.id == ChatId::Channel(id))
+                .map(|peer| Resolved {
+                    peer: peer.clone(),
+                    joined: true,
+                })
+                .ok_or_else(|| TgError::InvalidInput("not yours".into()))
+        }
+
+        async fn check_invite(&self, hash: &str) -> Result<RawInvite, TgError> {
+            self.calls.lock().unwrap().push(format!("invite {hash}"));
+            self.invite
+                .clone()
+                .ok_or_else(|| TgError::InvalidInput("expired".into()))
+        }
+    }
+
+    fn named(id: ChatId, title: &str, username: &str, hash: i64) -> RawPeer {
+        RawPeer {
+            username: Some(username.into()),
+            ..peer(id, title, Some(hash))
+        }
+    }
+
+    fn calls(source: &Source) -> Vec<String> {
+        source.calls.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn a_whole_username_resolves_only_when_no_own_chat_has_it() {
+        let news = ChatId::Channel(9);
+        let source = Source {
+            mine: vec![named(ChatId::User(1), "Alice", "alice_s", 10)],
+            public: vec![named(news, "Daily News", "daily_news", 90)],
+            ..Source::default()
+        };
+        let found = now(find("@alice_s", 10, &unknown, &source)).unwrap();
+        assert_eq!(
+            ids(&found),
+            [ChatRef::new(ChatId::User(1), Some(10)).to_string()]
+        );
+        assert_eq!(
+            calls(&source),
+            ["search alice_s"],
+            "an own match: no resolve"
+        );
+
+        let found = now(find("@daily_news", 10, &unknown, &source)).unwrap();
+        assert_eq!(ids(&found), [ChatRef::new(news, Some(90)).to_string()]);
+        assert!(!found.chats[0].joined);
+        assert_eq!(found.chats[0].username.as_deref(), Some("daily_news"));
+        assert_eq!(
+            calls(&source)[1..],
+            ["search daily_news", "resolve daily_news"]
+        );
+
+        // Nobody has it: the search's answer, empty.
+        let found = now(find("@nobody_here", 10, &unknown, &source)).unwrap();
+        assert!(found.chats.is_empty());
+        // Words never resolve.
+        now(find("daily_news", 10, &unknown, &source)).unwrap();
+        assert_eq!(calls(&source).last().unwrap(), "search daily_news");
+    }
+
+    #[test]
+    fn a_resolve_flood_is_the_answer_only_when_the_search_found_nothing() {
+        let source = Source {
+            mine: vec![named(ChatId::User(1), "Alice", "alice_s", 10)],
+            resolve_fails: true,
+            ..Source::default()
+        };
+        // `@alice` is a prefix of an own username: the search answers.
+        let found = now(find("@alice", 10, &unknown, &source)).unwrap();
+        assert_eq!(found.chats.len(), 1);
+        assert!(matches!(
+            now(find("@nobody_here", 10, &unknown, &source)),
+            Err(TgError::FloodWait { seconds: 9000, .. })
+        ));
+        assert!(matches!(
+            now(find("t.me/alice_s", 10, &unknown, &source)),
+            Err(TgError::FloodWait { seconds: 9000, .. })
+        ));
+    }
+
+    #[test]
+    fn links_resolve_their_chat_and_carry_the_message() {
+        let news = ChatId::Channel(9);
+        let forum = ChatId::Channel(77);
+        let source = Source {
+            public: vec![named(news, "Daily News", "daily_news", 90)],
+            own_channels: vec![peer(forum, "Forum", Some(70))],
+            ..Source::default()
+        };
+        let found = now(find("https://t.me/daily_news/123", 10, &unknown, &source)).unwrap();
+        assert_eq!(found.chats.len(), 1);
+        let chat = &found.chats[0];
+        assert_eq!(chat.id, ChatRef::new(news, Some(90)).to_string());
+        assert_eq!(
+            (chat.message_id, chat.topic, chat.joined),
+            (Some(123), None, false)
+        );
+        assert_eq!(calls(&source), ["resolve daily_news"], "no search");
+
+        let found = now(find("t.me/c/77/5/12", 10, &unknown, &source)).unwrap();
+        let chat = &found.chats[0];
+        assert_eq!(chat.id, ChatRef::new(forum, Some(70)).to_string());
+        assert_eq!(
+            (chat.message_id, chat.topic, chat.joined),
+            (Some(12), Some(5), true)
+        );
+
+        let err = now(find("t.me/nobody_here", 10, &unknown, &source)).unwrap_err();
+        assert!(err.to_string().contains("@nobody_here"), "{err}");
+        assert!(matches!(
+            now(find("t.me/c/5/1", 10, &unknown, &source)),
+            Err(TgError::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn invite_links_are_previewed() {
+        let preview = InvitePreview {
+            title: "Secret Club".into(),
+            kind: ChatKind::Supergroup,
+            member_count: Some(12),
+            joined: false,
+            about: Some("members only".into()),
+        };
+        let source = Source {
+            invite: Some(RawInvite::Preview(preview.clone())),
+            ..Source::default()
+        };
+        let found = now(find("t.me/+AbCd", 10, &unknown, &source)).unwrap();
+        assert_eq!(found.chats, []);
+        assert_eq!(found.invite, Some(preview));
+        assert_eq!(calls(&source), ["invite AbCd"]);
+
+        let club = ChatId::Channel(5);
+        let source = Source {
+            invite: Some(RawInvite::Already(Resolved {
+                peer: peer(club, "Club", Some(50)),
+                joined: true,
+            })),
+            ..Source::default()
+        };
+        let found = now(find("t.me/joinchat/AbCd", 10, &unknown, &source)).unwrap();
+        assert_eq!(ids(&found), [ChatRef::new(club, Some(50)).to_string()]);
+        let invite = found.invite.unwrap();
+        assert!(invite.joined);
+        assert_eq!(invite.title, "Club");
     }
 }
