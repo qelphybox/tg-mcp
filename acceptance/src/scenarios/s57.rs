@@ -198,26 +198,16 @@ async fn s57(run: &mut Run, undo: &mut Undo) -> Result<()> {
         "removing in G answered {removed}"
     );
 
-    // 7. Any chat it can name: B was chosen nowhere, and takes both.
+    // 7. Any chat it can name: B was chosen nowhere, and is marked read.
+    // (Its newest message may be a service one, which takes no reaction:
+    // s56 already sends into B.)
     let b = fixtures.b.clone();
-    let in_b = *latest(&session, &b, 1)
-        .await?
-        .first()
-        .context("B has no message")?;
-    undo.reacted.push((b.clone(), in_b));
-    let set = react(&session, &b, in_b, json!("👍")).await?;
-    ensure!(set["status"] == "set", "react 👍 in B answered {set}");
-    ensure!(
-        mine(run, &b, in_b).await?.as_deref() == Some("👍"),
-        "Telegram doesn't hold the 👍 on {in_b} in B"
-    );
-    react(&session, &b, in_b, Value::Null).await?;
     let marked = session.call("mark_read", json!({ "chat_id": b })).await?;
     ensure!(
-        marked["chat_id"] == json!(b),
+        marked == json!({ "chat_id": b }),
         "mark_read B answered {marked}"
     );
-    run.passed("B, a group with the Peer chosen nowhere: react set and removed, mark_read answers (no list of ours)");
+    run.passed("B, a group with the Peer chosen nowhere: mark_read answers (no list of ours)");
 
     // 8. mark_read moves A's read marker as far as asked.
     const WORDS: [&str; 3] = ["§57 one", "§57 two", "§57 three"];
