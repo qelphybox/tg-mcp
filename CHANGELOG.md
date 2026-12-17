@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Read this before upgrading
+
+- **Connections made with "Write Drafts" or "Send messages" become read-only** (ADR-0010). They keep reading; their write tools disappear, and a write call says to connect again. To write, connect again and turn on "Allow it to write" on the consent screen.
+- **The consent screen has one switch, "Allow it to write"**, off when it opens. Turned on, the AI may send, react, mark as read and write Drafts in any chat it can name: there is no list of chats to choose any more. Your AI app's approval, the writes budget and the per-chat Send cap are what bound it; README → Security model says what that risks.
+- **`scopes_supported` is now `read write`** (it was `read draft send organize`). Clients asking for the old names still log in.
+
 ### Changed
 
 - **Two Scopes, `read` and `write`** (#151, [ADR-0010](docs/adr/0010-two-scopes-read-and-write.md)). Every tool only fetches data (`read`) or changes something in Telegram (`write`: `save_draft`, `send_message`, `react`, `mark_read`). The Consent screen has one switch, "Allow it to write", off when it opens whatever the app asked for; no Chat picker, so Consent asks Telegram nothing. A write connection reaches any chat a tool can name: there is no Send allow-list any more, Telegram's own refusals (privacy settings, not a member, slow mode, `PEER_FLOOD`) come back as before. The Writes budget, the Send cap, the duplicate guard and `FLOOD_WAIT` handling are unchanged. `scopes_supported` is `read write`; `/authorize` still takes `draft`, `send` and `organize`, each asking for `write`. Connections made with `draft`, `send` or `organize` are read-only now: their write tools are not listed, a write call and the server's `instructions` say to connect again.

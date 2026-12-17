@@ -612,84 +612,48 @@ PY
 
 Finally, no false alarm in normal use: open two Claude Code sessions on the connector and use both across an hourly refresh (`whoami` in each after more than an hour). Both keep answering without a browser opening, and `logs` (with `--since` widened to cover the time) has no `refresh token misused` line for your own Grant. If one appears, a client kept a used refresh Token for more than 60 s: record which client and version.
 
-## 51. Scopes: a Grant from before keeps reading, a new one gets what Consent ticked, and the MCP surface says so
+## 51. Scopes: one write switch, off; a Grant from before 0.5.0 reads only and is told why
 
-Needs four QR scans. `scripts/scope-check.py` logs in with its own OAuth client, asking for the Scopes in its first argument (`-`: none), and expects the second as granted; it never prints a Token and revokes its Grant at the end.
+ADR-0010. Automated (ADR-0009): `cargo accept write` checks on the Test account that Consent offers one switch, "Allow it to write", off although the client asked for `write`, with no chat picker; that the switch on grants `read write` and every write tool; that a `read` Grant lists no write tool and each is refused naming `write`; and that `send_message`, `react` and `mark_read` work in A. Whole-server tests (`cargo test --test scopes`) cover parsing (`draft`, `send`, `organize` ask for `write`; anything unknown is `invalid_scope`), the token's `scope` and its refresh, and a Grant stored as `read draft send`.
 
-1. **A Grant from before the deploy.** Use the connector you added before this release (no new login): in Claude Code ask "who am I on Telegram": `whoami` answers without a browser opening. Then the database:
+Still by hand, after the deploy of 0.5.0. `scripts/scope-check.py` logs in with its own OAuth client, asking for the Scopes in its first argument (`-`: none), and expects the second as granted; it never prints a Token and revokes its Grant at the end.
+
+1. **A Grant from before the deploy reads, and is told to connect again to write.** Use a connector made under 0.4.0 with "Write Drafts" or "Send messages" (no new login): in Claude Code ask "who am I on Telegram": `whoami` answers without a browser opening. `/mcp` shows no `save_draft`, `send_message`, `react` or `mark_read`; ask it to save a Draft anyway (`save_draft` by name): the error says the connection was made before tg-mcp had `write` and the user connects again. Then the database (dump as in §3):
 
    ```sh
-   mkdir -p /tmp/tgmcp-dump
-   ssh -i ~/.ssh/tg-mcp-deploy deploy@$KAMAL_HOST 'docker run --rm -v tg-mcp-data:/data:ro busybox tar -C /data -cf - .' | tar -xf - -C /tmp/tgmcp-dump
    python3 - /tmp/tgmcp-dump/tg-mcp.db <<'PY'
    import sqlite3, sys
    db = sqlite3.connect(sys.argv[1])
-   print(db.execute("SELECT max(version) FROM _sqlx_migrations").fetchone()[0])  # expect 4, or 5 once #44 (Send allow-list) is deployed
-   print(db.execute("SELECT scopes, count(*) FROM grants GROUP BY scopes").fetchall())
-   # expect [('read', N)]: every Grant from before is read-only (run this before steps 4-6, which add their own)
+   print(db.execute("SELECT scopes, count(*) FROM grants GROUP BY scopes").fetchall())   # old values stay as stored
+   print(db.execute("SELECT count(*) FROM grants WHERE send_allow_list IS NOT NULL").fetchone()[0])   # expect 0: erased at startup
    PY
    ```
 
-   More than an hour later (its access Token has been refreshed), `whoami` still answers without a browser: the Scopes are on the Grant and survive a refresh.
-
-2. **Metadata advertises every Scope.**
+2. **Metadata advertises two Scopes.**
 
    ```sh
    curl -s https://connector.tgmcp.dev/.well-known/oauth-authorization-server | jq -c .scopes_supported
-   # expect ["read","draft","send","organize"]
+   # expect ["read","write"]
    curl -s https://connector.tgmcp.dev/.well-known/oauth-protected-resource/mcp | jq -c '[.scopes_supported, .resource_name]'
-   # expect [["read","draft","send","organize"],"Telegram (unofficial)"]
+   # expect [["read","write"],"Telegram (unofficial)"]
    ```
 
-3. **An unknown Scope is `invalid_scope`**, sent back to the client before any login starts:
+3. **A read Grant, and a write Grant.** `python3 scripts/scope-check.py "read write" read` (leave the switch off) and `python3 scripts/scope-check.py "read write" "read write"` (turn it on): every line [PASS]. Turning the switch on and off swaps "read-only" in the heading and the line under it ("It can only read: …" / "Its messages go out at once, as you, …").
 
-   ```sh
-   id=$(curl -s https://connector.tgmcp.dev/register -H 'content-type: application/json' \
-     -d '{"client_name": "scope-check (manual test)", "redirect_uris": ["https://example.com/cb"]}' | jq -r .client_id)
-   curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' "https://connector.tgmcp.dev/authorize?response_type=code&client_id=$id&redirect_uri=https%3A%2F%2Fexample.com%2Fcb&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&state=s&scope=read%20write"
-   # expect 303 https://example.com/cb?error=invalid_scope&error_description=…&state=s&iss=https%3A%2F%2Fconnector.tgmcp.dev
-   ```
+4. **What Claude Code asks for.** `claude mcp add --transport http telegram-scopes https://connector.tgmcp.dev/mcp`, `/mcp` → Authenticate, scan the QR: the switch is off whatever Claude Code asked for. Allow, check `whoami` answers, then `claude mcp remove telegram-scopes` and end that session in Telegram → Settings → Devices.
 
-4. **A new Grant with only `read`.**
-
-   ```sh
-   python3 scripts/scope-check.py - read   # expect every line [PASS] and exit status 0
-   ```
-
-   On the Consent screen: "Read chats and messages…" is ticked and greyed out, "Write Drafts" is unticked, the heading reads "Allow … **read-only** access to all chats of …", and the line under the boxes reads "It can only read: it can't send, edit or delete anything." Leave it so and Allow. The script prints instructions starting "… Read-only access to the connected Telegram account: nothing is ever sent, edited or deleted." and the tool list, with `get_drafts` but without `save_draft`, and checks that calling `save_draft` is refused for the missing `draft` Scope; note how many tools it lists.
-
-5. **A Grant that asked for `draft`, unticked by the user.**
-
-   ```sh
-   python3 scripts/scope-check.py "read draft" read   # expect every line [PASS] and exit status 0
-   ```
-
-   "Write Drafts" opens ticked and the heading has no "read-only". Untick it: "read-only" comes back into the heading and the line under the boxes switches to "It can only read: …" (tick and untick once more to see both ways). Allow with it unticked.
-
-6. **A new Grant with `draft`.**
-
-   ```sh
-   python3 scripts/scope-check.py "read draft" "read draft"   # expect every line [PASS] and exit status 0
-   ```
-
-   Keep "Write Drafts" ticked and Allow. The token response and the refresh (which asks for every Scope) both say `read draft`; the instructions read "… Access to the connected Telegram account: you can read chats, messages and media, and write Drafts (text left in a chat's message field, replacing the Draft there; only the user sends it); you cannot send, edit or delete messages. …"; the tool list is step 4's plus `save_draft` (§53 checks what it does).
-
-7. **What Claude Code asks for.** `claude mcp add --transport http telegram-scopes https://connector.tgmcp.dev/mcp`, then `/mcp` → `telegram-scopes` → Authenticate, and scan the QR. Record whether "Write Drafts" opens ticked (Claude Code asked for every advertised Scope) or not (it asked for none or `read`). Untick it, Allow, check `whoami` answers, then `claude mcp remove telegram-scopes` and end that session in Telegram → Settings → Devices.
-
-8. **The server's side**, within 15 minutes of the runs:
+5. **The server's side**, within 15 minutes:
 
    ```sh
    logs() { ssh -i ~/.ssh/tg-mcp-deploy deploy@$KAMAL_HOST 'docker logs --since 15m $(docker ps -qf label=service=tg-mcp) 2>&1'; }
-   logs | grep -E 'authorization code issued|grant created'
-   # expect a pair per login of steps 4-7 with client_id / grant_id and scopes=read, scopes=read, scopes=read draft, scopes=read
-   logs | grep -c 'tgm_'   # expect 0: no Token is ever logged
+   logs | grep -E 'authorization code issued|grant created'   # expect scopes=read or scopes=read write, ids only
+   logs | grep -E 'TG_MCP_WRITES'                             # expect the startup line: writing is on
+   logs | grep -c 'tgm_'                                      # expect 0: no Token is ever logged
    ```
-
-   In Telegram → Settings → Devices, no "Unofficial MCP Server" session from steps 4-7 is left.
 
 ## 52. Writes have their own budget and a per-Chat Send cap, never wait, and reading is unaffected
 
-`save_draft` (#43, §53) is the only write of this release, so on production this section shows that the limits are configured, that reading behaves as before, and that the 21st Draft in 10 minutes is refused (step 4); the Send cap waits for `send_message`. The limits themselves are covered by paused-clock tests (`cargo test --lib limits::`: the 21st write in 10 minutes and the 6th send to one Chat in a minute fail at once while reads and other Chats go on; a write `FLOOD_WAIT` is neither slept through nor retried; `PEER_FLOOD` is returned once, as is). `PEER_FLOOD` can't be provoked on purpose without getting the account limited for spam: if it ever shows up, record the tool error and the log line.
+On production this section shows that the limits are configured, that reading behaves as before, and that the 21st Draft in 10 minutes is refused (step 4); the Send cap waits for `send_message`. The limits themselves are covered by paused-clock tests (`cargo test --lib limits::`: the 21st write in 10 minutes and the 6th send to one Chat in a minute fail at once while reads and other Chats go on; a write `FLOOD_WAIT` is neither slept through nor retried; `PEER_FLOOD` is returned once, as is). `PEER_FLOOD` can't be provoked on purpose without getting the account limited for spam: if it ever shows up, record the tool error and the log line.
 
 1. **Configuration.** Production runs on the defaults, 20 writes per account in any 10 minutes and 5 messages per chat in any minute:
 
@@ -698,7 +662,7 @@ Needs four QR scans. `scripts/scope-check.py` logs in with its own OAuth client,
    # expect no output (exit status 1): neither is set, so the defaults apply; if one is set, record its value (the image has no printenv)
    ```
 
-2. **Reading is unaffected.** With the regular connector (a `read` Grant), ask Claude Code "list my latest Telegram chats, then show the last 20 messages of the first one and search my chats for 'hello'". `list_chats`, `get_messages` and `search_messages` answer as before, with no "retry in" error, and `tools/list` has no write tool (`save_draft` needs `draft`).
+2. **Reading is unaffected.** With the regular connector (a `read` Grant), ask Claude Code "list my latest Telegram chats, then show the last 20 messages of the first one and search my chats for 'hello'". `list_chats`, `get_messages` and `search_messages` answer as before, with no "retry in" error, and `tools/list` has no write tool (they need `write`).
 
 3. **The server's side**, within 15 minutes of step 2:
 
@@ -707,7 +671,7 @@ Needs four QR scans. `scripts/scope-check.py` logs in with its own OAuth client,
    logs | grep -cE 'class=.?writes|over a write limit|PEER_FLOOD'   # expect 0: reading spends no writes (run it before step 4)
    ```
 
-4. **The Writes budget, with `save_draft`.** With the `telegram-drafts` connector of §53 (a Grant with `draft`) and no write by this account in the last 10 minutes (no `draft saved` line in `logs` within them), ask: "Find my Saved Messages chat (list_chats, the one with is_self). Call save_draft 21 times in a row there, with text 'budget check N' for N = 1 to 21, format plain. Stop at the first error and print its text verbatim. Then call list_chats with limit 3." Expect calls 1 to 20 to answer `status: "saved"` (the Saved Messages input field in the app shows "budget check 20": each replaced the one before), the 21st to fail at once with "This account's writes budget (messages, reactions, marking read, Drafts per 10 minutes) is used up; retry in N s. Nothing was written, and it is not queued; reading tools still work." with N a little under 600 (600 less the seconds since the 1st call), and `list_chats` to answer right after. Then:
+4. **The Writes budget, with `save_draft`.** With a connector allowed to write and no write by this account in the last 10 minutes (no `draft saved` line in `logs` within them), ask: "Find my Saved Messages chat (list_chats, the one with is_self). Call save_draft 21 times in a row there, with text 'budget check N' for N = 1 to 21, format plain. Stop at the first error and print its text verbatim. Then call list_chats with limit 3." Expect calls 1 to 20 to answer `status: "saved"` (the Saved Messages input field in the app shows "budget check 20": each replaced the one before), the 21st to fail at once with "This account's writes budget (messages, reactions, marking read, Drafts per 10 minutes) is used up; retry in N s. Nothing was written, and it is not queued; reading tools still work." with N a little under 600 (600 less the seconds since the 1st call), and `list_chats` to answer right after. Then:
 
    ```sh
    logs | grep -c 'draft saved'                 # expect 20: the 21st never reached Telegram
@@ -717,13 +681,13 @@ Needs four QR scans. `scripts/scope-check.py` logs in with its own OAuth client,
 
    After N seconds, clear the Draft (`save_draft` with text `""`): it answers `status: "cleared"` and the field is empty again.
 
-5. **After #46 and #47 (`send_message`, `react`) are deployed: the Send cap.** With a Grant whose Send allow-list has two chats A and B (both your own test chats) and auto-send on (since 0.3.0 every send Grant sends at once: any send Grant with A and B), and a Writes budget not used in the last 10 minutes, ask: "Send 'cap check N' to A for N = 1 to 6, as fast as you can, stopping at the first error and printing it verbatim; then send 'cap check B' to B and react 👍 to the last message in A." Expect 5 messages in A, the 6th to fail at once with "Too many messages to this chat right now; retry in N s. Nothing was sent, and the message is not queued…" (N under 60), and the message to B and the reaction in A to go through. Within a minute nothing more appears in A: refused sends are never sent later. `logs | grep -E 'over a write limit'` shows one WARN with `limit="chat_send_cap"`, and `logs | grep -cF 'cap check'` is 0.
+5. **The Send cap.** With a connector allowed to write, two of your own test chats A and B, and a Writes budget not used in the last 10 minutes, ask: "Send 'cap check N' to A for N = 1 to 6, as fast as you can, stopping at the first error and printing it verbatim; then send 'cap check B' to B and react 👍 to the last message in A." Expect 5 messages in A, the 6th to fail at once with "Too many messages to this chat right now; retry in N s. Nothing was sent, and the message is not queued…" (N under 60), and the message to B and the reaction in A to go through. Within a minute nothing more appears in A: refused sends are never sent later. `logs | grep -E 'over a write limit'` shows one WARN with `limit="chat_send_cap"`, and `logs | grep -cF 'cap check'` is 0.
 
-## 53. Drafts: save_draft writes a formatted Draft that shows on every device, only with `draft`, and get_drafts reads them back
+## 53. Drafts: save_draft writes a formatted Draft that shows on every device, only with `write`, and get_drafts reads them back
 
 Automated (ADR-0009): `cargo accept s53` on the Test account, `cargo accept --fake s53` without Telegram. It logs in through the QR (the Driver accepts it) and checks, reading what Telegram holds through the Driver rather than through the server:
 
-1. A `read` Grant lists `get_drafts` but not `save_draft`, and calling it is refused for the missing Scope without writing; a `read draft` Grant lists both.
+1. A `read` Grant lists `get_drafts` but not `save_draft`, and calling it is refused for the missing Scope without writing; a `read write` Grant lists both.
 2. The Markdown text below goes to G: `entities: 5`, and Telegram holds bold, italic, code, a link to the repository and a code block on exactly their words (the emoji before **Release** doesn't shift them). With `format: "plain"` B holds the characters as typed and no formatting.
 3. "first" then "second" in B leaves "second", in Telegram and in `get_drafts`; `""` answers `cleared` and leaves nothing.
 4. A Draft in A replying to the Peer's latest message holds that reply, and `get_drafts` shows its `reply_to`.
@@ -748,79 +712,21 @@ Human checks (the run prints them as PR checkboxes; the Drafts in G and A stay f
 
 Still by hand: the Writes budget run (§52 step 4) and production's `draft saved` log lines (`logs | grep 'draft saved'`: ids and sizes only).
 
-## 54. Send allow-list: chosen on Consent from folders, recent chats and a search, refused empty, sealed in the database, counted in the logs
+## 54. Retired in 0.5.0 (ADR-0010)
 
-Needs an account with at least one Chat folder that is a plain list of chats ("Work" below; one defined by rules, such as "Unread", if you have one too), more than 100 chats, an old chat that is not among the 100 most recent ("Old" below), a contact you never wrote to (no chat with them: "Carol" below), and the name of a public channel you are not in. Nothing here sends a message (sending is §55 and §56). The boundaries are also covered by fake-backed tests: `cargo test --test send_allow_list` (exactly the chosen chats come back, empty is refused, strangers never offered, folders read into their chats, logs) and `cargo test --lib sessions::` (the dump test covers the list's blob).
-
-1. **The migration.** After the deploy, dump the database as in §51 step 1:
-
-   ```sh
-   python3 - /tmp/tgmcp-dump/tg-mcp.db <<'PY'
-   import sqlite3, sys
-   db = sqlite3.connect(sys.argv[1])
-   print(db.execute("SELECT max(version) FROM _sqlx_migrations").fetchone()[0])  # expect 5
-   print(db.execute("SELECT count(*) FROM grants WHERE send_allow_list IS NOT NULL").fetchone()[0])
-   # expect 0: no Grant from before has a list (run this before step 4)
-   PY
-   ```
-
-2. **Read-only is unchanged and asks Telegram nothing more.** `python3 scripts/scope-check.py - read` (expect every line [PASS]). On its Consent screen "Send messages as you, react and mark chats as read, only in the chats you choose below." is offered and **unticked**, and no chat list is shown; leave it so and Allow. Then `logs | grep -c 'consent chat pickers loaded'` (as in step 7) is 0.
-
-3. **The pickers.** `claude mcp add --transport http telegram-send https://connector.tgmcp.dev/mcp`, `/mcp` → `telegram-send` → Authenticate, scan the QR. On the Consent screen:
-   - "Send messages" is unticked even though Claude Code may have asked for every Scope (§51 step 7). Tick it: "Chats it may send to" appears with a "Choose chats" button, and the line under the boxes reads "It can't send anywhere else, and can't edit or delete messages."
-   - Press **Choose chats**. The page comes back with "Send messages" still ticked and the note "Its messages there are sent **at once**, as you. Whether you are asked first is up to the app." (until 0.3.0: a "Send to these chats **without asking me** each time" switch, unticked), then:
-     - **Chat folders**: one box per folder that is a list ("Work"), none for a folder by rules ("Unread"); compare with `whoami`'s `chat_folders` (`rules: false` ones only).
-     - **Recent chats**: 100 boxes, in the order of the app's main chat list (pinned first), Saved Messages as "Saved Messages"; "Old" is not among them.
-   - **Find a chat by name**: type part of Old's name and press Enter (Enter searches, it never allows): "Found 1 of your chats." (or more) and Old under the box. Type Carol's name: "None of your chats has that name." (a contact without a chat is never offered). Type the public channel's name: it is not offered either. Tick Old, then search for something else: Old is still listed, ticked.
-
-4. **Empty is refused.** Untick every chat and folder, keep "Send messages" ticked, press **Allow**: the same page comes back (HTTP 422 in the browser's network tab) with "Choose at least one chat it may send to, or untick “Send messages”." and nothing reaches Claude Code. Now tick the "Work" folder, one recent chat ("A") and Old, leave auto-send unticked, and **Allow**. In a new Claude Code session, `/mcp` lists `telegram-send` connected; ask "who am I on Telegram": `whoami` answers. Its tool list is the regular connector's plus `send_message` (#46; before #46 it was the regular one, and its instructions began "… Read-only access …"), and its instructions say it can "send messages, react to messages and mark chats as read in the chats the user allowed (each message confirmed by the user, …)" (§56 step 1; since #47 the tool list also has `react` and `mark_read`, §57). Note the numeric ids of A, Old and one chat of Work (`list_chats`, and `list_chats` with `chat_folder`: `user:N~…` → N).
-
-5. **The database holds only an opaque blob.** Dump it again (§51 step 1), then, with the ids of step 4:
-
-   ```sh
-   python3 - /tmp/tgmcp-dump/tg-mcp.db <<'PY'
-   import sqlite3, sys
-   db = sqlite3.connect(sys.argv[1])
-   for scopes, n in db.execute("SELECT scopes, length(send_allow_list) FROM grants WHERE send_allow_list IS NOT NULL"):
-       print(scopes, n, n % 512)   # expect: read send, a length, 40 (nonce + tag around a 512-byte multiple)
-   PY
-   python3 - /tmp/tgmcp-dump A_ID OLD_ID WORK_ID <<'PY'
-   import pathlib, struct, sys
-   dump = b"".join(p.read_bytes() for p in pathlib.Path(sys.argv[1]).rglob("*") if p.is_file())
-   for n in map(int, sys.argv[2:]):
-       for needle in (str(n).encode(), struct.pack("<q", n), struct.pack(">q", n)):
-           print(n, needle in dump)   # expect False every time: no chosen chat's id is in the files
-   PY
-   ```
-
-6. **A second list.** Connect once more: `claude mcp add --transport http telegram-send2 https://connector.tgmcp.dev/mcp`, `/mcp` → `telegram-send2` → Authenticate, scan the QR; tick "Send messages", Choose chats, tick one chat, Allow. (Until 0.3.0 this step also ticked "without asking me"; there is no such choice any more, ADR-0008.)
-
-7. **The server's side**, within 15 minutes of steps 2-6:
-
-   ```sh
-   logs() { ssh -i ~/.ssh/tg-mcp-deploy deploy@$KAMAL_HOST 'docker logs --since 15m $(docker ps -qf label=service=tg-mcp) 2>&1'; }
-   logs | grep -E 'consent chat pickers loaded|consent chat search'
-   # expect folders=N recent=100 per Choose chats, and found=N offered=N per search: counts only
-   logs | grep -E 'authorization code issued|grant created' | grep 'read send'
-   # expect step 4's pair with send_chats=N (A, Old and Work's chats), and step 6's with send_chats=1 (no auto_send field since 0.3.0)
-   logs | grep -cE "consent with send refused"   # expect 1 (step 4's empty Allow)
-   logs | grep -cE 'user:A_ID|user:OLD_ID|<Old title>|<Carol name>|<Work title>'   # expect 0: no chat id, title or search term
-   logs | grep -c 'tgm_'                         # expect 0: no Token is ever logged
-   ```
-
-8. **Clean up.** `claude mcp remove telegram-send` and `claude mcp remove telegram-send2`, and end both sessions (and step 2's, if the script left one) in Telegram → Settings → Devices.
+The Send allow-list is gone: Consent has one switch and no chat picker, and a write Grant reaches any chat a tool can name. What replaces this section is the `write` scenario (§51) and §56/§57. Lists stored by earlier releases are erased at startup (§51 step 1). The number stays so the others keep theirs.
 
 ## 55. Removed in 0.3.0 (#72)
 
 The confirmation page, the Confirmation cookie, URL elicitation and Auto-send are gone (ADR-0008): `send_message` sends at once. What replaces this section's checks is §56 (sending) and §58 (the removal itself). The number stays so the others keep theirs.
 
-## 56. send_message sends at once, only into the Send allow-list, never the same text twice within a minute
+## 56. send_message sends at once, to any chat it can name, never the same text twice within a minute
 
-Automated (ADR-0009): `cargo accept s56` on the Test account, `cargo accept --fake s56` without Telegram. Its Grant's Send allow-list is A and the forum; it checks, reading what Telegram holds through the Driver and what the Peer got:
+Automated (ADR-0009): `cargo accept s56` on the Test account, `cargo accept --fake s56` without Telegram. Its Grant has `write`; it checks, reading what Telegram holds through the Driver and what the Peer got:
 
-1. A `read` Grant lists none of `send_message`, `react`, `mark_read` and is told it is read-only; a `read send` Grant lists all three, its instructions say "you can read chats, messages and media, and send messages, react to messages and mark chats as read in the chats the user allowed; you cannot edit or delete messages" and nothing about confirming, and the three descriptions begin as they should ("… It is sent at once, and can't be edited or deleted afterwards.").
+1. A `read` Grant lists none of `send_message`, `react`, `mark_read`, `save_draft` and is told it is read-only; a `read write` Grant lists all four, its instructions say "you can read chats, messages and media, and, in any of the user's chats, send messages, react to messages, mark chats as read and write Drafts" and nothing about confirming, and the three descriptions begin as they should ("… It is sent at once, and can't be edited or deleted afterwards.").
 2. `**§56** check: _at once_, see [the spec](https://modelcontextprotocol.io)` to A: `sent` with `message_id` and a UTC `date`, nothing else (no `confirm_url`); Telegram holds "§56" bold, "at once" italic, "the spec" a link; the Peer got it. With `format: "plain"` the asterisks stay as typed.
-4. B, outside the list: "… is not one of the chats this connection may send to …", nothing in B.
+4. B, a group chosen nowhere: the message is sent and Telegram holds it (no list of ours; deleted at the end).
 5. The same text again, from the same Grant and from a second one: "already sent: message N in …", nothing sent; after the seconds the error names, it is sent again (the Fake world skips the wait).
 6. The forum: no Topic is refused ("is a forum"); `topic: Releases` and `reply_to` alone land in Releases, as Telegram holds them; `topic: 1` with a `reply_to` in Releases and `topic` on A are refused.
 7. 4097 characters: "text is 4097 characters once formatted … not split", nothing sent; 4096: one message.
@@ -832,13 +738,13 @@ Human check (the run prints it as a PR checkbox): A on the phone shows the "§56
 
 Still by hand:
 
-- **claude.ai** (step 3): add the connector (Settings → Connectors → Add custom connector → `https://connector.tgmcp.dev/mcp`), tick "Send messages", choose A, and ask "Send '§56 claude.ai HH:MM' to A on Telegram": `sent`, A shows it, no confirmation page. Within the minute, the same text from Claude Code's `telegram-send` is "already sent".
+- **claude.ai** (step 3): add the connector (Settings → Connectors → Add custom connector → `https://connector.tgmcp.dev/mcp`), turn on "Allow it to write", and ask "Send '§56 claude.ai HH:MM' to A on Telegram": `sent`, A shows it, no confirmation page. Within the minute, the same text from a Claude Code connector allowed to write is "already sent".
 - **The Send cap** (step 8) at production's defaults: functional runs raise it. Within one minute send 5 messages with different texts to A, then a 6th: "Too many messages to this chat right now; retry in N s …", A shows exactly 5. `cargo test --lib limits::` covers it on the fake. Optionally, slow mode in a group where you are not an admin: the second message is refused with "This group is in slow mode …".
 - **Production's log lines**: `logs | grep -E 'message sent|not sent again'` shows ids only (grant_id, chat, message_id), and `logs | grep -c 'tgm_'` is 0.
 
-## 57. react and mark_read write only into the Send allow-list, never ask, and show on the phone at once
+## 57. react and mark_read write in any chat they can name, never ask, and show on the phone at once
 
-Automated (ADR-0009): `cargo accept s57` on the Test account, `cargo accept --fake s57` without Telegram (the fake takes no messages at run time and keeps no unread badge: there the Peer's messages are the seeded ones). Its Grant's Send allow-list is A, the forum and G; it checks, reading what Telegram holds through the Driver (and the Peer's view of A):
+Automated (ADR-0009): `cargo accept s57` on the Test account, `cargo accept --fake s57` without Telegram (the fake takes no messages at run time and keeps no unread badge: there the Peer's messages are the seeded ones). Its Grant has `write`; it checks, reading what Telegram holds through the Driver (and the Peer's view of A):
 
 1. Who lists `react` and `mark_read` and what they are told: `s56` step 1.
 2. The Peer writes in A; `react` 👍 on it answers `{"status": "set", "chat_id", "message_id", "emoji": "👍"}` and Telegram holds the 👍.
@@ -846,7 +752,7 @@ Automated (ADR-0009): `cargo accept s57` on the Test account, `cargo accept --fa
 4. `emoji: null` answers `removed` (twice, no error) and nothing is left; leaving `emoji` out is an error naming it.
 5. `custom`, a custom emoji's id, `paid` and 🦖 are refused with their messages; no reaction reaches Telegram.
 6. G allows only 👍: ❤ is refused with REACTION_INVALID, 👍 is set; with G's reactions turned off (by the Driver, real world only) 👍 is refused and nothing shows; G is set back to 👍 only.
-7. B, outside the list: `react` and `mark_read` are refused; B's reactions and read marker are unchanged.
+7. B, a group chosen nowhere: `mark_read` answers (no list of ours).
 8. The Peer writes three messages in A; reading them marks nothing read; `mark_read up_to X1` answers `{"chat_id", "up_to": X1}` and Telegram reads A up to X1 (2 unread left); `mark_read` without `up_to` answers `{"chat_id"}`, reads A up to the latest (badge gone); the same call again answers the same. Whether the Peer then sees its messages read (two ticks) is Telegram's delivery of the read receipt, not the server's: the run notes what the Peer sees (`read_outbox_max_id`, `messages.getOutboxReadDate`, again once the Test account shows online) and doesn't fail on it. On the Test account and Peer used so far Telegram answers `MESSAGE_NOT_READ_YET` although the Test account holds A read.
 9. The Peer writes in Releases and in General: `mark_read topic: Releases` reads Releases only, General stays unread; `topic: 1` reads General; `topic` on A ("is not a forum …") and `topic: 99999` ("… is not a Topic of this forum …") are refused.
 10. The run's own checks: no emoji or message text in the logs or the database.
@@ -860,15 +766,15 @@ Still by hand: production's log lines, `logs | grep -E 'reaction written|chat ma
 ADR-0008. Automated (ADR-0009): `cargo accept s58`, `cargo accept --fake s58`. It checks:
 
 1. `/confirm/<43 characters>` answers 404 to GET and to POST, and fifteen guesses in a row answer 404 with no 429.
-2. Consent with sending off reads "It won't send messages, react or mark anything as read." and nothing about confirming or "without asking"; Choose chats shows "Only these chats. To change them later, connect again." and "Its messages there are sent **at once**, as you. Whether you are asked first is up to the app."; Allow (A ticked) sets no cookie, and the Grant is `read send`.
+2. Consent says under the write switch "Its messages go out at once, as you, to any chat or person it can name. Whether you are asked first is up to the app." and nothing about confirming or "without asking"; Allow with the switch on sets no cookie, and the Grant is `read write`.
 6. The server's log has no "pending send", "auto-send" or "confirmation" line.
 
 That a send Grant sends at once, with no `confirm_url`, is `s56` step 2. No Human checks.
 
 Still by hand:
 
-3. **Claude Code asks before sending, by default.** In a new Claude Code session with `telegram-send` and no "always allow" rule for it (check `/permissions`), ask "send_message to A: '§58 ask HH:MM'". Claude Code shows its permission prompt before anything is sent: **No** sends nothing (A unchanged), **Yes** sends it once. This is the client's choice, not a server check.
-4. **A Grant from before the upgrade sends at once.** Only if a send connector made under 0.2.0 with "without asking me" unticked is still connected: "send_message to A: '§58 old grant HH:MM'" is `sent` at once, and a chat outside its list gets the Send allow-list error. Otherwise skip it: `cargo test --test send_message` and `cargo test --lib allow_list::` cover lists sealed by 0.1/0.2.
+3. **Claude Code asks before sending, by default.** In a new Claude Code session with a connector allowed to write and no "always allow" rule for it (check `/permissions`), ask "send_message to A: '§58 ask HH:MM'". Claude Code shows its permission prompt before anything is sent: **No** sends nothing (A unchanged), **Yes** sends it once. This is the client's choice, not a server check.
+4. **A Grant from before 0.5.0 no longer writes.** Since ADR-0010 a send connector made under an earlier release is read-only and told to connect again (§51 step 1).
 5. **The privacy policy says the same.**
 
    ```sh

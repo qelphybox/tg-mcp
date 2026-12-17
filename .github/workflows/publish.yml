@@ -21,7 +21,7 @@ concurrency:
 env:
   IMAGE: ghcr.io/qelphybox/tg-mcp
   # Same as release.yml's.
-  DESCRIPTION: "Unofficial Telegram MCP server: read, search, sum up chats; draft and send where you allow."
+  DESCRIPTION: "Unofficial Telegram MCP server: read, search, sum up chats; draft and send once you allow writing."
 
 jobs:
   # The deploy waits for this job (#105): keep its id and name.
