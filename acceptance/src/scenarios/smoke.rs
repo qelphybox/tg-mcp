@@ -23,11 +23,9 @@ pub const SCENARIO: Scenario = Scenario {
 async fn smoke(run: &mut Run) -> Result<()> {
     let since = unix_now() - 60;
     let a_prefix = format!("user:{}", run.world.peer_account);
-    let session = run
-        .login_sending(Who::TestAccount, &["draft", "send"], &[&a_prefix])
-        .await?;
+    let session = run.login_as(Who::TestAccount, &["write"]).await?;
     ensure!(
-        session.grant.scope == "read draft send",
+        session.grant.scope == "read write",
         "Consent granted `{}`",
         session.grant.scope
     );

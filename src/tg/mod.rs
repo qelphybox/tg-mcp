@@ -199,16 +199,6 @@ pub trait Telegram: Send + Sync + 'static {
     /// returned.
     async fn find_chats(&self, query: &str, limit: usize) -> Result<find::FoundChats, TgError>;
 
-    /// Which of `chats` the Account has a dialog with, in its main list or
-    /// the Archive (one `messages.getPeerDialogs`), in the order given: a
-    /// contact it never wrote to, a Chat it left or a wrong access hash is
-    /// left out. At most [`folders::PEER_DIALOGS_CHUNK`] Chats, else
-    /// [`TgError::InvalidInput`]; none makes no call.
-    async fn existing_dialogs(
-        &self,
-        chats: Vec<chats::ChatRef>,
-    ) -> Result<Vec<chats::ChatId>, TgError>;
-
     /// The file of message `message_id`'s media in a Chat, fetched by id
     /// ([`download::locate`]): what it is (as get_messages describes it),
     /// its size and where it is. Not found, no media, or media without a
@@ -266,8 +256,7 @@ pub trait Telegram: Send + Sync + 'static {
     /// Writes, counted against its Chat's Send cap when it goes to Telegram).
     /// Where it goes is [`compose::place`]'s rule, as for a Draft. A
     /// `random_id` Telegram already has is [`send::already_sent`]: never sent
-    /// twice. The MCP layer checks the Send allow-list before calling this;
-    /// nothing here does.
+    /// twice. Which Chats may be written to is Telegram's to say (ADR-0010).
     async fn send_message(&self, message: send::NewMessage) -> Result<send::SentMessage, TgError>;
 
     /// Set the Account's reaction on one message (`messages.sendReaction`,
@@ -277,8 +266,7 @@ pub trait Telegram: Send + Sync + 'static {
     /// ([`reactions::standard`], against Telegram's list, fetched once per
     /// Live client); setting the reaction already there is no error. A Chat
     /// that doesn't allow it, or a message it doesn't have, is
-    /// [`TgError::InvalidInput`]. The MCP layer checks the Send allow-list
-    /// before calling this; nothing here does.
+    /// [`TgError::InvalidInput`].
     async fn react(&self, reaction: reactions::NewReaction) -> Result<reactions::Reacted, TgError>;
 
     /// Mark a Chat read up to a message, or its latest
@@ -287,8 +275,7 @@ pub trait Telegram: Send + Sync + 'static {
     /// Topic's latest message unless `up_to` says otherwise). Method class
     /// Writes, not counted against the Chat's Send cap. `topic` on a Chat
     /// that is no forum, or a Topic it doesn't have, is
-    /// [`TgError::InvalidInput`]. The MCP layer checks the Send allow-list
-    /// before calling this; nothing here does.
+    /// [`TgError::InvalidInput`].
     async fn mark_read(&self, read: mark_read::MarkRead) -> Result<mark_read::MarkedRead, TgError>;
 }
 
@@ -298,14 +285,6 @@ pub trait Telegram: Send + Sync + 'static {
 #[async_trait::async_trait]
 pub trait Connector: Send + Sync + 'static {
     async fn connect(&self, grant: OpenedGrant) -> Result<Arc<dyn Telegram>, TgError>;
-
-    /// A Live client for a Telegram session just logged in by the Login flow,
-    /// before any Grant exists: for the Consent screen's chat pickers. Its
-    /// calls go through the Account's limiter like any Live client's; it is
-    /// not pooled, dropping it closes its connection, and changes to its
-    /// session are not kept (the Grant gets the login's own).
-    async fn connect_for_consent(&self, logged_in: &LoggedIn)
-    -> Result<Arc<dyn Telegram>, TgError>;
 
     /// End the Grant's Telegram session (`auth.logOut`, so it leaves the Account's
     /// Active sessions) and drop its Live client. A session Telegram already
@@ -412,9 +391,6 @@ mod tests {
     #[async_trait::async_trait]
     impl Connector for Hung {
         async fn connect(&self, _: OpenedGrant) -> Result<Arc<dyn Telegram>, TgError> {
-            unreachable!()
-        }
-        async fn connect_for_consent(&self, _: &LoggedIn) -> Result<Arc<dyn Telegram>, TgError> {
             unreachable!()
         }
         async fn log_out(&self, _: OpenedGrant) -> Result<(), TgError> {

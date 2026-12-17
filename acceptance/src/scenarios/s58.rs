@@ -53,31 +53,21 @@ async fn s58(run: &mut Run) -> Result<()> {
     );
     run.passed("/confirm/… answers 404 to GET and POST, fifteen times in a row with no 429");
 
-    // 2. Consent: no "without asking me", the new wording, no cookie.
-    let mut flow = LoginFlow::start(&run.world, &["send"]).await?;
+    // 2. Consent: no "without asking me", "at once" under the switch, no cookie.
+    let mut flow = LoginFlow::start(&run.world, &["write"]).await?;
     flow.wait_logged_in(&run.world, Who::TestAccount).await?;
     let consent = flow.consent_page().await?;
     ensure!(
-        consent.contains("It won't send messages, react or mark anything as read.")
-            && !consent.to_lowercase().contains("confirm")
-            && !consent.contains("without asking"),
-        "the Consent page without sending doesn't read as 0.3.0's"
-    );
-    let pickers = flow.pickers(&consent, &["send"]).await?;
-    ensure!(
-        pickers.contains("Only these chats. To change them later, connect again.")
-            && pickers.contains(
-                "Its messages there are sent <b>at once</b>, as you. Whether you are asked first is up to the app."
-            ),
-        "the chat pickers don't say messages go out at once"
+        consent.contains(
+            "Its messages go out at once, as you, to any chat or person it can name. Whether you are asked first is up to the app."
+        ),
+        "the Consent page doesn't say messages go out at once"
     );
     ensure!(
-        !pickers.contains("without asking") && !pickers.to_lowercase().contains("confirm"),
-        "the chat pickers still offer to send without asking, or mention confirming"
+        !consent.contains("without asking") && !consent.to_lowercase().contains("confirm"),
+        "the Consent page still offers to send without asking, or mentions confirming"
     );
-    // A, by the start of its id: the Peer's private chat.
-    let a = format!("user:{}", run.world.peer_account);
-    let code = flow.allow_chats(&pickers, &["send"], &[&a]).await?;
+    let code = flow.allow(&consent, &["write"]).await?;
     let cookies = flow.consent_set_cookies.lock().unwrap().clone();
     ensure!(
         cookies.is_empty(),
@@ -89,12 +79,12 @@ async fn s58(run: &mut Run) -> Result<()> {
     );
     let grant = flow.token(&code).await?;
     ensure!(
-        grant.scope == "read send",
+        grant.scope == "read write",
         "Consent granted `{}`",
         grant.scope
     );
     run.open_session(Who::TestAccount, grant).await?;
-    run.passed("Consent: no \"without asking me\", \"sent at once\" under the chats, nothing about confirming; Allow sets no cookie");
+    run.passed("Consent: no \"without asking me\", \"at once\" under the write switch, nothing about confirming; Allow sets no cookie");
 
     // 6. None of the old log lines.
     if let Some(log) = super::util::server_log(run)? {

@@ -1,8 +1,8 @@
-//! `s56`: acceptance §56, send_message, with §57 step 1 (who lists the `send`
+//! `s56`: acceptance §56, send_message, with §57 step 1 (who lists the write
 //! tools and what they are told) and §58's "sent at once". A message goes out
-//! at once, formatted as Telegram holds it, only into the Send allow-list,
-//! never the same text twice within a minute (across Grants too), into the
-//! right forum Topic, and is never split.
+//! at once, formatted as Telegram holds it, to any chat it can name (no list
+//! of ours, ADR-0010), never the same text twice within a minute (across
+//! Grants too), into the right forum Topic, and is never split.
 //!
 //! The Send cap (§56 step 8) is not here: functional runs raise it (ADR-0009),
 //! and `cargo test --lib limits::` covers it at the defaults.
@@ -16,20 +16,20 @@ use super::util::{description, newest_in_topic, refused, stops_everything};
 use crate::{
     fixtures::Fixtures,
     run::{McpSession, Run, Scenario},
-    world::{EntityKind, SeenMessage, Who},
+    world::{EntityKind, SeenMessage},
 };
 
 pub const SCENARIO: Scenario = Scenario {
     id: "s56",
-    title: "send_message: at once, formatted, only into the Send allow-list, once a minute per text, in Topics, never split",
+    title: "send_message: at once, formatted, in any chat, once a minute per text, in Topics, never split",
     run: |run| Box::pin(s56_cleaning_up(run)),
 };
 
-/// The tools a `send` Grant has and no other Grant lists.
-const SEND_TOOLS: [&str; 3] = ["send_message", "react", "mark_read"];
+/// The tools a `write` Grant has and a read Grant doesn't list.
+const SEND_TOOLS: [&str; 4] = ["send_message", "react", "mark_read", "save_draft"];
 
-/// What a `send` Grant is told it can do (§56 step 1).
-const SEND_INSTRUCTIONS: &str = "you can read chats, messages and media, and send messages, react to messages and mark chats as read in the chats the user allowed; you cannot edit or delete messages";
+/// What a `write` Grant is told it can do (§56 step 1).
+const SEND_INSTRUCTIONS: &str = "you can read chats, messages and media, and, in any of the user's chats, send messages, react to messages, mark chats as read and write Drafts";
 
 /// The Markdown of §56 step 2.
 const FORMATTED: &str = "**§56** check: _at once_, see [the spec](https://modelcontextprotocol.io)";
@@ -70,7 +70,7 @@ async fn s56_cleaning_up(run: &mut Run) -> Result<()> {
 }
 
 async fn s56(run: &mut Run, sent: &mut Sent) -> Result<()> {
-    // 1. Only a `send` Grant has the send tools, and is told how they work.
+    // 1. Only a `write` Grant has the write tools, and is told how they work.
     let reader = run.login(&[]).await?;
     let fixtures = Fixtures::resolve(&reader, run.world.peer_account).await?;
     let tools = reader.tools().await?;
@@ -84,14 +84,12 @@ async fn s56(run: &mut Run, sent: &mut Sent) -> Result<()> {
         "a read Grant is told: {told}"
     );
     run.passed(
-        "a read Grant lists none of send_message, react, mark_read, and is told it is read-only",
+        "a read Grant lists none of send_message, react, mark_read, save_draft, and is told it is read-only",
     );
 
-    let sender = run
-        .login_sending(Who::TestAccount, &["send"], &[&fixtures.a, &fixtures.forum])
-        .await?;
+    let sender = run.login(&["write"]).await?;
     ensure!(
-        sender.grant.scope == "read send",
+        sender.grant.scope == "read write",
         "Consent granted `{}`",
         sender.grant.scope
     );
@@ -102,7 +100,7 @@ async fn s56(run: &mut Run, sent: &mut Sent) -> Result<()> {
     let told = instructions(&sender)?;
     ensure!(
         told.contains(SEND_INSTRUCTIONS) && !told.to_lowercase().contains("confirm"),
-        "a send Grant is told: {told}"
+        "a write Grant is told: {told}"
     );
     let send = description(&listed, "send_message")?;
     ensure!(
@@ -122,7 +120,7 @@ async fn s56(run: &mut Run, sent: &mut Sent) -> Result<()> {
         mark_read.starts_with("Mark a chat as read as the user"),
         "mark_read's description: {mark_read}"
     );
-    run.passed("a send Grant lists send_message, react and mark_read; its instructions and their descriptions say what they do, nothing about confirming");
+    run.passed("a write Grant lists send_message, react, mark_read and save_draft; its instructions and their descriptions say what they do, nothing about confirming");
 
     // 2. Sent at once, formatted; plain stays as typed.
     let a = fixtures.a.clone();
@@ -162,25 +160,26 @@ async fn s56(run: &mut Run, sent: &mut Sent) -> Result<()> {
     );
     run.passed("format plain: the asterisks stay as typed, no formatting");
 
-    // 4. A chat outside the list is refused, and nothing reaches it.
-    let not_for_b = run.mark("§56 not for B");
+    // 4. Any chat it can name: B was chosen nowhere, and takes the message.
+    let b = fixtures.b.clone();
+    let to_b = run.mark("§56 to B too");
     let answer = sender
-        .try_call(
+        .call(
             "send_message",
-            json!({ "chat_id": fixtures.b, "text": not_for_b }),
+            json!({ "chat_id": b, "text": to_b, "format": "plain" }),
         )
         .await?;
-    refused(
-        "send_message to B",
-        answer,
-        "is not one of the chats this connection may send to",
-    )?;
-    let in_b = super::util::latest_texts(&reader, &fixtures.b, 5).await?;
+    let id = sent_id(&answer, &b)?;
+    sent.messages.push((b.clone(), id));
+    let seen = held(run, &b, id).await?;
     ensure!(
-        !in_b.iter().any(|t| t.contains(&not_for_b)),
-        "B shows the refused message"
+        seen.text == to_b,
+        "Telegram holds {} in B",
+        run.describe(&seen.text)
     );
-    run.passed("B, outside the Send allow-list: refused, nothing in B");
+    run.passed(
+        "B, a group with the Peer chosen nowhere: sent, as Telegram holds it (no list of ours)",
+    );
 
     // 5. The same text twice within a minute is sent once, across Grants too.
     let dup = run.mark("§56 dup");
@@ -193,9 +192,7 @@ async fn s56(run: &mut Run, sent: &mut Sent) -> Result<()> {
         &format!("already sent: message {first} in "),
     )?;
     let wait = seconds_after(&again).context("the duplicate error names no wait")?;
-    let other = run
-        .login_sending(Who::TestAccount, &["send"], &[&fixtures.a])
-        .await?;
+    let other = run.login(&["write"]).await?;
     refused(
         "the same text through another Grant",
         other.try_call("send_message", args.clone()).await?,

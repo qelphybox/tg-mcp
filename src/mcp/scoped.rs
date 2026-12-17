@@ -1,4 +1,4 @@
-//! Which Scope each tool needs (ADR-0005). A tool's Scope is the router it is
+//! Which Scope each tool needs (ADR-0010). A tool's Scope is the router it is
 //! declared in: [`super::TgMcp::scoped_tools`] puts each `#[tool_router(router = …)]`
 //! block under one Scope, so a new tool gets its Scope from the block it is
 //! written in and is never listed or called without it.
@@ -63,26 +63,13 @@ impl<S: Send + Sync + 'static> ScopedTools<S> {
             .is_some_and(|scope| scopes.contains(*scope))
     }
 
-    /// Those of `scopes` that some tool needs, and `read`: what a Grant with
-    /// `scopes` can do on this server. A Scope granted before any tool uses it
-    /// (`send` until a tool sends) adds nothing yet.
-    pub fn usable(&self, scopes: Scopes) -> Scopes {
-        scopes
-            .iter()
-            .filter(|scope| self.required.values().any(|needed| needed == scope))
-            .collect()
-    }
-
-    /// Err when a Grant with `scopes` may not call `name`. An unknown name passes:
-    /// the router answers it as any unknown tool.
+    /// Err when a Grant with `scopes` may not call `name`, saying how to get
+    /// the Scope it needs. An unknown name passes: the router answers it as any
+    /// unknown tool.
     pub fn check(&self, name: &str, scopes: Scopes) -> Result<(), ErrorData> {
         match self.required.get(name) {
             Some(scope) if !scopes.contains(*scope) => Err(ErrorData::invalid_params(
-                format!(
-                    "{name} needs the `{scope}` Scope, which this connection was not granted \
-                     (it has: {scopes}). Scopes are chosen on the consent screen when connecting: \
-                     the user connects again and allows it there."
-                ),
+                refusal(name, *scope, scopes),
                 None,
             )),
             _ => Ok(()),
@@ -114,6 +101,23 @@ impl<S: Send + Sync + 'static> ScopedTools<S> {
     /// [`ScopedTools::check`] passed.
     pub fn router(&self) -> &ToolRouter<S> {
         &self.router
+    }
+}
+
+/// Why a Grant with `scopes` may not call `name`, which needs `scope`.
+fn refusal(name: &str, scope: Scope, scopes: Scopes) -> String {
+    if scope == Scope::Write && scopes.predates_write() {
+        format!(
+            "{name} needs the `write` Scope. This connection was made before tg-mcp had it \
+             (it was granted `draft` or `send`), so it is read-only now: the user connects \
+             again and allows writing on the consent screen."
+        )
+    } else {
+        format!(
+            "{name} needs the `{scope}` Scope, which this connection was not granted \
+             (it has: {scopes}). The user connects again and allows writing on the consent \
+             screen."
+        )
     }
 }
 
@@ -154,35 +158,41 @@ mod tests {
         TgMcp::scoped_tools()
     }
 
-    fn drafts() -> Scopes {
-        [Scope::Draft].into_iter().collect()
+    fn writes() -> Scopes {
+        Scopes::READ_WRITE
     }
 
-    fn sending() -> Scopes {
-        [Scope::Send].into_iter().collect()
+    /// A Grant stored with the Scopes of before ADR-0010.
+    fn predating() -> Scopes {
+        Scopes::from_stored("read draft send")
     }
+
+    const WRITE_TOOLS: [&str; 4] = ["save_draft", "send_message", "react", "mark_read"];
 
     #[test]
-    fn every_tool_needs_read_but_save_draft_and_the_send_tools() {
+    fn every_tool_needs_read_but_the_write_tools() {
         let tools = TgMcp::scoped_tools();
         let all = tools.router().list_all();
         assert!(all.iter().any(|t| t.name == "whoami"));
         assert!(all.iter().any(|t| t.name == "get_drafts"));
         for tool in &all {
-            let needed = match tool.name.as_ref() {
-                "save_draft" => Scope::Draft,
-                "send_message" | "react" | "mark_read" => Scope::Send,
-                _ => Scope::Read,
+            let needed = if WRITE_TOOLS.contains(&tool.name.as_ref()) {
+                Scope::Write
+            } else {
+                Scope::Read
             };
             assert_eq!(tools.required[tool.name.as_ref()], needed, "{}", tool.name);
+            // `write` is exactly the tools that aren't read-only.
+            let read_only = tool
+                .annotations
+                .as_ref()
+                .and_then(|a| a.read_only_hint)
+                .unwrap_or(false);
+            assert_eq!(read_only, needed == Scope::Read, "{}", tool.name);
         }
         assert_eq!(tools.listed(Scopes::READ_ONLY).len(), all.len() - 4);
-        assert_eq!(tools.listed(sending()).len(), all.len() - 1);
-        for name in ["send_message", "react", "mark_read"] {
-            assert!(!tools.listed(drafts()).iter().any(|t| t.name == name));
-            assert!(tools.check(name, drafts()).is_err());
-            assert!(tools.check(name, sending()).is_ok());
-        }
+        assert_eq!(tools.listed(predating()).len(), all.len() - 4);
+        assert_eq!(tools.listed(writes()).len(), all.len());
     }
 
     #[test]
@@ -196,24 +206,43 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let read = names(Scopes::READ_ONLY);
-        let draft = names(drafts());
+        let write = names(writes());
         assert!(read.contains(&"whoami".to_string()));
         assert!(read.contains(&"get_drafts".to_string()));
-        assert!(!read.contains(&"save_draft".to_string()));
-        assert_eq!(draft.len(), read.len() + 1);
-        assert!(draft.contains(&"save_draft".to_string()));
-
-        assert!(tools.check("save_draft", Scopes::READ_ONLY).is_err());
-        assert!(tools.check("save_draft", drafts()).is_ok());
+        for name in WRITE_TOOLS {
+            assert!(!read.contains(&name.to_string()), "{name}");
+            assert!(write.contains(&name.to_string()), "{name}");
+            assert!(tools.check(name, Scopes::READ_ONLY).is_err(), "{name}");
+            assert!(tools.check(name, predating()).is_err(), "{name}");
+            assert!(tools.check(name, writes()).is_ok(), "{name}");
+        }
         assert!(tools.check("whoami", Scopes::READ_ONLY).is_ok());
-        assert!(tools.check("get_drafts", Scopes::READ_ONLY).is_ok());
+        assert!(tools.check("get_drafts", predating()).is_ok());
         assert!(tools.check("no_such_tool", Scopes::READ_ONLY).is_ok());
+    }
+
+    #[test]
+    fn a_refused_write_says_how_to_get_write() {
+        let tools = tools();
+        let read = tools.check("send_message", Scopes::READ_ONLY).unwrap_err();
+        assert_eq!(
+            read.message,
+            "send_message needs the `write` Scope, which this connection was not granted (it \
+             has: read). The user connects again and allows writing on the consent screen."
+        );
+        let old = tools.check("react", predating()).unwrap_err();
+        assert_eq!(
+            old.message,
+            "react needs the `write` Scope. This connection was made before tg-mcp had it (it \
+             was granted `draft` or `send`), so it is read-only now: the user connects again \
+             and allows writing on the consent screen."
+        );
     }
 
     #[test]
     #[should_panic(expected = "declared under two Scopes")]
     fn one_tool_has_one_scope() {
-        let _ = TgMcp::scoped_tools().with(Scope::Draft, TgMcp::scoped_tools().router().clone());
+        let _ = TgMcp::scoped_tools().with(Scope::Write, TgMcp::scoped_tools().router().clone());
     }
 
     /// `/mcp` as rmcp serves it, for a caller with `scopes`.
@@ -242,8 +271,7 @@ mod tests {
         let caller = Caller {
             grant_id: grant.grant_id.clone(),
             account_id: grant.account_id,
-            scopes: grant.scopes,
-            send_allow_list: None,
+            scopes,
             telegram: FakeConnector::default().connect(grant).await.unwrap(),
         };
 
@@ -284,13 +312,16 @@ mod tests {
     #[tokio::test]
     async fn tools_list_and_calls_follow_the_callers_scopes() {
         let (reader, _guard) = serve(Scopes::READ_ONLY).await;
-        let (drafter, _guard2) = serve(drafts()).await;
+        let (writer, _guard2) = serve(writes()).await;
+        let (old, _guard3) = serve(predating()).await;
 
         let read: Vec<_> = reader.list_all_tools().await.unwrap();
-        let draft: Vec<_> = drafter.list_all_tools().await.unwrap();
+        let write: Vec<_> = writer.list_all_tools().await.unwrap();
+        let predated: Vec<_> = old.list_all_tools().await.unwrap();
         assert!(!read.iter().any(|t| t.name == "save_draft"));
-        assert!(draft.iter().any(|t| t.name == "save_draft"));
-        assert_eq!(draft.len(), read.len() + 1);
+        assert!(write.iter().any(|t| t.name == "save_draft"));
+        assert_eq!(write.len(), read.len() + 4);
+        assert_eq!(predated, read);
 
         // Into Saved Messages, which every Account has.
         let save = || {
@@ -306,17 +337,22 @@ mod tests {
         let refused = reader
             .call_tool(save())
             .await
-            .expect_err("a read Grant may not call a draft tool");
+            .expect_err("a read Grant may not call a write tool");
         assert!(
-            refused.to_string().contains("needs the `draft` Scope"),
+            refused.to_string().contains("needs the `write` Scope"),
             "{refused}"
         );
-        let done = drafter.call_tool(save()).await.unwrap();
+        let refused = old
+            .call_tool(save())
+            .await
+            .expect_err("a Grant that predates write may not call a write tool");
+        assert!(refused.to_string().contains("connects again"), "{refused}");
+        let done = writer.call_tool(save()).await.unwrap();
         assert_eq!(done.is_error, Some(false));
         assert_eq!(done.structured_content.unwrap()["status"], "saved");
 
-        // Read tools work for both.
-        for client in [&reader, &drafter] {
+        // Read tools work for all.
+        for client in [&reader, &writer, &old] {
             let whoami = client
                 .call_tool(CallToolRequestParams::new("whoami"))
                 .await
@@ -325,23 +361,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn only_scopes_with_tools_are_usable() {
-        let tools = tools();
-        let all: Scopes = Scope::ALL.into_iter().collect();
-        // No tool organizes yet: such a Grant can read, write Drafts and send.
-        assert_eq!(tools.usable(all), drafts().with(Scope::Send));
-        assert_eq!(tools.usable(drafts()), drafts());
-        assert_eq!(tools.usable(Scopes::READ_ONLY), Scopes::READ_ONLY);
-        assert_eq!(tools.usable(sending()), sending());
-        let organizing: Scopes = [Scope::Organize].into_iter().collect();
-        assert_eq!(tools.usable(organizing), Scopes::READ_ONLY);
-    }
-
     #[tokio::test]
     async fn instructions_follow_the_callers_scopes() {
         let (reader, _guard) = serve(Scopes::READ_ONLY).await;
-        let (drafter, _guard2) = serve(drafts()).await;
+        let (writer, _guard2) = serve(writes()).await;
+        let (old, _guard3) = serve(predating()).await;
         let said = |client: &Client| {
             client
                 .peer_info()
@@ -349,16 +373,11 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(said(&reader), crate::mcp::instructions(Scopes::READ_ONLY));
-        assert_eq!(said(&drafter), crate::mcp::instructions(drafts()));
-        assert_ne!(said(&reader), said(&drafter));
-
-        // Granted `send`: told it can send, and how.
-        let (sender, _guard3) = serve(sending()).await;
-        assert_eq!(said(&sender), crate::mcp::instructions(sending()));
-        assert!(said(&sender).contains("you cannot edit or delete messages"));
-        // Granted `organize` while no tool organizes: told only what it can do.
-        let (organizer, _guard4) = serve(drafts().with(Scope::Organize)).await;
-        assert_eq!(said(&organizer), crate::mcp::instructions(drafts()));
+        assert_eq!(said(&writer), crate::mcp::instructions(writes()));
+        assert_eq!(said(&old), crate::mcp::instructions(predating()));
+        assert!(said(&writer).contains("in any of the user's chats"));
+        assert!(said(&old).contains("connects again"));
+        assert_ne!(said(&reader), said(&old));
     }
 
     /// A tool's parameters as its published input schema lists them.
@@ -369,7 +388,7 @@ mod tests {
     }
 
     fn every_scope() -> Scopes {
-        Scope::ALL.into_iter().collect()
+        Scopes::READ_WRITE
     }
 
     fn call(tool: &str, arguments: serde_json::Value) -> CallToolRequestParams {

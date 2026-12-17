@@ -94,8 +94,8 @@ fn data() -> FakeData {
 /// A server with `data` and a client whose Grant has `scope`.
 async fn client_with(data: FakeData, scope: &str) -> (common::TestServer, Client) {
     let server = start_with(vec![data]).await;
-    let consent: &[(&str, &str)] = if scope == "read draft" {
-        &[("scope", "draft"), ("decision", "allow")]
+    let consent: &[(&str, &str)] = if scope == "read write" {
+        &[("scope", "write"), ("decision", "allow")]
     } else {
         &[("decision", "allow")]
     };
@@ -106,7 +106,7 @@ async fn client_with(data: FakeData, scope: &str) -> (common::TestServer, Client
 }
 
 async fn drafter() -> (common::TestServer, Client) {
-    client_with(data(), "read draft").await
+    client_with(data(), "read write").await
 }
 
 async fn call(client: &Client, tool: &str, arguments: Value) -> Result<Value, rmcp::ServiceError> {
@@ -464,9 +464,9 @@ async fn a_read_grant_lists_get_drafts_but_not_save_draft_and_may_not_call_it() 
         json!({ "chat_id": id(ALICE), "text": "x" }),
     )
     .await
-    .expect_err("needs draft");
+    .expect_err("needs write");
     assert!(
-        refused.to_string().contains("needs the `draft` Scope"),
+        refused.to_string().contains("needs the `write` Scope"),
         "{refused}"
     );
     assert_eq!(
@@ -504,7 +504,7 @@ async fn a_write_flood_wait_is_reported_and_reading_goes_on() {
         writes_flood_wait: Some(120),
         ..data()
     };
-    let (server, client) = client_with(flooded, "read draft").await;
+    let (server, client) = client_with(flooded, "read write").await;
     let err = call(
         &client,
         "save_draft",

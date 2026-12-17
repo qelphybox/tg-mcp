@@ -6,14 +6,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-use super::{
-    CONSENT_OFFERS, qr,
-    send_list::{ChatChoice, Choices, FolderChoice, MAX_QUERY_CHARS, Picked},
-};
-use crate::{
-    scope::{Scope, Scopes},
-    tg::{chats::ChatKind, sanitise::sanitise},
-};
+use super::qr;
+use crate::tg::sanitise::sanitise;
 
 /// Applied to every page. No framing (the Consent button must not be clickjackable),
 /// scripts only from us. No `form-action`: Chrome applies it to the redirect after
@@ -274,88 +268,20 @@ pub struct ConsentView<'a> {
     pub redirect_is_loopback: bool,
     pub account_name: &'a str,
     pub account_username: Option<&'a str>,
-    /// The boxes checked when the page opens: what the client asked for, of
-    /// what the screen offers ([`CONSENT_OFFERS`]), but never `send`; or, when
-    /// the page comes back from its own form, what was ticked there.
-    pub checked: Scopes,
-    /// The Send allow-list part, shown while `send` is ticked.
-    pub send: SendView<'a>,
 }
 
-/// The Consent screen's Send allow-list: the chats it may send to.
-#[derive(Default)]
-pub struct SendView<'a> {
-    /// What the screen offers, once loaded for this Login flow; until then a
-    /// button loads it.
-    pub choices: Option<Choices<'a>>,
-    /// What is ticked.
-    pub picked: Picked,
-    /// The name last searched for, shown back in the search box.
-    pub query: &'a str,
-    /// What the last search found, said under the search box.
-    pub notice: Option<&'a str>,
-    /// Why Allow was refused, or why the chats couldn't be loaded or searched.
-    pub error: Option<&'a str>,
-}
+/// An eye: reading.
+const READ_ICON: &str = r#"<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>"#;
 
-/// What a Scope's box on the Consent screen says it allows.
-fn scope_label(scope: Scope) -> &'static str {
-    match scope {
-        Scope::Read => "<b>Read</b> chats and messages, and download their media. Always included.",
-        Scope::Draft => {
-            "<b>Write Drafts</b>: put text in a chat's message field on all your devices, \
-             replacing a draft that is there. Only you can send it."
-        }
-        Scope::Send => {
-            "<b>Send messages</b> as you, react and mark chats as read, only in the chats \
-             you choose below."
-        }
-        Scope::Organize => "<b>Organize</b> your chats.",
-    }
-}
-
-/// A Scope's icon on the Consent screen: an eye, a pencil, a paper plane.
-fn scope_icon(scope: Scope) -> &'static str {
-    match scope {
-        Scope::Read => {
-            r#"<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>"#
-        }
-        Scope::Draft => {
-            r#"<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>"#
-        }
-        Scope::Send | Scope::Organize => {
-            r#"<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>"#
-        }
-    }
-}
-
-/// One box per Scope: `read` checked and fixed, the offered ones as `checked`
-/// says. Checking a write Scope hides the read-only wording (CSS only); the
-/// page as served already matches the boxes as checked.
-fn scope_boxes(checked: Scopes) -> String {
-    let mut boxes = format!(
-        r#"<label class="scope"><span class="ico">{}</span><input type="checkbox" checked disabled> <span>{}</span></label>"#,
-        scope_icon(Scope::Read),
-        scope_label(Scope::Read)
-    );
-    for &scope in CONSENT_OFFERS {
-        boxes.push_str(&format!(
-            r#"
-    <label class="scope"><span class="ico">{icon}</span><input type="checkbox"{id} class="{class}" name="scope" value="{value}"{checked}> <span>{label}</span></label>"#,
-            icon = scope_icon(scope),
-            id = if scope == Scope::Send { r#" id="scope-send""# } else { "" },
-            class = if scope == Scope::Send { "write send" } else { "write" },
-            value = scope.as_str(),
-            checked = if checked.contains(scope) { " checked" } else { "" },
-            label = scope_label(scope),
-        ));
-    }
-    boxes
-}
+/// A paper plane: writing.
+const WRITE_ICON: &str = r#"<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>"#;
 
 /// The redirect host leads, in the heading; the client name follows, muted and
 /// marked unverified. Names lose hidden characters (a right-to-left override
 /// could reverse the sentence) before they are escaped.
+///
+/// `read` is fixed; `write` is one switch, off as served (ADR-0010). Turning
+/// it on swaps the read-only wording for what writing means (CSS only).
 fn consent_body(view: &ConsentView<'_>) -> String {
     let recipient = if view.redirect_is_loopback {
         "an app on this computer (localhost)".to_string()
@@ -371,34 +297,19 @@ fn consent_body(view: &ConsentView<'_>) -> String {
         "" => "The app gave no name.".to_string(),
         name => format!("The app calls itself “{}” (not verified).", esc(name)),
     };
-    // Shown as the boxes are checked when the page opens; CSS keeps them in step.
-    let hidden = |shown: bool| if shown { "" } else { " hidden" };
-    let sends = view.checked.contains(Scope::Send);
-    let read_only = hidden(!view.checked.writes());
-    let writes = hidden(view.checked.writes() && !sends);
-    let send_hidden = hidden(sends);
     format!(
         r#"<form method="post" action="/login/{id}/consent" class="consent">
 <div class="who">
-  <h1 class="ask">Allow <b>{recipient}</b> <span class="read-only"{read_only}>read-only </span>access to all chats of <b>{account}</b>{username}?</h1>
+  <h1 class="ask">Allow <b>{recipient}</b> <span class="read-only">read-only </span>access to all chats of <b>{account}</b>{username}?</h1>
 <p class="muted">{client}</p>
   <fieldset class="scopes">
     <legend class="muted">It may:</legend>
-    {boxes}
+    <label class="scope"><span class="ico">{READ_ICON}</span><input type="checkbox" checked disabled> <span><b>Read</b> chats and messages, and download their media. Always included.</span></label>
+    <label class="scope"><span class="ico">{WRITE_ICON}</span><input type="checkbox" class="write" name="scope" value="write"> <span><b>Allow it to write</b>: send messages as you, react, mark chats as read and write drafts, in any of your chats.</span></label>
   </fieldset>
-  <p class="muted read-only"{read_only}>It can only read: it can't send, edit or delete anything.</p>
-  <p class="muted writes"{writes}>It can't send, edit or delete messages.</p>
-  <p class="muted sends"{send_hidden}>It can't send anywhere else, and can't edit or delete messages.</p>
+  <p class="muted read-only">It can only read: it can't send, edit or delete anything.</p>
+  <p class="muted writes" hidden>Its messages go out at once, as you, to any chat or person it can name. Whether you are asked first is up to the app. It can't edit, delete or forward messages.</p>
   <p class="muted note"><b>To disconnect later</b>, end the <b>Unofficial MCP Server</b> session in Telegram → Settings → Devices. Removing or disconnecting this server in the app alone does not end that session.</p>
-</div>
-<div class="side">
-  {send_section}
-  <div class="send-off">
-    <span class="ico big">{plane}</span>
-    <h2>Sending is off</h2>
-    <p class="muted">It won't send messages, react or mark anything as read. Turn on <b>Send messages</b> to pick the chats it may write to.</p>
-    <label for="scope-send" class="button">Turn on sending</label>
-  </div>
 </div>
 <div class="actions">
   <p class="muted deny">If you didn't just connect an app to this Telegram account, deny.</p>
@@ -410,112 +321,7 @@ fn consent_body(view: &ConsentView<'_>) -> String {
 </form>"#,
         account = esc(&sanitise(view.account_name)),
         id = esc(view.login_id),
-        boxes = scope_boxes(view.checked),
-        send_section = send_section(view.login_id, &view.send, send_hidden),
-        plane = scope_icon(Scope::Send),
     )
-}
-
-/// The chats it may send to: loaded on request (a form round-trip, no
-/// script), then Chat folders, recent chats and a search by name, each a box.
-/// Its buttons come before Allow, so Enter in the search box searches.
-fn send_section(login_id: &str, send: &SendView<'_>, hidden: &str) -> String {
-    let action = format!("/login/{}/consent/chats", esc(login_id));
-    let error = send
-        .error
-        .map(|e| format!(r#"<p class="error" role="alert">{}</p>"#, esc(e)))
-        .unwrap_or_default();
-    let Some(choices) = send.choices else {
-        return format!(
-            r#"<section class="send"{hidden}>
-    <h2>Chats it may send to</h2>
-    {error}<p class="muted">Choose from your chat folders, your recent chats, or find a chat by name. Only chats you already have.</p>
-    <div class="row"><button type="submit" class="pick" formaction="{action}" formmethod="post">Choose chats</button></div>
-  </section>"#
-        );
-    };
-    let folders = if choices.folders.is_empty() {
-        r#"<p class="muted">No chat folders that are a list of chats.</p>"#.to_string()
-    } else {
-        choices
-            .folders
-            .iter()
-            .map(|folder| folder_box(folder, send.picked.folders.contains(&folder.id)))
-            .collect()
-    };
-    let recent: String = choices
-        .recent
-        .iter()
-        .map(|chat| chat_box(chat, &send.picked))
-        .collect();
-    let found: String = choices
-        .found
-        .iter()
-        .map(|chat| chat_box(chat, &send.picked))
-        .collect();
-    let notice = send
-        .notice
-        .map(|n| format!(r#"<p class="muted" role="status">{}</p>"#, esc(n)))
-        .unwrap_or_default();
-    format!(
-        r#"<section class="send"{hidden}>
-    <h2>Chats it may send to</h2>
-    {error}<p class="muted">Only these chats. To change them later, connect again.</p>
-    <p class="muted">Its messages there are sent <b>at once</b>, as you. Whether you are asked first is up to the app.</p>
-    <fieldset class="pick"><legend>Chat folders</legend>
-      {folders}
-    </fieldset>
-    <fieldset class="pick"><legend>Recent chats</legend>
-      <div class="chats">{recent}</div>
-    </fieldset>
-    <fieldset class="pick"><legend>Find a chat by name</legend>
-      <div class="search"><input type="search" name="q" maxlength="{max_query}" value="{query}" aria-label="Chat name"><button type="submit" formaction="{action}" formmethod="post">Search</button></div>
-      {notice}<div class="chats">{found}</div>
-    </fieldset>
-  </section>"#,
-        max_query = MAX_QUERY_CHARS,
-        query = esc(send.query),
-    )
-}
-
-fn folder_box(folder: &FolderChoice, checked: bool) -> String {
-    let emoji = folder
-        .emoji
-        .as_deref()
-        .map(|e| format!("{} ", esc(&sanitise(e))))
-        .unwrap_or_default();
-    format!(
-        r#"<label class="chat"><input type="checkbox" name="folder" value="{id}"{checked}> <span>{emoji}{title} <span class="muted">folder, its chats as they are now</span></span></label>"#,
-        id = folder.id,
-        checked = if checked { " checked" } else { "" },
-        title = esc(&sanitise(&folder.title)),
-    )
-}
-
-fn chat_box(chat: &ChatChoice, picked: &Picked) -> String {
-    let (title, kind) = if chat.is_self {
-        ("Saved Messages".to_string(), "yours")
-    } else {
-        (esc(&sanitise(&chat.title)), kind_label(chat.kind))
-    };
-    format!(
-        r#"<label class="chat"><input type="checkbox" name="chat" value="{id}"{checked}> <span>{title} <span class="muted">{kind}</span></span></label>"#,
-        id = esc(&chat.id.to_string()),
-        checked = if picked.has_chat(chat.id.chat()) {
-            " checked"
-        } else {
-            ""
-        },
-    )
-}
-
-pub(crate) fn kind_label(kind: ChatKind) -> &'static str {
-    match kind {
-        ChatKind::Private => "person",
-        ChatKind::Bot => "bot",
-        ChatKind::Group | ChatKind::Supergroup => "group",
-        ChatKind::Channel => "channel",
-    }
 }
 
 pub fn consent(status: StatusCode, view: &ConsentView<'_>) -> Response {
@@ -605,8 +411,6 @@ mod tests {
             redirect_is_loopback: loopback,
             account_name: "Alice",
             account_username: Some("alice"),
-            checked: Scopes::READ_ONLY,
-            send: SendView::default(),
         }
     }
 
@@ -639,10 +443,6 @@ mod tests {
             }
         }
         out.split_whitespace().collect::<Vec<_>>().join(" ")
-    }
-
-    fn drafts() -> Scopes {
-        [Scope::Draft].into_iter().collect()
     }
 
     fn heading(html: &str) -> &str {
@@ -710,8 +510,6 @@ mod tests {
             redirect_is_loopback: false,
             account_name: "<i>Mallory</i>",
             account_username: Some("m&m"),
-            checked: Scopes::READ_ONLY,
-            send: SendView::default(),
         });
         assert!(!html.contains("<script>"), "{html}");
         assert!(
@@ -734,8 +532,6 @@ mod tests {
             redirect_is_loopback: false,
             account_name: "Al\u{202E}ice\u{2066}",
             account_username: Some("ali\u{200F}ce"),
-            checked: Scopes::READ_ONLY,
-            send: SendView::default(),
         });
         assert!(html.contains("Claude"), "{html}");
         assert!(html.contains("edoC"), "{html}");
@@ -754,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn a_read_only_request_reads_as_read_only() {
+    fn the_page_opens_read_only_with_one_write_switch_off() {
         let html = consent_body(&view("Claude", "claude.ai", false));
         let page = text(&shown(&html));
         assert!(
@@ -767,8 +563,8 @@ mod tests {
         );
         assert!(
             page.contains(
-                "Write Drafts: put text in a chat's message field on all your devices, \
-                 replacing a draft that is there. Only you can send it."
+                "Allow it to write: send messages as you, react, mark chats as read and write \
+                 drafts, in any of your chats."
             ),
             "{page}"
         );
@@ -776,224 +572,50 @@ mod tests {
             page.contains("It can only read: it can't send, edit or delete anything."),
             "{page}"
         );
+        assert!(!page.contains("go out at once"), "{page}");
+        // One switch, never ticked when served; `read` is fixed.
+        assert_eq!(html.matches(r#"name="scope""#).count(), 1, "{html}");
         assert!(
-            !page.contains("can't send, edit or delete messages"),
-            "{page}"
-        );
-        assert!(
-            html.contains(r#"<input type="checkbox" class="write" name="scope" value="draft">"#),
-            "the Drafts box starts unchecked: {html}"
-        );
-    }
-
-    #[test]
-    fn a_draft_request_drops_the_read_only_wording_and_checks_its_box() {
-        let html = consent_body(&ConsentView {
-            checked: drafts(),
-            ..view("Claude", "claude.ai", false)
-        });
-        let page = text(&shown(&html));
-        assert!(
-            page.starts_with("Allow claude.ai access to all chats of Alice (@alice)?"),
-            "{page}"
-        );
-        assert!(!page.contains("read-only"), "{page}");
-        assert!(!page.contains("can only read"), "{page}");
-        assert!(
-            page.contains("It can't send, edit or delete messages."),
-            "{page}"
-        );
-        assert!(
-            html.contains(
-                r#"<input type="checkbox" class="write" name="scope" value="draft" checked>"#
-            ),
+            html.contains(r#"<input type="checkbox" class="write" name="scope" value="write">"#),
             "{html}"
         );
-        // Both wordings are in the page, for the CSS to swap when a box changes.
-        assert!(text(&html).contains("read-only access"), "{html}");
-    }
-
-    #[test]
-    fn read_is_fixed_and_only_offered_scopes_get_a_box() {
-        let all: Scopes = Scope::ALL.into_iter().collect();
-        let html = consent_body(&ConsentView {
-            checked: all,
-            ..view("Claude", "claude.ai", false)
-        });
         assert!(
             html.contains(r#"<input type="checkbox" checked disabled>"#),
             "{html}"
         );
-        assert_eq!(
-            html.matches(r#"name="scope""#).count(),
-            CONSENT_OFFERS.len()
-        );
-        for scope in Scope::ALL {
-            assert_eq!(
-                html.contains(&format!(r#"value="{scope}""#)),
-                CONSENT_OFFERS.contains(&scope),
-                "{scope}: {html}"
-            );
-        }
-        assert!(!html.contains(r#"value="read""#), "{html}");
-    }
-
-    fn sending() -> Scopes {
-        [Scope::Send].into_iter().collect()
-    }
-
-    fn choice(id: &str, title: &str, kind: ChatKind) -> ChatChoice {
-        ChatChoice {
-            id: id.parse().unwrap(),
-            title: title.into(),
-            kind,
-            is_self: false,
-        }
+        assert!(!html.contains(" checked>"), "{html}");
     }
 
     #[test]
-    fn the_send_part_shows_only_with_send_ticked() {
+    fn the_write_wording_is_in_the_page_for_the_switch_to_show() {
         let html = consent_body(&view("Claude", "claude.ai", false));
-        let page = text(&shown(&html));
-        assert!(!page.contains("Chats it may send to"), "{page}");
-        assert!(html.contains(r#"<section class="send" hidden>"#), "{html}");
+        let all = text(&html);
         assert!(
-            html.contains(r#"class="write send" name="scope" value="send">"#),
-            "the Send box starts unticked: {html}"
-        );
-
-        let html = consent_body(&ConsentView {
-            checked: sending(),
-            ..view("Claude", "claude.ai", false)
-        });
-        let page = text(&shown(&html));
-        assert!(
-            page.starts_with("Allow claude.ai access to all chats of Alice (@alice)?"),
-            "{page}"
-        );
-        assert!(page.contains("Chats it may send to"), "{page}");
-        assert!(
-            page.contains("Send messages as you, react and mark chats as read, only in the chats you choose below."),
-            "{page}"
-        );
-        assert!(
-            page.contains("It can't send anywhere else, and can't edit or delete messages."),
-            "{page}"
-        );
-        assert!(
-            !page.contains("It can't send, edit or delete messages."),
-            "{page}"
-        );
-        assert!(!page.contains("can only read"), "{page}");
-    }
-
-    #[test]
-    fn until_chats_are_loaded_a_button_loads_them_before_allow() {
-        let html = consent_body(&ConsentView {
-            checked: sending(),
-            ..view("Claude", "claude.ai", false)
-        });
-        let button = r#"<button type="submit" class="pick" formaction="/login/L/consent/chats" formmethod="post">Choose chats</button>"#;
-        assert!(html.contains(button), "{html}");
-        // Enter submits the first button: never Allow.
-        assert!(html.find(button).unwrap() < html.find(r#"value="allow""#).unwrap());
-        assert!(!html.contains(r#"name="chat""#), "{html}");
-        assert!(!html.contains(r#"name="auto_send""#), "{html}");
-    }
-
-    #[test]
-    fn loaded_chats_are_boxes_ticked_as_posted() {
-        let folders = [FolderChoice {
-            id: 3,
-            title: "Work".into(),
-            emoji: Some("💼".into()),
-        }];
-        let recent = [
-            ChatChoice {
-                is_self: true,
-                ..choice("user:42~AAAAAAAAACo", "Alice", ChatKind::Private)
-            },
-            choice("user:7~AAAAAAAAAAc", "Bob <b>", ChatKind::Private),
-            choice("chat:8", "Family", ChatKind::Group),
-        ];
-        let found = [choice(
-            "channel:9~AAAAAAAAAAk",
-            "Team\u{202E}",
-            ChatKind::Channel,
-        )];
-        let html = consent_body(&ConsentView {
-            checked: sending(),
-            send: SendView {
-                choices: Some(Choices {
-                    folders: &folders,
-                    recent: &recent,
-                    found: &found,
-                }),
-                picked: Picked {
-                    folders: vec![3],
-                    chats: vec!["channel:9~AAAAAAAAAAk".parse().unwrap()],
-                },
-                query: "Te\"am",
-                notice: Some("Found 1 of your chats."),
-                error: None,
-            },
-            ..view("Claude", "claude.ai", false)
-        });
-        assert!(!html.contains("auto_send"), "nothing to opt out of: {html}");
-        assert!(
-            html.contains(
-                "sent <b>at once</b>, as you. Whether you are asked first is up to the app."
+            all.contains(
+                "Its messages go out at once, as you, to any chat or person it can name. \
+                 Whether you are asked first is up to the app. It can't edit, delete or \
+                 forward messages."
             ),
-            "{html}"
+            "{all}"
         );
         assert!(
-            html.contains(r#"name="folder" value="3" checked>"#),
+            html.contains(r#"<p class="muted writes" hidden>"#),
             "{html}"
         );
-        assert!(html.contains("💼 Work"), "{html}");
-        assert!(
-            html.contains(r#"name="chat" value="user:7~AAAAAAAAAAc"> <span>Bob &lt;b&gt; <span class="muted">person</span>"#),
-            "{html}"
-        );
-        assert!(
-            html.contains(r#"value="user:42~AAAAAAAAACo"> <span>Saved Messages"#),
-            "{html}"
-        );
-        assert!(
-            html.contains(r#"value="chat:8"> <span>Family <span class="muted">group</span>"#),
-            "{html}"
-        );
-        assert!(
-            html.contains(r#"name="chat" value="channel:9~AAAAAAAAAAk" checked> <span>Team <span class="muted">channel</span>"#),
-            "{html}"
-        );
-        assert!(html.contains(r#"value="Te&quot;am""#), "{html}");
-        assert!(html.contains("Found 1 of your chats."), "{html}");
-        let search = r#"formaction="/login/L/consent/chats" formmethod="post">Search</button>"#;
-        assert!(html.contains(search), "{html}");
-        assert!(html.find(search).unwrap() < html.find(r#"value="allow""#).unwrap());
-        assert!(!html.contains("Choose chats</button>"), "{html}");
+    }
 
-        let ticked = consent_body(&ConsentView {
-            checked: sending(),
-            send: SendView {
-                choices: Some(Choices {
-                    folders: &[],
-                    recent: &recent,
-                    found: &[],
-                }),
-                error: Some("Choose at least one chat"),
-                ..SendView::default()
-            },
-            ..view("Claude", "claude.ai", false)
-        });
-        assert!(
-            ticked.contains("No chat folders that are a list of chats."),
-            "{ticked}"
-        );
-        assert!(
-            ticked.contains(r#"<p class="error" role="alert">Choose at least one chat</p>"#),
-            "{ticked}"
-        );
+    #[test]
+    fn no_chat_picker_is_left() {
+        let html = consent_body(&view("Claude", "claude.ai", false));
+        for gone in [
+            "consent/chats",
+            r#"name="chat""#,
+            r#"name="folder""#,
+            r#"name="q""#,
+            "send-off",
+            r#"class="side""#,
+        ] {
+            assert!(!html.contains(gone), "{gone}: {html}");
+        }
     }
 }
