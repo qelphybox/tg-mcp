@@ -13,6 +13,10 @@
 - **Two Scopes, `read` and `write`** (#151, [ADR-0010](docs/adr/0010-two-scopes-read-and-write.md)). Every tool only fetches data (`read`) or changes something in Telegram (`write`: `save_draft`, `send_message`, `react`, `mark_read`). The Consent screen has one switch, "Allow it to write", off when it opens whatever the app asked for; no Chat picker, so Consent asks Telegram nothing. A write connection reaches any chat a tool can name: there is no Send allow-list any more, Telegram's own refusals (privacy settings, not a member, slow mode, `PEER_FLOOD`) come back as before. The Writes budget, the Send cap, the duplicate guard and `FLOOD_WAIT` handling are unchanged. `scopes_supported` is `read write`; `/authorize` still takes `draft`, `send` and `organize`, each asking for `write`. Connections made with `draft`, `send` or `organize` are read-only now: their write tools are not listed, a write call and the server's `instructions` say to connect again.
 - **Send allow-lists are erased** from the database at startup (a plain `UPDATE`, not a migration: 0.4.0 still starts on it, its `send` connections then writing nowhere). `TG_MCP_CONSENT_CHATS_PER_MINUTE` and `TG_MCP_CONSENT_CHATS_BURST` are no longer read.
 
+### Landing page
+
+- **Voice messages say what they need.** The "What is a Telegram MCP server?" answer (both languages, the visible text and its FAQ schema) and `llms.txt` now say that transcribing a voice message takes Telegram Premium or Telegram's free trial, and that without them only a self-hosted server with speech-to-text does it. `llms.txt` also lists get_media's `document` mode (plain-text files read as text) and the `-stt` image.
+
 ## 0.4.0
 
 ### New
