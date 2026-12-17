@@ -761,9 +761,15 @@ impl Telegram for LiveClient {
                     })
                     .unwrap_or_default();
                 profile.bio = user.about;
-                profile.bot_description = user
-                    .bot_info
-                    .and_then(|tl::enums::BotInfo::Info(info)| info.description);
+                if let Some(tl::enums::BotInfo::Info(info)) = user.bot_info {
+                    profile.bot_description = info.description;
+                    profile.bot_commands = info
+                        .commands
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|tl::enums::BotCommand::Command(c)| (c.command, c.description))
+                        .collect();
+                }
                 profile.birthday =
                     user.birthday
                         .map(|tl::enums::Birthday::Birthday(b)| chats::Birthday {
@@ -2312,10 +2318,12 @@ fn raw_history_message(message: tl::enums::Message) -> Option<RawHistoryMessage>
                 reactions: raw_reactions(m.reactions),
                 pinned: m.pinned,
                 topic,
+                post_author: m.post_author.filter(|_| m.post),
             })
         }
         tl::enums::Message::Service(m) => Some(RawHistoryMessage {
             comments: None,
+            post_author: None,
             // The message that created a Topic is that Topic's first.
             topic: match m.action {
                 tl::enums::MessageAction::TopicCreate(_) => Some(m.id),

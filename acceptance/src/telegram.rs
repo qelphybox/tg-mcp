@@ -646,6 +646,16 @@ impl Driver for TgClient {
         }
     }
 
+    async fn public_bot(&self, username: &str) -> Result<String> {
+        let bot = crate::fixtures::resolve_user(self, username).await?;
+        anyhow::ensure!(bot.bot, "@{username} is no bot");
+        Ok(tg_mcp::tg::chats::ChatRef::new(
+            tg_mcp::tg::chats::ChatId::User(bot.id),
+            bot.access_hash,
+        )
+        .to_string())
+    }
+
     async fn type_draft(&self, chat: &str, text: &str) -> Result<()> {
         self.save_draft(input_peer(chat)?, text).await
     }

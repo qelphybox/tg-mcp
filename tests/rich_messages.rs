@@ -83,6 +83,7 @@ fn long_listing() -> tl::enums::RichMessage {
 fn post(id: i32, rich: &tl::enums::RichMessage) -> RawHistoryMessage {
     RawHistoryMessage {
         comments: None,
+        post_author: None,
         id,
         date: 1_793_923_200 + id,
         from: None,

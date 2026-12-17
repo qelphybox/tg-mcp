@@ -79,6 +79,7 @@ fn data() -> FakeData {
             ALICE,
             vec![RawHistoryMessage {
                 comments: None,
+                post_author: None,
                 id: 1,
                 date: 1_793_923_200,
                 from: None,

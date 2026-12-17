@@ -268,6 +268,7 @@ mod tests {
     fn message(id: i32, topic: Option<i32>) -> ChatMessage {
         ChatMessage {
             comments: None,
+            post_author: None,
             id,
             date: String::new(),
             sender: None,

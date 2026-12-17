@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Channel post authors and bot commands** (#170). `get_messages` shows `post_author` on a post of a channel that signs its posts, and `get_chat_info` on a bot lists its `commands` (command and description, at most 100, `commands_truncated` when it has more): both come with what Telegram already sends.
+
 ## 0.5.0
 
 ### Read this before upgrading

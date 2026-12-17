@@ -569,6 +569,7 @@ mod tests {
     fn msg(id: i32, date: i32, text: &str) -> RawHistoryMessage {
         RawHistoryMessage {
             comments: None,
+            post_author: None,
             id,
             date,
             from: None,

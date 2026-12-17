@@ -297,6 +297,31 @@ pub struct ChatInfo {
     /// The forum has more Topics than `topics` lists.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub topics_truncated: bool,
+    /// Bots only: the commands the bot offers, in its order, at most 100.
+    /// Absent when it lists none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = MAX_BOT_COMMANDS))]
+    pub commands: Option<Vec<BotCommand>>,
+    /// The bot has more commands than `commands` lists.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub commands_truncated: bool,
+}
+
+/// The most commands get_chat_info lists for a bot: Telegram's own limit.
+pub const MAX_BOT_COMMANDS: usize = 100;
+/// Telegram's longest command (without the `/`).
+pub const MAX_BOT_COMMAND_CHARS: usize = 32;
+/// Telegram's longest command description.
+pub const MAX_BOT_COMMAND_DESCRIPTION_CHARS: usize = 256;
+
+/// One command of a bot (`botCommand`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BotCommand {
+    /// Without the leading `/`.
+    #[schemars(length(max = MAX_BOT_COMMAND_CHARS))]
+    pub command: String,
+    #[schemars(length(max = MAX_BOT_COMMAND_DESCRIPTION_CHARS))]
+    pub description: String,
 }
 
 /// A user's last-seen status as Telegram shows it to this account: exact
@@ -381,6 +406,8 @@ pub struct RawProfile {
     pub phone: Option<String>,
     pub birthday: Option<Birthday>,
     pub common_chats_count: i32,
+    /// A bot's commands (`bot_info.commands`): command, description.
+    pub bot_commands: Vec<(String, String)>,
 }
 
 /// Normalise what Telegram returns: empty descriptions are none, counts are
@@ -417,6 +444,8 @@ pub fn chat_info(
         common_chats: None,
         topics: None,
         topics_truncated: false,
+        commands: None,
+        commands_truncated: false,
     }
 }
 
@@ -435,6 +464,7 @@ pub fn user_info(peer: &RawPeer, profile: RawProfile, now: i64) -> ChatInfo {
         phone,
         birthday,
         common_chats_count,
+        bot_commands,
     } = profile;
     // The Account's own status is always "online now" while it is being used:
     // noise, not information.
@@ -469,6 +499,17 @@ pub fn user_info(peer: &RawPeer, profile: RawProfile, now: i64) -> ChatInfo {
                 ..b
             }),
         common_chats_count: Some(common_chats_count.max(0)),
+        commands_truncated: bot_commands.len() > MAX_BOT_COMMANDS,
+        commands: (!bot_commands.is_empty()).then(|| {
+            bot_commands
+                .into_iter()
+                .take(MAX_BOT_COMMANDS)
+                .map(|(command, description)| BotCommand {
+                    command,
+                    description,
+                })
+                .collect()
+        }),
         ..chat_info(peer, None, None)
     }
 }

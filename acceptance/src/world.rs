@@ -140,6 +140,13 @@ pub trait Driver: Party {
     /// for a forum, as Telegram holds it on the Test account.
     async fn draft(&self, chat: &str, topic: Option<i32>) -> Result<Option<SeenDraft>>;
 
+    /// The public bot `@username` as the server names it (`user:N~H`, the
+    /// Test account's access hash), found as the phone finds it
+    /// (`contacts.resolveUsername`).
+    async fn public_bot(&self, username: &str) -> Result<String> {
+        bail!("this world can't find @{username}")
+    }
+
     /// Types a Draft into `chat` as another app would (plain text).
     async fn type_draft(&self, chat: &str, text: &str) -> Result<()>;
 
