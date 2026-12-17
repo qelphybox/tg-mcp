@@ -740,6 +740,7 @@ Still by hand:
 
 - **claude.ai** (step 3): add the connector (Settings → Connectors → Add custom connector → `https://connector.tgmcp.dev/mcp`), turn on "Allow it to write", and ask "Send '§56 claude.ai HH:MM' to A on Telegram": `sent`, A shows it, no confirmation page. Within the minute, the same text from a Claude Code connector allowed to write is "already sent".
 - **The Send cap** (step 8) at production's defaults: functional runs raise it. Within one minute send 5 messages with different texts to A, then a 6th: "Too many messages to this chat right now; retry in N s …", A shows exactly 5. `cargo test --lib limits::` covers it on the fake. Optionally, slow mode in a group where you are not an admin: the second message is refused with "This group is in slow mode …".
+- **A recipient who charges Stars** (#98): the Test account and the Peer have a dialog, and Telegram charges only non-contacts, so no scenario covers it. From a connector allowed to write, send to a user or group that charges Stars per message (Telegram shows the price above the message field): the error names the chat and "N Stars per message", says nothing was sent and offers a Draft; the chat shows nothing new and no Stars were spent. `tests/send_message.rs` covers it, and the Premium-only refusal, on the fake.
 - **Production's log lines**: `logs | grep -E 'message sent|not sent again'` shows ids only (grant_id, chat, message_id), and `logs | grep -c 'tgm_'` is 0.
 
 ## 57. react and mark_read write in any chat they can name, never ask, and show on the phone at once
