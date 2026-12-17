@@ -45,6 +45,11 @@ async fn unread_cleaning_up(run: &mut Run) -> Result<()> {
 }
 
 async fn clean_up(run: &Run, undo: &Undo) -> Result<()> {
+    // Deleting a message leaves Telegram's counts where they were: the
+    // phone's "seen" brings them back to 0 for the next run.
+    if !undo.g.is_empty() {
+        run.world.driver.see_unread(&undo.g).await?;
+    }
     if let Some(id) = undo.mentioned {
         run.world
             .peer
@@ -66,6 +71,8 @@ async fn unread(run: &mut Run, undo: &mut Undo) -> Result<()> {
     let fixtures = Fixtures::resolve(&session, run.world.peer_account).await?;
     let g = fixtures.g.clone();
     undo.g = g.clone();
+    // What earlier runs left unseen in G, seen, as on the phone.
+    run.world.driver.see_unread(&g).await?;
     let before = counts(&session, &g).await?;
 
     // 1. The Test account writes in G (from another app); the Peer reacts to
@@ -124,8 +131,17 @@ async fn unread(run: &mut Run, undo: &mut Undo) -> Result<()> {
     // 3. get_messages `unread` reads exactly those messages.
     let found = unread_page(&session, &g, "mentions", 100, None).await?;
     let found = found["messages"].as_array().cloned().unwrap_or_default();
+    // Telegram's counts lag behind deletions (a deleted message's mention
+    // stays counted until seen): on the real world, at most the count.
+    let fits = |n: usize, count: u64| {
+        if real {
+            n as u64 <= count
+        } else {
+            n as u64 == count
+        }
+    };
     ensure!(
-        found.len() as u64 == shown.mentions,
+        fits(found.len(), shown.mentions),
         "unread mentions: {} messages for a count of {}",
         found.len(),
         shown.mentions
@@ -140,7 +156,7 @@ async fn unread(run: &mut Run, undo: &mut Undo) -> Result<()> {
     let found = unread_page(&session, &g, "reactions", 100, None).await?;
     let found = found["messages"].as_array().cloned().unwrap_or_default();
     ensure!(
-        found.len() as u64 == shown.reactions,
+        fits(found.len(), shown.reactions),
         "unread reactions: {} messages for a count of {}",
         found.len(),
         shown.reactions
@@ -167,13 +183,16 @@ async fn unread(run: &mut Run, undo: &mut Undo) -> Result<()> {
         );
     }
     run.passed(
-        "get_messages unread: \"mentions\" and \"reactions\" return exactly the counted messages, the Peer's newest",
+        "get_messages unread: \"mentions\" and \"reactions\" return the counted messages, the Peer's mention newest and its reaction among them",
     );
 
     // 4. Paged like the history: one at a time, older with before_id.
     let mut seen = Vec::new();
     let mut before_id = None;
-    for _ in 0..shown.mentions {
+    let listed = unread_page(&session, &g, "mentions", 100, None).await?["messages"]
+        .as_array()
+        .map_or(0, Vec::len);
+    for _ in 0..listed {
         let page = unread_page(&session, &g, "mentions", 1, before_id).await?;
         let ids: Vec<i64> = page["messages"]
             .as_array()
@@ -189,9 +208,8 @@ async fn unread(run: &mut Run, undo: &mut Undo) -> Result<()> {
         }
     }
     ensure!(
-        seen.len() as u64 == shown.mentions && seen.windows(2).all(|w| w[0] > w[1]),
-        "paging one by one gave {seen:?} for a count of {}",
-        shown.mentions
+        seen.len() == listed && seen.windows(2).all(|w| w[0] > w[1]),
+        "paging one by one gave {seen:?} for {listed} in one page"
     );
     run.passed("unread mentions page one by one with before_id, newest first, each once");
 

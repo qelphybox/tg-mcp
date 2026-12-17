@@ -688,6 +688,26 @@ impl Driver for TgClient {
         }))
     }
 
+    async fn see_unread(&self, chat: &str) -> Result<bool> {
+        let peer = input_peer(chat)?;
+        self.client
+            .invoke(&tl::functions::messages::ReadMentions {
+                peer: peer.clone(),
+                top_msg_id: None,
+            })
+            .await
+            .map_err(|e| telegram(e, "messages.readMentions"))?;
+        self.client
+            .invoke(&tl::functions::messages::ReadReactions {
+                peer,
+                top_msg_id: None,
+                saved_peer_id: None,
+            })
+            .await
+            .map_err(|e| telegram(e, "messages.readReactions"))?;
+        Ok(true)
+    }
+
     async fn say(&self, chat: &str, text: &str) -> Result<Option<i32>> {
         let id = self.send_text(input_peer(chat)?, text, None).await?;
         id.context("Telegram's answer to the Test account's message names no message id")

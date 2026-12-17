@@ -164,6 +164,15 @@ pub trait Driver: Party {
         Ok(None)
     }
 
+    /// Marks `chat`'s mentions and reactions seen, as the phone does when
+    /// the user opens them (`messages.readMentions` / `readReactions`):
+    /// the harness's reset, never the server's. Returns false where the
+    /// world can't.
+    async fn see_unread(&self, chat: &str) -> Result<bool> {
+        let _ = chat;
+        Ok(false)
+    }
+
     /// Types a Draft into `chat` as another app would (plain text).
     async fn type_draft(&self, chat: &str, text: &str) -> Result<()>;
 
