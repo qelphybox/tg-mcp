@@ -96,6 +96,13 @@ pub struct ReadState {
     pub unread: Option<i32>,
 }
 
+/// A dialog's unseen mentions and reactions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UnreadCounts {
+    pub mentions: u64,
+    pub reactions: u64,
+}
+
 /// The Peer's view of A: how far its messages are read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutboxRead {
@@ -147,6 +154,13 @@ pub trait Driver: Party {
     /// time.
     async fn say(&self, chat: &str, text: &str) -> Result<Option<i32>> {
         let _ = (chat, text);
+        Ok(None)
+    }
+
+    /// `chat`'s unseen mentions and reactions as Telegram counts them on the
+    /// Test account's dialog, or `None` where the world can't tell.
+    async fn unread_counts(&self, chat: &str) -> Result<Option<UnreadCounts>> {
+        let _ = chat;
         Ok(None)
     }
 
@@ -219,15 +233,15 @@ pub trait Peer: Party {
     async fn mention(&self, test_account: i64, place: PeerPlace, text: &str)
     -> Result<Option<i32>>;
 
-    /// Sets the Peer's reaction (`None`: removes it) on the newest of the
-    /// latest messages in `place` reading exactly `text`. False where the
-    /// world takes no reactions at run time.
+    /// Sets the Peer's reaction `emoji` on the newest of the latest messages
+    /// in `place` reading exactly `text`. False where the world takes no
+    /// reactions at run time.
     async fn react_to(
         &self,
         test_account: i64,
         place: PeerPlace,
         text: &str,
-        emoji: Option<&str>,
+        emoji: &str,
     ) -> Result<bool>;
 
     /// Sends `file` to the Test account in A; the message's id as the Peer

@@ -736,7 +736,7 @@ impl Peer for FakeParty {
     }
 
     /// Nor reactions: G's unread reaction is a seeded one.
-    async fn react_to(&self, _: i64, _: PeerPlace, _: &str, _: Option<&str>) -> Result<bool> {
+    async fn react_to(&self, _: i64, _: PeerPlace, _: &str, _: &str) -> Result<bool> {
         Ok(false)
     }
 

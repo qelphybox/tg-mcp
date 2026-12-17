@@ -22,7 +22,7 @@ use crate::{
     config::{self, App},
     world::{
         Clip, Driver, EntityKind, OutboxRead, Party, Peer, PeerFile, PeerPlace, ReadState,
-        SeenDraft, SeenEntity, SeenMessage,
+        SeenDraft, SeenEntity, SeenMessage, UnreadCounts,
     },
 };
 
@@ -679,6 +679,15 @@ impl Driver for TgClient {
         self.save_draft(input_peer(chat)?, text).await
     }
 
+    async fn unread_counts(&self, chat: &str) -> Result<Option<UnreadCounts>> {
+        let d = self.dialog(input_peer(chat)?).await?;
+        let n = |count: i32| u64::try_from(count).unwrap_or(0);
+        Ok(Some(UnreadCounts {
+            mentions: n(d.unread_mentions_count),
+            reactions: n(d.unread_reactions_count),
+        }))
+    }
+
     async fn say(&self, chat: &str, text: &str) -> Result<Option<i32>> {
         let id = self.send_text(input_peer(chat)?, text, None).await?;
         id.context("Telegram's answer to the Test account's message names no message id")
@@ -844,7 +853,7 @@ impl Peer for TgClient {
         test_account: i64,
         place: PeerPlace,
         text: &str,
-        emoji: Option<&str>,
+        emoji: &str,
     ) -> Result<bool> {
         let (peer, _) = self.place(test_account, place).await?;
         let id = self
@@ -862,11 +871,9 @@ impl Peer for TgClient {
                 add_to_recent: false,
                 peer,
                 msg_id: id,
-                reaction: emoji.map(|e| {
-                    vec![tl::enums::Reaction::Emoji(tl::types::ReactionEmoji {
-                        emoticon: e.into(),
-                    })]
-                }),
+                reaction: Some(vec![tl::enums::Reaction::Emoji(tl::types::ReactionEmoji {
+                    emoticon: emoji.into(),
+                })]),
             })
             .await
             .map_err(|e| telegram(e, "messages.sendReaction"))?;

@@ -1,16 +1,18 @@
 //! `unread` (#162): the Peer mentions the Test account in G and reacts to
-//! its message there; list_chats counts both, get_messages `unread` reads
-//! exactly those messages, and reading them leaves them unread.
+//! its message there; list_chats counts both as Telegram does, get_messages
+//! `unread` reads exactly those messages and pages them, and reading them
+//! leaves them unread in Telegram.
 
 use std::time::Duration;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
+use super::util::stops_everything;
 use crate::{
     fixtures::{Fixtures, G_REACTION},
     run::{McpSession, Run, Scenario},
-    world::PeerPlace,
+    world::{PeerPlace, UnreadCounts},
 };
 
 pub const SCENARIO: Scenario = Scenario {
@@ -32,12 +34,7 @@ struct Undo {
 async fn unread_cleaning_up(run: &mut Run) -> Result<()> {
     let mut undo = Undo::default();
     let result = unread(run, &mut undo).await;
-    let stops = result.as_ref().err().is_some_and(|e| {
-        crate::blocked::find(e).is_some()
-            || e.chain()
-                .any(|c| c.downcast_ref::<crate::run::Interlock>().is_some())
-    });
-    if !stops {
+    if result.as_ref().err().is_none_or(|e| !stops_everything(e)) {
         let cleaned = clean_up(run, &undo).await;
         if result.is_ok() {
             cleaned?;
@@ -69,6 +66,7 @@ async fn unread(run: &mut Run, undo: &mut Undo) -> Result<()> {
     let fixtures = Fixtures::resolve(&session, run.world.peer_account).await?;
     let g = fixtures.g.clone();
     undo.g = g.clone();
+    let before = counts(&session, &g).await?;
 
     // 1. The Test account writes in G (from another app); the Peer reacts to
     // it and mentions the Test account.
@@ -83,7 +81,7 @@ async fn unread(run: &mut Run, undo: &mut Undo) -> Result<()> {
     let reacted = run
         .world
         .peer
-        .react_to(test_account, PeerPlace::G, &said, Some(G_REACTION))
+        .react_to(test_account, PeerPlace::G, &said, G_REACTION)
         .await?;
     // The fake world takes neither at run time: it seeds one of each in G.
     let real = undo.mentioned.is_some();
@@ -92,31 +90,60 @@ async fn unread(run: &mut Run, undo: &mut Undo) -> Result<()> {
         "the world took some of the Peer's actions and not others"
     );
 
-    // 2. list_chats counts them (Telegram may take a moment to).
-    let (mentions, reactions) = wait_for_counts(&session, &g).await?;
+    // 2. list_chats counts them, as Telegram does (it may take a moment).
+    let shown = wait_for_counts(&session, &g, real.then_some(before)).await?;
+    if let Some(held) = run.world.driver.unread_counts(&g).await? {
+        ensure!(
+            held == shown,
+            "list_chats shows {shown:?}, Telegram holds {held:?}"
+        );
+    }
     run.passed(format!(
-        "list_chats: G has unread_mentions {mentions} and unread_reactions {reactions}"
+        "list_chats: G has unread_mentions {} and unread_reactions {}, as Telegram counts them{}",
+        shown.mentions,
+        shown.reactions,
+        if real {
+            ", one more of each than before"
+        } else {
+            ""
+        }
     ));
+    let unread_only = session
+        .call("list_chats", json!({ "unread_only": true, "limit": 100 }))
+        .await?;
+    ensure!(
+        unread_only["chats"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|c| c["id"] == json!(g)),
+        "list_chats unread_only leaves G out"
+    );
+    run.passed("list_chats unread_only lists G");
 
     // 3. get_messages `unread` reads exactly those messages.
-    let found = unread_page(&session, &g, "mentions").await?;
+    let found = unread_page(&session, &g, "mentions", 100, None).await?;
+    let found = found["messages"].as_array().cloned().unwrap_or_default();
     ensure!(
-        found.len() as u64 == mentions,
-        "unread mentions: {} messages for a count of {mentions}",
-        found.len()
+        found.len() as u64 == shown.mentions,
+        "unread mentions: {} messages for a count of {}",
+        found.len(),
+        shown.mentions
     );
     if real {
         ensure!(
-            found.iter().any(|m| m["text"] == json!(mention)),
-            "unread mentions don't include the Peer's mention {}",
+            found.first().is_some_and(|m| m["text"] == json!(mention)),
+            "the newest unread mention is not the Peer's {}",
             run.describe(&mention)
         );
     }
-    let found = unread_page(&session, &g, "reactions").await?;
+    let found = unread_page(&session, &g, "reactions", 100, None).await?;
+    let found = found["messages"].as_array().cloned().unwrap_or_default();
     ensure!(
-        found.len() as u64 == reactions,
-        "unread reactions: {} messages for a count of {reactions}",
-        found.len()
+        found.len() as u64 == shown.reactions,
+        "unread reactions: {} messages for a count of {}",
+        found.len(),
+        shown.reactions
     );
     ensure!(
         found.iter().all(|m| m["outgoing"] == json!(true)),
@@ -140,35 +167,80 @@ async fn unread(run: &mut Run, undo: &mut Undo) -> Result<()> {
         );
     }
     run.passed(
-        "get_messages unread: \"mentions\" and \"reactions\" return exactly the counted messages, the Peer's among them",
+        "get_messages unread: \"mentions\" and \"reactions\" return exactly the counted messages, the Peer's newest",
     );
 
-    // 4. Reading them marked nothing read.
+    // 4. Paged like the history: one at a time, older with before_id.
+    let mut seen = Vec::new();
+    let mut before_id = None;
+    for _ in 0..shown.mentions {
+        let page = unread_page(&session, &g, "mentions", 1, before_id).await?;
+        let ids: Vec<i64> = page["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m["id"].as_i64())
+            .collect();
+        ensure!(ids.len() == 1, "a page of 1 held {ids:?}");
+        seen.push(ids[0]);
+        before_id = page["next_before_id"].as_i64();
+        if before_id.is_none() {
+            break;
+        }
+    }
+    ensure!(
+        seen.len() as u64 == shown.mentions && seen.windows(2).all(|w| w[0] > w[1]),
+        "paging one by one gave {seen:?} for a count of {}",
+        shown.mentions
+    );
+    run.passed("unread mentions page one by one with before_id, newest first, each once");
+
+    // 5. Reading them marked nothing read, in Telegram either.
     let after = counts(&session, &g).await?;
     ensure!(
-        after == (mentions, reactions),
-        "after reading, G counts {after:?}, not {:?}",
-        (mentions, reactions)
+        after == shown,
+        "after reading, list_chats counts {after:?}, not {shown:?}"
     );
-    run.passed("after reading them, list_chats counts the same: nothing was marked read");
+    if let Some(held) = run.world.driver.unread_counts(&g).await? {
+        ensure!(
+            held == shown,
+            "after reading, Telegram holds {held:?}, not {shown:?}"
+        );
+    }
+    run.passed(
+        "after reading them, Telegram and list_chats count the same: nothing was marked read",
+    );
     Ok(())
 }
 
-/// G's counts, once both are at least 1: at most about 20 s.
-async fn wait_for_counts(session: &McpSession, g: &str) -> Result<(u64, u64)> {
-    let mut last = (0, 0);
+/// G's counts once they show the Peer's mention and reaction: one more of
+/// each than `before`, or at least one where the world took none (about
+/// 20 s at most).
+async fn wait_for_counts(
+    session: &McpSession,
+    g: &str,
+    before: Option<UnreadCounts>,
+) -> Result<UnreadCounts> {
+    let floor = before.map_or(UnreadCounts::default(), |b| b);
+    let mut last = UnreadCounts::default();
     for _ in 0..10 {
         last = counts(session, g).await?;
-        if last.0 >= 1 && last.1 >= 1 {
+        if last.mentions > floor.mentions && last.reactions > floor.reactions {
+            if let Some(b) = before {
+                ensure!(
+                    last.mentions == b.mentions + 1 && last.reactions == b.reactions + 1,
+                    "G went from {b:?} to {last:?}: not one more of each"
+                );
+            }
             return Ok(last);
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
-    anyhow::bail!("G's counts stayed {last:?} (unread_mentions, unread_reactions)")
+    bail!("G's counts stayed {last:?} (before: {before:?})")
 }
 
-/// G's (unread_mentions, unread_reactions) in list_chats, 0 when absent.
-async fn counts(session: &McpSession, g: &str) -> Result<(u64, u64)> {
+/// G's counts in list_chats, 0 when absent.
+async fn counts(session: &McpSession, g: &str) -> Result<UnreadCounts> {
     let mut cursor: Option<String> = None;
     for _ in 0..5 {
         let mut args = json!({ "limit": 100 });
@@ -183,22 +255,29 @@ async fn counts(session: &McpSession, g: &str) -> Result<(u64, u64)> {
             .find(|c| c["id"] == json!(g))
         {
             let n = |field: &str| chat.get(field).and_then(Value::as_u64).unwrap_or(0);
-            return Ok((n("unread_mentions"), n("unread_reactions")));
+            return Ok(UnreadCounts {
+                mentions: n("unread_mentions"),
+                reactions: n("unread_reactions"),
+            });
         }
         cursor = page["next_cursor"].as_str().map(str::to_string);
         if cursor.is_none() {
             break;
         }
     }
-    anyhow::bail!("G is not in list_chats")
+    bail!("G is not in list_chats")
 }
 
-async fn unread_page(session: &McpSession, g: &str, unread: &str) -> Result<Vec<Value>> {
-    let page = session
-        .call(
-            "get_messages",
-            json!({ "chat_id": g, "unread": unread, "limit": 100 }),
-        )
-        .await?;
-    Ok(page["messages"].as_array().cloned().unwrap_or_default())
+async fn unread_page(
+    session: &McpSession,
+    g: &str,
+    unread: &str,
+    limit: u32,
+    before_id: Option<i64>,
+) -> Result<Value> {
+    let mut args = json!({ "chat_id": g, "unread": unread, "limit": limit });
+    if let Some(id) = before_id {
+        args["before_id"] = json!(id);
+    }
+    session.call("get_messages", args).await
 }

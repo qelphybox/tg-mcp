@@ -539,6 +539,17 @@ pub struct RawDialog {
     pub muted: bool,
 }
 
+impl RawDialog {
+    /// What `unread_only` keeps: unread messages, marked as unread, or
+    /// unseen mentions or reactions (reactions raise no unread count).
+    pub fn has_news(&self) -> bool {
+        self.unread_count > 0
+            || self.unread_mark
+            || self.unread_mentions > 0
+            || self.unread_reactions > 0
+    }
+}
+
 /// Telegram mutes "forever" by muting until the end of `i32` time.
 pub fn is_muted(mute_until: Option<i32>, now: i64) -> bool {
     mute_until.is_some_and(|until| i64::from(until) > now)
@@ -551,7 +562,7 @@ pub fn is_muted(mute_until: Option<i32>, now: i64) -> bool {
 pub struct Listing {
     pub archived: bool,
     pub first_page: bool,
-    /// Keep only Chats with unread messages or marked as unread.
+    /// Keep only Chats with news ([`RawDialog::has_news`]).
     pub unread_only: bool,
 }
 
@@ -662,7 +673,7 @@ fn assemble(
         .into_iter()
         .filter(|(d, _)| !(d.pinned && listing.exclude_pinned()))
         .filter(|(_, at)| at.is_none_or(|at| at >= pinned_from))
-        .filter(|(d, _)| !listing.unread_only || d.unread_count > 0 || d.unread_mark)
+        .filter(|(d, _)| !listing.unread_only || d.has_news())
         .filter(|(d, _)| seen.insert(d.chat))
         .collect();
     // A first page brings the pinned dialogs on top of `limit` unpinned ones.
@@ -767,7 +778,7 @@ pub struct ChatsQuery {
     pub cursor: Option<String>,
     /// The Archive instead of the main list.
     pub archived: bool,
-    /// Only Chats with unread messages or marked as unread.
+    /// Only Chats with news ([`RawDialog::has_news`]).
     pub unread_only: bool,
     /// Only the Chats of this Chat folder ([`super::folders`]); not with
     /// `archived`. A cursor must come from a listing of the same folder.

@@ -122,7 +122,7 @@ fn catch_up(request: Option<&str>) -> String {
          4. In a forum (messages carry `topic`), read each Topic with new messages on its own \
          with `get_messages(chat_id, topic)`; `get_chat_info` lists the `topics`. A voice \
          message that matters: `get_media(chat_id, message_id, mode: \"transcribe\")`.\n\
-         5. A chat with `unread_mentions` or `unread_reactions`: also \
+         5. A chat with `unread_mentions` or `unread_reactions`, muted too: also \
          `get_messages(chat_id, unread: \"mentions\")` or `unread: \"reactions\"`; report those first.\n\
          \n\
          Report:\n\

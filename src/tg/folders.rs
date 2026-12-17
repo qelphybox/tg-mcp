@@ -441,7 +441,7 @@ where
 fn dialogs_by_chat(answer: &DialogsAnswer, unread_only: bool) -> HashMap<ChatId, &RawDialog> {
     let mut dialogs = HashMap::new();
     for dialog in &answer.dialogs {
-        if !unread_only || dialog.unread_count > 0 || dialog.unread_mark {
+        if !unread_only || dialog.has_news() {
             dialogs.entry(dialog.chat).or_insert(dialog);
         }
     }

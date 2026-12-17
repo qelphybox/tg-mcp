@@ -131,7 +131,7 @@ pub struct ListChatsParams {
     pub cursor: Option<String>,
     /// List the Archive instead of the main chat list (the two never overlap).
     pub archived: Option<bool>,
-    /// Only chats with unread messages or marked as unread. A cursor only
+    /// Only chats with unread messages, marked as unread, or with unseen mentions or reactions. A cursor only
     /// continues the kind of listing it came from (with or without this).
     pub unread_only: Option<bool>,
     /// Only the chats of this Chat folder (an `id` from whoami's
@@ -718,8 +718,8 @@ marked as unread by hand (its unread count may be 0). \
 `unread_mentions` counts messages mentioning the account (or replying to it) it hasn't seen, \
 `unread_reactions` its own messages with reactions it hasn't seen; each absent when 0. Read \
 them with get_messages `unread`. \
-Start here for 'what did I miss': `unread_only: true` lists only chats with unread messages or \
-marked as unread, in the same order, muted ones included. Telegram can't filter by unread, so \
+Start here for 'what did I miss': `unread_only: true` lists only chats with unread messages, \
+marked as unread or with unseen mentions or reactions, in the same order, muted ones included. Telegram can't filter by unread, so \
 one call reads at most 500 chats of the list; `unread_scan_truncated: true` means it stopped \
 there with fewer than `limit` found and more chats to read (not that there are no more unread \
 ones): pass `next_cursor` on to read further. A cursor only continues the listing it came from: \

@@ -193,6 +193,11 @@ async fn unread_mentions_reads_exactly_those_messages_newest_first_and_pages() {
     assert_eq!(ids(&reactions), [4]);
 }
 
+/// The trait has no way to mark them read (that is
+/// `messages.readMentions` / `readReactions`, a write of #94): the grammers
+/// test `unread_mentions_and_reactions_are_read_without_marking_them_read`
+/// checks the real adapter sends neither. Here: the counts list_chats shows
+/// don't move.
 #[tokio::test]
 async fn reading_them_leaves_them_unread() {
     let (_server, client) = client().await;
@@ -267,4 +272,21 @@ async fn unread_goes_with_limit_before_id_and_topic_only() {
         .unwrap();
     assert_eq!(result.is_error, Some(true));
     assert!(format!("{:?}", result.content).contains("unknown variant"));
+}
+
+#[tokio::test]
+async fn unread_only_lists_chats_whose_news_are_only_mentions_or_reactions() {
+    let (_server, client) = client().await;
+    // No chat has an unread message: Family and Forum have only mentions
+    // and reactions, which reactions don't even count as unread.
+    let page = call(&client, "list_chats", json!({ "unread_only": true }))
+        .await
+        .unwrap();
+    let titles: Vec<&str> = page["chats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["Family", "Forum"]);
 }
