@@ -22,7 +22,7 @@ use tg_mcp::{
     tg::{
         Account, FakeConnector, FakeLogin, FakePassword, LoggedIn, Login, LoginAttempt, LoginState,
         TgError,
-        chats::{ChatId, ChatKind, ChatSummary, RawProfile},
+        chats::{BotCommand, ChatId, ChatKind, ChatSummary, RawProfile},
         fake::FakeData,
         fake::FakeProfile,
         fake::{FakeChatFolder, FakeTopic},
@@ -36,8 +36,8 @@ use crate::{
     fixtures,
     invariants::{LogSource, Observed},
     world::{
-        Driver, EntityKind, Party, Peer, PeerFile, PeerPlace, ReadState, SeenDraft, SeenEntity,
-        SeenMessage, Server, World,
+        Driver, EntityKind, Party, Peer, PeerFile, PeerPlace, PublicBot, ReadState, SeenDraft,
+        SeenEntity, SeenMessage, Server, World,
     },
 };
 use tg_mcp::tg::markdown::EntityKind as Markdown;
@@ -241,13 +241,16 @@ pub fn test_account_with_fixtures() -> FakeData {
             FakeProfile {
                 profile: RawProfile {
                     bot: true,
-                    bot_commands: vec![
-                        (
-                            fixtures::PUBLIC_BOT_COMMAND.into(),
-                            "create a new bot".into(),
-                        ),
-                        ("mybots".into(), "edit your bots".into()),
-                    ],
+                    bot_commands: [
+                        (fixtures::PUBLIC_BOT_COMMAND, "create a new bot"),
+                        ("mybots", "edit your bots"),
+                    ]
+                    .into_iter()
+                    .map(|(command, description)| BotCommand {
+                        command: command.into(),
+                        description: description.into(),
+                    })
+                    .collect(),
                     ..RawProfile::default()
                 },
                 common_chats: Vec::new(),
@@ -629,10 +632,14 @@ impl Driver for FakeParty {
         }))
     }
 
-    /// The fake public bot is one of the fake Test account's contacts.
-    async fn public_bot(&self, username: &str) -> Result<String> {
+    /// The fake public bot is one of the fake Test account's contacts; the
+    /// fake world can't tell its commands apart from the server's.
+    async fn public_bot(&self, username: &str) -> Result<PublicBot> {
         anyhow::ensure!(username == fixtures::PUBLIC_BOT, "no fake @{username}");
-        Ok(tg_mcp::tg::fake::fake_issued_id(FAKE_BOT))
+        Ok(PublicBot {
+            chat_id: tg_mcp::tg::fake::fake_issued_id(FAKE_BOT),
+            commands: None,
+        })
     }
 
     async fn delete_message(&self, _chat: &str, _id: i64) -> Result<()> {

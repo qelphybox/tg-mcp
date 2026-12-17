@@ -51,7 +51,7 @@ use crate::{
         },
         messages::{
             self, ChatMessage, HistoryQuery, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS,
-            MAX_POLL_QUESTION_CHARS, MediaKind, MessagePage, Poll,
+            MAX_POLL_QUESTION_CHARS, MAX_POST_AUTHOR_CHARS, MediaKind, MessagePage, Poll,
         },
         sanitise::Sanitised,
         search::{self, ChatType, MediaFilter, SearchFrom, SearchPage, SearchQuery, SearchScope},
@@ -1805,7 +1805,7 @@ fn bound_history(mut page: MessagePage, reach: Reach) -> MessagePage {
     for message in &mut page.messages {
         message.text = shorten_keeping_lines(&message.text, MAX_MESSAGE_CHARS);
         if let Some(author) = &mut message.post_author {
-            *author = shorten(author, MAX_MEMBER_NAME_CHARS);
+            *author = shorten(author, MAX_POST_AUTHOR_CHARS);
         }
         if let Some(media) = &mut message.media {
             for name in [&mut media.file_name, &mut media.mime_type]

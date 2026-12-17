@@ -406,8 +406,8 @@ pub struct RawProfile {
     pub phone: Option<String>,
     pub birthday: Option<Birthday>,
     pub common_chats_count: i32,
-    /// A bot's commands (`bot_info.commands`): command, description.
-    pub bot_commands: Vec<(String, String)>,
+    /// A bot's commands (`bot_info.commands`), in its order.
+    pub bot_commands: Vec<BotCommand>,
 }
 
 /// Normalise what Telegram returns: empty descriptions are none, counts are
@@ -500,16 +500,8 @@ pub fn user_info(peer: &RawPeer, profile: RawProfile, now: i64) -> ChatInfo {
             }),
         common_chats_count: Some(common_chats_count.max(0)),
         commands_truncated: bot_commands.len() > MAX_BOT_COMMANDS,
-        commands: (!bot_commands.is_empty()).then(|| {
-            bot_commands
-                .into_iter()
-                .take(MAX_BOT_COMMANDS)
-                .map(|(command, description)| BotCommand {
-                    command,
-                    description,
-                })
-                .collect()
-        }),
+        commands: (!bot_commands.is_empty())
+            .then(|| bot_commands.into_iter().take(MAX_BOT_COMMANDS).collect()),
         ..chat_info(peer, None, None)
     }
 }

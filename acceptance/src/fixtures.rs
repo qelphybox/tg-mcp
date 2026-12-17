@@ -26,7 +26,7 @@ const _: () = assert!(
 pub const RELEASES: &str = "Releases";
 /// The one reaction G allows.
 pub const G_REACTION: &str = "👍";
-/// A well-known public bot with commands, never deleted: `bot_commands`
+/// A well-known public bot with commands, never deleted: `bot-commands`
 /// reads them (#170).
 pub const PUBLIC_BOT: &str = "BotFather";
 /// One of its commands.

@@ -109,9 +109,12 @@ pub struct ChatMessage {
     /// A post of a channel that signs its posts: its author's signature (a
     /// name, cut to 64 characters). Absent on any other message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(length(max = 64))]
+    #[schemars(length(max = MAX_POST_AUTHOR_CHARS))]
     pub post_author: Option<String>,
 }
+
+/// The longest `post_author` get_messages returns: a name's length.
+pub const MAX_POST_AUTHOR_CHARS: usize = 64;
 
 /// A message in some Chat, as the tools name it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

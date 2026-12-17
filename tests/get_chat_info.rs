@@ -6,7 +6,7 @@ use common::{account, start_with};
 use rmcp::model::{CallToolRequestParams, ErrorCode};
 use serde_json::{Value, json};
 use tg_mcp::tg::{
-    chats::{Birthday, ChatId, ChatKind, ChatSummary, RawProfile, RawUserStatus},
+    chats::{Birthday, BotCommand, ChatId, ChatKind, ChatSummary, RawProfile, RawUserStatus},
     fake::{FakeData, FakeDetails, FakeProfile, fake_issued_id},
 };
 
@@ -97,6 +97,10 @@ async fn client() -> (
                         "Start \u{200B}here".to_string(),
                     ))
                     .chain((1..=120).map(|n| (format!("cmd{n}"), "d".repeat(400))))
+                    .map(|(command, description)| BotCommand {
+                        command,
+                        description,
+                    })
                     .collect(),
                     ..RawProfile::default()
                 },
