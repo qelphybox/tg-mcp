@@ -453,19 +453,22 @@ fn assemble(answer: FoundAnswer, known: KnownHashes<'_>, limit: usize, public: b
     let global = if public { results } else { Vec::new() };
     let issuer = Issuer::new(&peers, known);
     let mut seen = HashSet::new();
+    // Only a global result may be one the Account isn't in: its own matches
+    // read as they always did.
     let chats = my_results
         .into_iter()
-        .chain(global)
-        .filter(|&chat| seen.insert(chat))
+        .map(|chat| (chat, true))
+        .chain(global.into_iter().map(|chat| (chat, false)))
+        .filter(|&(chat, _)| seen.insert(chat))
         .take(limit)
-        .map(|chat| {
+        .map(|(chat, own)| {
             let peer = issuer.peer(chat);
             FoundChat {
                 id: issuer.issue(chat, ChatRef::from(chat)).to_string(),
                 title: peer.map_or_else(|| "Unknown chat".into(), |p| p.title.clone()),
                 kind: peer.map_or_else(|| fallback_kind(chat), |p| p.kind),
                 username: peer.and_then(|p| p.username.clone()),
-                joined: !left.contains(&chat),
+                joined: own || !left.contains(&chat),
                 message_id: None,
                 topic: None,
             }
@@ -633,8 +636,19 @@ mod tests {
                 .iter()
                 .all(|c| c.joined)
         );
-        // Without it, unchanged.
+        // Without it, unchanged: an own match Telegram describes as left
+        // (a channel the Account was banned from) reads as before.
         assert_eq!(ids(&assemble(answer(), &unknown, 10, false)).len(), 2);
+        let banned = FoundAnswer {
+            left: vec![own, stranger],
+            ..answer()
+        };
+        assert!(
+            assemble(banned, &unknown, 10, false)
+                .chats
+                .iter()
+                .all(|c| c.joined)
+        );
     }
 
     #[test]

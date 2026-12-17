@@ -657,6 +657,19 @@ async fn public_adds_global_results_after_own_ones_and_marks_strangers() {
         [fake_issued_id(ACCOUNTING), fake_issued_id(PUBLIC_BOT)]
     );
     assert!(found["chats"][1].get("joined").is_none());
+    // A whole @username a global result has: found by the search, not resolved
+    // (a resolve flood doesn't touch it).
+    let mut flooded = data();
+    flooded.resolve_flood_wait = Some(7200);
+    let (_flooded_server, flooded_client) = client_for(flooded).await;
+    let found = find(
+        &flooded_client,
+        json!({ "query": "@acc_news", "public": true }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(ids(&found), [fake_issued_id(PUBLIC)]);
+    assert_eq!(found["chats"][0]["joined"], false);
     // Within the limit: own ones first.
     let found = find(
         &client,
