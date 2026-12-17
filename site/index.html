@@ -14,7 +14,7 @@
 <meta name="theme-color" content="#000000">
 <meta property="og:site_name" content="tg-mcp">
 <meta property="og:title" content="tg-mcp: Telegram MCP server for Claude, ChatGPT and Gemini">
-<meta property="og:description" content="Hand everyday Telegram chores to your AI: catch up on unread chats, find that one message, draft and send replies where you allow it. Unofficial and open source.">
+<meta property="og:description" content="Hand everyday Telegram chores to your AI: catch up on unread chats, find that one message, draft and send replies once you allow it. Unofficial and open source.">
 <meta property="og:url" content="https://tgmcp.dev/">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="en_US">
@@ -127,7 +127,7 @@ summary:hover{color:#FFFFFF}
      "name": "What is a Telegram MCP server?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "MCP, the Model Context Protocol, is the open standard AI apps use to plug in outside tools. tg-mcp is an MCP server for your personal Telegram account: once it is connected, your AI can list your chats, read and search messages, look at photos, transcribe voice messages and, only if you allow it, write drafts or send messages to the chats you pick."
+      "text": "MCP, the Model Context Protocol, is the open standard AI apps use to plug in outside tools. tg-mcp is an MCP server for your personal Telegram account: once it is connected, your AI can list your chats, read and search messages, look at photos, transcribe voice messages and, only if you allow it, send messages, react and write drafts as you."
      }
     },
     {
@@ -401,8 +401,8 @@ GitHub
 </div>
 <div role="row" style="display: flex; flex-wrap: wrap; gap: 10px 40px; padding: 28px 0; border-top: 1px solid rgba(241,236,247,.1)">
 <span role="cell" style="flex: 1 1 260px; font-family: Unbounded, sans-serif; font-weight: 500; font-size: 19px; line-height: 1.3; letter-spacing: -0.01em">“It will send something as me.”</span>
-<span role="cell" style="flex: 1.6 1 340px; color: #F1ECF7">Out of the box it only reads. Writing stays off until you allow it when you sign in, and then goes only to the chats you pick, within a limit on how many messages go out. Your AI app decides whether to ask you before each one. Or allow only drafts, which you send yourself.</span>
-<span role="cell" style="flex: 1.2 1 280px; font-size: 15px; color: #B4A9C4">You choose permissions on the sign-in screen. Tools you didn't allow aren't even visible to the AI, and the server enforces the chats and the limits whatever the AI asks.</span>
+<span role="cell" style="flex: 1.6 1 340px; color: #F1ECF7">Out of the box it only reads. Writing stays off until you turn it on when you sign in, and then a limit caps how many messages go out. Your AI app decides whether to ask you before each one. Keep it read-only if that is too much.</span>
+<span role="cell" style="flex: 1.2 1 280px; font-size: 15px; color: #B4A9C4">One switch on the sign-in screen, off until you turn it on. Without it, the write tools aren't even visible to the AI, and the server enforces the limits whatever the AI asks.</span>
 </div>
 <div role="row" style="display: flex; flex-wrap: wrap; gap: 10px 40px; padding: 28px 0; border-top: 1px solid rgba(241,236,247,.1)">
 <span role="cell" style="flex: 1 1 260px; font-family: Unbounded, sans-serif; font-weight: 500; font-size: 19px; line-height: 1.3; letter-spacing: -0.01em">“The developer will read my chats.”</span>
@@ -446,7 +446,7 @@ claude mcp add --transport http telegram http://localhost:8080/mcp</pre>
 <div style="flex: 2.4 1 560px; min-width: 0; display: flex; flex-direction: column">
 <details style="border-top: 1px solid rgba(241,236,247,.1)">
 <summary style="display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; cursor: pointer; font-weight: 600; font-size: 18px; list-style: none">What is a Telegram MCP server?<svg class="chev" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#B4A9C4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="m6 9 6 6 6-6"></path></svg></summary>
-<p style="margin: 0 0 24px; max-width: 64ch; color: #D9D0E6">MCP, the <a href="https://modelcontextprotocol.io">Model Context Protocol</a>, is the open standard AI apps use to plug in outside tools. tg-mcp is an MCP server for your personal Telegram account: once it is connected, your AI can list your chats, read and search messages, look at photos, transcribe voice messages and, only if you allow it, write drafts or send messages to the chats you pick.</p>
+<p style="margin: 0 0 24px; max-width: 64ch; color: #D9D0E6">MCP, the <a href="https://modelcontextprotocol.io">Model Context Protocol</a>, is the open standard AI apps use to plug in outside tools. tg-mcp is an MCP server for your personal Telegram account: once it is connected, your AI can list your chats, read and search messages, look at photos, transcribe voice messages and, only if you allow it, send messages, react and write drafts as you.</p>
 </details>
 <details style="border-top: 1px solid rgba(241,236,247,.1)">
 <summary style="display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; cursor: pointer; font-weight: 600; font-size: 18px; list-style: none">How do I connect Telegram to Claude, ChatGPT or Gemini?<svg class="chev" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#B4A9C4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="m6 9 6 6 6-6"></path></svg></summary>

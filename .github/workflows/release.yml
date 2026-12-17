@@ -26,7 +26,7 @@ permissions:
 env:
   IMAGE: ghcr.io/qelphybox/tg-mcp
   # Same as publish.yml's.
-  DESCRIPTION: "Unofficial Telegram MCP server: read, search, sum up chats; draft and send where you allow."
+  DESCRIPTION: "Unofficial Telegram MCP server: read, search, sum up chats; draft and send once you allow writing."
 
 jobs:
   image:
