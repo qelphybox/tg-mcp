@@ -216,7 +216,6 @@ async fn a_spent_free_quota_is_refused_with_its_reset_and_nothing_is_paid() {
         total_daily: 10,
         remains: 0,
         wait_till: Some(1_893_456_000),
-        stars_amount: 10,
     });
     let (_server, client) = client_for(spent).await;
     let case = json!({ "query": "#rust", "public": true });

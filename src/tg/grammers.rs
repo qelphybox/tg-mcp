@@ -1858,7 +1858,6 @@ impl LiveClient {
             total_daily: flood.total_daily,
             remains: flood.remains,
             wait_till: flood.wait_till,
-            stars_amount: flood.stars_amount,
         })
     }
 

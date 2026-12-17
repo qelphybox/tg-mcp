@@ -4,10 +4,10 @@
 //! [`search`] turns a [`SearchQuery`] and its cursor into one
 //! `messages.searchGlobal` (no Chat), `messages.search` (one Chat) or
 //! `channels.searchPosts` (public channel posts, #167) call, a
-//! [`SearchRequest`]; a public search first asks
+//! [`SearchRequest`]; the adapter sends it and turns the answer into a
+//! [`SearchAnswer`]. A public search first asks
 //! `channels.checkSearchPostsFlood` and goes on only within the free quota
-//! ([`check_posts_quota`]): Stars are never paid (ADR-0010). the adapter sends it and turns the answer into a
-//! [`SearchAnswer`]. Which offsets the next page starts from, whether there is
+//! ([`check_posts_quota`]): Stars are never paid (ADR-0010). Which offsets the next page starts from, whether there is
 //! one, and the ids handed out are decided here. The fake answers the same
 //! requests with a model of Telegram's search paging.
 
@@ -267,8 +267,6 @@ pub struct PostsQuota {
     pub remains: i32,
     /// Unix seconds: when the free quota resets, once it is used up.
     pub wait_till: Option<i32>,
-    /// What one more search would cost: never paid.
-    pub stars_amount: i64,
 }
 
 /// Go on with a public search only within Telegram's free quota: a spent
@@ -342,6 +340,11 @@ where
         .map(str::parse::<ChatRef>)
         .transpose()
         .map_err(|_| Cursor::invalid())?;
+    // A public search's hashtag, without its `#`; every other search sends its words.
+    let tag = match query.scope {
+        SearchScope::Public => hashtag(&query.text),
+        _ => None,
+    };
     let scope = match query.scope {
         SearchScope::Global {
             chat_type,
@@ -360,18 +363,13 @@ where
             offset_id: cursor.offset_id,
         },
         SearchScope::Public => RequestScope::Public {
-            hashtag: hashtag(&query.text).is_some(),
+            hashtag: tag.is_some(),
             offset_rate: cursor.offset_rate.unwrap_or(0),
             offset_peer,
             offset_id: cursor.offset_id,
         },
     };
-    let q = match query.scope {
-        SearchScope::Public => hashtag(&query.text)
-            .unwrap_or(query.text.trim())
-            .to_string(),
-        _ => query.text.trim().to_string(),
-    };
+    let q = tag.unwrap_or(query.text.trim()).to_string();
     // Telegram's bounds are exclusive, ours inclusive.
     let date = |bound: Option<i64>, step: i64| {
         bound.map_or(0, |b| {
@@ -1303,7 +1301,6 @@ mod tests {
             total_daily: 10,
             remains: 0,
             wait_till: Some(1_800_000_000),
-            stars_amount: 10,
             ..PostsQuota::default()
         };
         match check_posts_quota(&spent, 1_800_000_000 - 3_600) {
