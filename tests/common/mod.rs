@@ -46,7 +46,8 @@ pub struct TestServer {
     /// The server's database, to plant what an earlier release stored.
     pub pool: sqlx::SqlitePool,
     shutdown: CancellationToken,
-    _dir: TempDir,
+    /// Taken by [`TestServer::restart_with_env`]: the next server keeps it.
+    dir: Option<TempDir>,
 }
 
 impl Drop for TestServer {
@@ -158,8 +159,18 @@ async fn serve(
     clock: Option<PausedClock>,
     stt: Option<Arc<Stt>>,
 ) -> TestServer {
+    serve_in(tempfile::tempdir().unwrap(), login, env, clock, stt).await
+}
+
+/// [`serve`] on the database in `dir`, which may hold an earlier server's.
+async fn serve_in(
+    dir: TempDir,
+    login: Arc<dyn Login>,
+    env: &[(&str, &str)],
+    clock: Option<PausedClock>,
+    stt: Option<Arc<Stt>>,
+) -> TestServer {
     let connector = FakeConnector::default();
-    let dir = tempfile::tempdir().unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let config = Config::from_lookup(
@@ -211,7 +222,7 @@ async fn serve(
         vault,
         pool,
         shutdown,
-        _dir: dir,
+        dir: Some(dir),
     }
 }
 
@@ -262,6 +273,18 @@ pub fn query(url: &Url, key: &str) -> Option<String> {
 }
 
 impl TestServer {
+    /// Stops this server and starts another on its database, as a redeploy
+    /// with other environment variables would: Grants and Tokens carry over.
+    pub async fn restart_with_env(
+        mut self,
+        login: Arc<dyn Login>,
+        env: &[(&str, &str)],
+    ) -> TestServer {
+        let dir = self.dir.take().expect("a server's own database");
+        self.shutdown.cancel();
+        serve_in(dir, login, env, None, None).await
+    }
+
     pub fn url(&self, path: &str) -> String {
         format!("{}{path}", self.base)
     }

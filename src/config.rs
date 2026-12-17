@@ -35,6 +35,10 @@ pub struct Config {
     /// The server's own speech-to-text model (#59, ADR-0006): a whisper.cpp
     /// ggml file. Only a build with the `stt` feature uses it.
     pub stt_model: Option<PathBuf>,
+    /// `TG_MCP_WRITES` (#152, ADR-0010): whether Grants may write. Off, the
+    /// instance is read-only: Consent doesn't offer writing and existing
+    /// write Grants are read-only while it stays off.
+    pub writes: bool,
 }
 
 /// Where the Telegram app came from (ADR-0007).
@@ -359,6 +363,15 @@ impl Config {
             )? as usize,
         };
 
+        let writes = match get("TG_MCP_WRITES").as_deref().map(str::trim) {
+            None | Some("" | "on") => true,
+            Some("off") => false,
+            Some(other) => bail!(
+                "TG_MCP_WRITES is `on` (the default) or `off`, not {:?}",
+                other.chars().take(32).collect::<String>()
+            ),
+        };
+
         let stt_model = get("TG_MCP_STT_MODEL")
             .filter(|v| !v.trim().is_empty())
             .map(PathBuf::from);
@@ -374,6 +387,7 @@ impl Config {
             limits,
             oauth_limits,
             stt_model,
+            writes,
         })
     }
 
@@ -822,5 +836,23 @@ mod tests {
     fn the_telegram_app_source_reads_as_env_or_builtin() {
         assert_eq!(TelegramAppSource::Env.to_string(), "env");
         assert_eq!(TelegramAppSource::Builtin.to_string(), "builtin");
+    }
+
+    #[test]
+    fn writes_are_on_unless_turned_off_and_nothing_else_is_taken() {
+        let writes = |value: Option<&str>| {
+            let mut pairs = vec![("TG_MCP_FAKE_TELEGRAM", "1")];
+            if let Some(v) = value {
+                pairs.push(("TG_MCP_WRITES", v));
+            }
+            Config::from_lookup(env(&pairs), None).map(|c| c.writes)
+        };
+        assert!(writes(None).unwrap());
+        assert!(writes(Some("on")).unwrap());
+        assert!(!writes(Some("off")).unwrap());
+        for bad in ["0", "false", "OFF", "no", "yes"] {
+            let err = writes(Some(bad)).unwrap_err().to_string();
+            assert!(err.contains("TG_MCP_WRITES"), "{bad}: {err}");
+        }
     }
 }

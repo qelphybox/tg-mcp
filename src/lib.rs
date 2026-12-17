@@ -50,15 +50,18 @@ pub struct Deps {
 /// limits of the OAuth endpoints need the peer address.
 pub fn app(config: &Config, deps: Deps, shutdown: CancellationToken) -> Router {
     let links = Arc::new(MediaLinks::new(&config.base_url()));
-    let auth = Arc::new(AuthState::new(
-        config.base_url(),
-        deps.vault,
-        deps.clients,
-        deps.login,
-        deps.connector,
-        links.clone(),
-        config.oauth_limits,
-    ));
+    let auth = Arc::new(
+        AuthState::new(
+            config.base_url(),
+            deps.vault,
+            deps.clients,
+            deps.login,
+            deps.connector,
+            links.clone(),
+            config.oauth_limits,
+        )
+        .with_writes(config.writes),
+    );
     // One duplicate guard for every MCP session: it is per Account.
     let recent_sends = Arc::new(RecentSends::default());
     auth::spawn_flow_sweeper(&auth);

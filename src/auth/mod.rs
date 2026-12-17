@@ -42,9 +42,14 @@ use crate::{
     tg::{Connector, Login, Telegram, TgError},
 };
 
-/// `scopes_supported` of both metadata documents: every Scope there is.
-fn scopes_supported() -> Vec<&'static str> {
-    Scope::ALL.iter().map(|s| s.as_str()).collect()
+/// `scopes_supported` of both metadata documents: every Scope there is, or
+/// `read` alone on a server whose operator turned writing off.
+fn scopes_supported(writes: bool) -> Vec<&'static str> {
+    Scope::ALL
+        .iter()
+        .filter(|s| writes || **s == Scope::Read)
+        .map(|s| s.as_str())
+        .collect()
 }
 
 pub struct AuthState {
@@ -56,6 +61,9 @@ pub struct AuthState {
     pub connector: Arc<dyn Connector>,
     /// Media links: revoking a Grant ends them, and `/media/{ticket}` serves them.
     pub links: Arc<MediaLinks>,
+    /// `TG_MCP_WRITES`: whether Grants may write (ADR-0010). Off, Consent
+    /// offers no writing and every Grant is read-only while it stays off.
+    pub writes: bool,
     flows: Flows,
     rate_limiter: RateLimiter,
 }
@@ -78,12 +86,19 @@ impl AuthState {
             login,
             connector,
             links,
+            writes: true,
             flows: Flows::new(
                 limits.max_pending_logins,
                 limits.max_pending_logins_per_client,
             ),
             rate_limiter: RateLimiter::new(limits),
         }
+    }
+
+    /// With `writes` off, the server is read-only (`TG_MCP_WRITES=off`).
+    pub fn with_writes(mut self, writes: bool) -> Self {
+        self.writes = writes;
+        self
     }
 
     /// How many Login flows are pending: a number for the `stats` line.
@@ -237,7 +252,12 @@ pub async fn require_bearer(
     };
     let grant_id = grant.grant_id.clone();
     let account_id = grant.account_id;
-    let scopes = grant.scopes;
+    // Stored as granted; read-only while the operator keeps writing off.
+    let scopes = if auth.writes {
+        grant.scopes
+    } else {
+        grant.scopes.writes_turned_off()
+    };
     let telegram = match auth.connector.connect(grant).await {
         Ok(telegram) => telegram,
         Err(err @ TgError::BadSession(_)) => {
@@ -289,7 +309,7 @@ async fn protected_resource(State(auth): State<Arc<AuthState>>) -> Response {
         "resource": auth.mcp_url(),
         "authorization_servers": [auth.base_url],
         "bearer_methods_supported": ["header"],
-        "scopes_supported": scopes_supported(),
+        "scopes_supported": scopes_supported(auth.writes),
         "resource_name": "Telegram (unofficial)",
     }))
     .into_response()
@@ -308,7 +328,7 @@ async fn authorization_server(State(auth): State<Arc<AuthState>>) -> Response {
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": ["none"],
-        "scopes_supported": scopes_supported(),
+        "scopes_supported": scopes_supported(auth.writes),
         "authorization_response_iss_parameter_supported": true,
     }))
     .into_response()

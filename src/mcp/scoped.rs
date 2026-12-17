@@ -106,7 +106,12 @@ impl<S: Send + Sync + 'static> ScopedTools<S> {
 
 /// Why a Grant with `scopes` may not call `name`, which needs `scope`.
 fn refusal(name: &str, scope: Scope, scopes: Scopes) -> String {
-    if scope == Scope::Write && scopes.predates_write() {
+    if scope == Scope::Write && scopes.writes_off() {
+        format!(
+            "{name} needs the `write` Scope, and the operator of this server turned writing \
+             off: every connection to it is read-only. Connecting again doesn't change that."
+        )
+    } else if scope == Scope::Write && scopes.predates_write() {
         format!(
             "{name} needs the `write` Scope. This connection was made before tg-mcp had it \
              (it was granted `draft`, `send` or `organize`), so it is read-only now: the user connects \
@@ -237,6 +242,25 @@ mod tests {
              was granted `draft`, `send` or `organize`), so it is read-only now: the user connects again \
              and allows writing on the consent screen."
         );
+    }
+
+    #[test]
+    fn with_writing_turned_off_a_write_is_refused_as_the_operators_doing() {
+        let tools = tools();
+        for scopes in [writes(), predating(), Scopes::READ_ONLY] {
+            let off = scopes.writes_turned_off();
+            assert_eq!(
+                tools.listed(off).len(),
+                tools.listed(Scopes::READ_ONLY).len()
+            );
+            let refused = tools.check("send_message", off).unwrap_err();
+            assert_eq!(
+                refused.message,
+                "send_message needs the `write` Scope, and the operator of this server turned \
+                 writing off: every connection to it is read-only. Connecting again doesn't \
+                 change that."
+            );
+        }
     }
 
     #[test]
