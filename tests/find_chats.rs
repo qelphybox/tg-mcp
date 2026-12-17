@@ -335,7 +335,7 @@ async fn empty_overlong_or_unbounded_parameters_are_invalid_params() {
         (json!({ "query": "x".repeat(65) }), "at most 64"),
         (
             json!({ "query": format!("t.me/{}", "x".repeat(124)) }),
-            "at most 64",
+            "at most 128",
         ),
         (
             json!({ "query": "t.me/addstickers/Animals" }),
@@ -485,6 +485,17 @@ async fn a_whole_username_or_a_link_finds_a_public_channel_not_joined_and_it_rea
         .map(|m| m["text"].as_str().unwrap())
         .collect();
     assert_eq!(texts, ["news 5", "news 4"]);
+    // get_media reaches its message: no media there, not "not your chat".
+    let media = call_tool(
+        &client,
+        "get_media",
+        json!({ "chat_id": news, "message_id": 5, "mode": "download" }),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(!media.contains("not one of your chats"), "{media}");
+    assert!(media.contains("media"), "{media}");
     // Still not one of the account's chats.
     let listed = call_tool(&client, "list_chats", json!({})).await.unwrap();
     assert!(!listed.to_string().contains("channel:909"));
@@ -599,11 +610,8 @@ async fn a_resolve_flood_says_how_long_and_leaves_word_search_alone() {
             .unwrap()),
         [fake_issued_id(ACCOUNTING)]
     );
-    // A prefix of an own @username: the search answers, the flood is not an error.
-    assert_eq!(
-        ids(&find(&client, json!({ "query": "@books" })).await.unwrap()),
-        [fake_issued_id(ACCOUNTING)]
-    );
+    // A prefix of an own @username that isn't one: the flood says how long.
+    assert!(find(&client, json!({ "query": "@books" })).await.is_err());
     call_tool(&client, "list_chats", json!({})).await.unwrap();
 }
 

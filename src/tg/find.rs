@@ -37,7 +37,7 @@ pub struct FoundChat {
     /// `false`: a public group or channel the account isn't in. It can be
     /// read (get_messages, get_chat_info, get_media) but is never joined.
     /// Absent: the account is in it (or it is a user).
-    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    #[serde(default = "joined_by_default", skip_serializing_if = "is_joined")]
     pub joined: bool,
     /// From a message link: the message, for get_messages `around_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -47,11 +47,11 @@ pub struct FoundChat {
     pub topic: Option<i32>,
 }
 
-fn yes() -> bool {
+fn joined_by_default() -> bool {
     true
 }
 
-fn is_yes(joined: &bool) -> bool {
+fn is_joined(joined: &bool) -> bool {
     *joined
 }
 
@@ -348,8 +348,8 @@ pub async fn find<S: FindSource + ?Sized>(
                     Ok(found)
                 }
                 Ok(None) => Ok(found),
-                // The search found something: that answers a prefix of a name.
-                Err(_) if !found.chats.is_empty() => Ok(found),
+                // A FLOOD_WAIT says how long, even when the search found
+                // something: words without `@` search without resolving.
                 Err(err) => Err(err),
             }
         }
@@ -910,15 +910,32 @@ mod tests {
     }
 
     #[test]
-    fn a_resolve_flood_is_the_answer_only_when_the_search_found_nothing() {
+    fn a_resolve_flood_is_always_the_answer_and_words_still_search() {
         let source = Source {
             mine: vec![named(ChatId::User(1), "Alice", "alice_s", 10)],
             resolve_fails: true,
             ..Source::default()
         };
-        // `@alice` is a prefix of an own username: the search answers.
-        let found = now(find("@alice", 10, false, &unknown, &source)).unwrap();
-        assert_eq!(found.chats.len(), 1);
+        // An own exact @username needs no resolving.
+        assert_eq!(
+            now(find("@alice_s", 10, false, &unknown, &source))
+                .unwrap()
+                .chats
+                .len(),
+            1
+        );
+        // `@alice` found something, but the flood still says how long.
+        assert!(matches!(
+            now(find("@alice", 10, false, &unknown, &source)),
+            Err(TgError::FloodWait { seconds: 9000, .. })
+        ));
+        assert_eq!(
+            now(find("alice", 10, false, &unknown, &source))
+                .unwrap()
+                .chats
+                .len(),
+            1
+        );
         assert!(matches!(
             now(find("@nobody_here", 10, false, &unknown, &source)),
             Err(TgError::FloodWait { seconds: 9000, .. })

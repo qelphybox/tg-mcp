@@ -104,13 +104,17 @@ impl MethodClass {
 }
 
 /// Telegram methods no request of this server may make, whatever the Scope
-/// (ADR-0010's never-list): joining or leaving a Chat. Reading a public
+/// (ADR-0010's never-list): joining or leaving Chats, removing a member
+/// from a basic group (leaving it, or administering it). Reading a public
 /// Chat the Account isn't in (#165) must never turn into joining it.
-pub const NEVER: [&str; 4] = [
+pub const NEVER: [&str; 7] = [
     "channels.joinChannel",
     "channels.leaveChannel",
     "messages.importChatInvite",
     "messages.deleteChatUser",
+    "chatlists.joinChatlistInvite",
+    "chatlists.joinChatlistUpdates",
+    "chatlists.leaveChatlist",
 ];
 
 /// Whether a Telegram method (by TL name) is on [`NEVER`].
@@ -1152,6 +1156,8 @@ mod tests {
             "channels.leaveChannel",
             "messages.importChatInvite",
             "messages.deleteChatUser",
+            "chatlists.joinChatlistInvite",
+            "chatlists.leaveChatlist",
         ] {
             assert!(is_never(never), "{never}");
         }

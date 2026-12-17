@@ -188,7 +188,7 @@ fn flood_error(err: InvocationError, class: MethodClass) -> TgError {
 
 /// Refuses a method on ADR-0010's never-list (joining or leaving a Chat)
 /// before it reaches the limiter or Telegram: whatever asks for it.
-fn never(method: &str) -> Result<(), TgError> {
+fn refuse_never_list(method: &str) -> Result<(), TgError> {
     if crate::limits::is_never(method) {
         tracing::error!(method, "refused a never-list method");
         return Err(TgError::Upstream(format!(
@@ -541,7 +541,7 @@ impl LiveClient {
     ) -> Result<R::Return, TgError> {
         let class = method_class::<R>();
         let method = tl::name_for_id(R::CONSTRUCTOR_ID);
-        never(method)?;
+        refuse_never_list(method)?;
         let attempt = || async {
             #[cfg(test)]
             self.sent
@@ -585,7 +585,7 @@ impl LiveClient {
         request: &R,
     ) -> Result<Result<R::Return, InvocationError>, TgError> {
         let class = method_class::<R>();
-        never(tl::name_for_id(R::CONSTRUCTOR_ID))?;
+        refuse_never_list(tl::name_for_id(R::CONSTRUCTOR_ID))?;
         self.limiter
             .run_named(class, tl::name_for_id(R::CONSTRUCTOR_ID), || async {
                 #[cfg(test)]
