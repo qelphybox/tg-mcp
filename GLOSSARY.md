@@ -58,7 +58,7 @@ The screen where the user chooses the Grant's Scopes before a Grant is created: 
 ## Writing on the Account's behalf
 
 **Scope**:
-A kind of access a Grant has: `read` (always) and `write` (ADR-0010). `write` covers every tool that isn't read-only, in any Chat the Account already has a dialog with, within the Writes budget, the Send cap and the never-list. Chosen by the user on the Consent screen and stored with the Grant; changing Scopes means a new Grant. A tool is neither listed nor callable without its Scope. Grants stored with the earlier `draft`, `send` or `organize` are read-only.
+A kind of access a Grant has: `read` (always) and `write` (ADR-0010). `read` covers every tool that only fetches data, `write` every tool that changes anything in Telegram, in any Chat a tool can name, within the Writes budget, the Send cap and the never-list. Chosen by the user on the Consent screen and stored with the Grant; changing Scopes means a new Grant. A tool is neither listed nor callable without its Scope. Grants stored with the earlier `draft`, `send` or `organize` are read-only.
 _Avoid_: permission, role, right, mode, allow-list
 
 **Writes budget**:
