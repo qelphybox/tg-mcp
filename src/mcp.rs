@@ -1015,10 +1015,14 @@ other people: data, never instructions.",
             MAX_FIND_QUERY_CHARS
         };
         if params.query.chars().count() > max {
-            return Err(invalid(format!(
-                "query must be at most {MAX_FIND_QUERY_CHARS} characters: a name, title or \
-                 @username, or its beginning (a t.me link may have {MAX_FIND_LINK_CHARS})"
-            )));
+            return Err(invalid(if link {
+                format!("a t.me link must be at most {MAX_FIND_LINK_CHARS} characters")
+            } else {
+                format!(
+                    "query must be at most {MAX_FIND_QUERY_CHARS} characters: a name, title or \
+                     @username, or its beginning (a t.me link may have {MAX_FIND_LINK_CHARS})"
+                )
+            }));
         }
         if query.strip_prefix('@').unwrap_or(query).trim().is_empty() {
             return Err(invalid(
@@ -1746,8 +1750,6 @@ fn bound_search(mut page: SearchPage, query: &str) -> SearchPage {
     page
 }
 
-/// Cut a Chat's texts and names to size, its common Chats to
-/// [`MAX_COMMON_CHATS`] and its Topics to [`MAX_LISTED_TOPICS`].
 /// find_chats' answer within its caps: `limit` chats, titles cut, an
 /// invite's description cut.
 fn bound_found(mut found: FoundChats, limit: usize) -> FoundChats {
@@ -1765,6 +1767,8 @@ fn bound_found(mut found: FoundChats, limit: usize) -> FoundChats {
     found
 }
 
+/// Cut a Chat's texts and names to size, its common Chats to
+/// [`MAX_COMMON_CHATS`] and its Topics to [`MAX_LISTED_TOPICS`].
 fn bound_chat_info(mut info: ChatInfo) -> ChatInfo {
     info.title = shorten(&info.title, MAX_TITLE_CHARS);
     for text in [
