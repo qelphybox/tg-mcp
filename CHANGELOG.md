@@ -7,6 +7,10 @@
 - **Two Scopes, `read` and `write`** (#151, [ADR-0010](docs/adr/0010-two-scopes-read-and-write.md)). Every tool only fetches data (`read`) or changes something in Telegram (`write`: `save_draft`, `send_message`, `react`, `mark_read`). The Consent screen has one switch, "Allow it to write", off when it opens whatever the app asked for; no Chat picker, so Consent asks Telegram nothing. A write connection reaches any chat a tool can name: there is no Send allow-list any more, Telegram's own refusals (privacy settings, not a member, slow mode, `PEER_FLOOD`) come back as before. The Writes budget, the Send cap, the duplicate guard and `FLOOD_WAIT` handling are unchanged. `scopes_supported` is `read write`; `/authorize` still takes `draft`, `send` and `organize`, each asking for `write`. Connections made with `draft`, `send` or `organize` are read-only now: their write tools are not listed, a write call and the server's `instructions` say to connect again.
 - **Send allow-lists are erased** from the database at startup (a plain `UPDATE`, not a migration: 0.4.0 still starts on it, its `send` connections then writing nowhere). `TG_MCP_CONSENT_CHATS_PER_MINUTE` and `TG_MCP_CONSENT_CHATS_BURST` are no longer read.
 
+### Self-hosting
+
+- **`TG_MCP_WRITES=off` makes an instance read-only** (#152): `scopes_supported` is `read`, Consent shows no write switch, a `write` request is granted `read`, and connections made with writing are read-only while it stays off: their write tools are not listed, a call and the `instructions` say the server's operator turned writing off. Back `on` (the default), they write again. Any other value stops the server at startup; the startup log says whether writing is on. connector.tgmcp.dev keeps writing on.
+
 ## 0.4.0
 
 ### New
