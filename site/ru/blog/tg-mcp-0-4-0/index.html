@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>tg-mcp 0.4.0: голосовые без Premium, текстовые файлы, деплой на Render · блог tg-mcp</title>
-<meta name="description" content="tg-mcp 0.4.0: ИИ читает .txt, .csv, .md и .json прямо из чата, свой сервер умеет расшифровывать голосовые без Telegram Premium, а на Render tg-mcp разворачивается одной кнопкой.">
+<title>tg-mcp 0.4.0: голосовые без Telegram Premium на своём сервере · блог tg-mcp</title>
+<meta name="description" content="tg-mcp 0.4.0: свой сервер с образом для распознавания речи может расшифровывать голосовые без Telegram Premium, а ИИ читает текстовые файлы из чатов.">
 <link rel="canonical" href="https://tgmcp.dev/ru/blog/tg-mcp-0-4-0/">
 <link rel="alternate" hreflang="en" href="https://tgmcp.dev/blog/tg-mcp-0-4-0/">
 <link rel="alternate" hreflang="ru" href="https://tgmcp.dev/ru/blog/tg-mcp-0-4-0/">
@@ -13,8 +13,8 @@
 <meta name="theme-color" content="#000000">
 <meta property="og:site_name" content="tg-mcp">
 <meta property="og:type" content="article">
-<meta property="og:title" content="tg-mcp 0.4.0: голосовые без Premium, текстовые файлы, деплой на Render">
-<meta property="og:description" content="ИИ читает текстовые файлы прямо из чата, свой сервер расшифровывает голосовые без Telegram Premium, а на Render tg-mcp разворачивается одной кнопкой.">
+<meta property="og:title" content="tg-mcp 0.4.0: голосовые без Telegram Premium на своём сервере">
+<meta property="og:description" content="Свой сервер с образом для распознавания речи может расшифровывать голосовые без Telegram Premium, а ИИ читает текстовые файлы из чатов.">
 <meta property="og:url" content="https://tgmcp.dev/ru/blog/tg-mcp-0-4-0/">
 <meta property="og:locale" content="ru_RU">
 <meta property="og:image" content="https://tgmcp.dev/ru/og.jpg">
@@ -30,7 +30,7 @@
  "@context": "https://schema.org",
  "@type": "BlogPosting",
  "@id": "https://tgmcp.dev/ru/blog/tg-mcp-0-4-0/#post",
- "headline": "tg-mcp 0.4.0: голосовые без Premium, текстовые файлы, деплой на Render",
+ "headline": "tg-mcp 0.4.0: голосовые без Telegram Premium на своём сервере",
  "datePublished": "2026-12-17",
  "inLanguage": "ru",
  "url": "https://tgmcp.dev/ru/blog/tg-mcp-0-4-0/",
@@ -48,43 +48,44 @@
 </nav>
 <main>
 <article>
-<h1>tg-mcp 0.4.0: голосовые без Premium, текстовые файлы, деплой на Render</h1>
+<h1>tg-mcp 0.4.0: голосовые без Telegram Premium на своём сервере</h1>
 <p class="meta"><time datetime="2026-12-17">17 декабря 2026</time> · <a href="https://github.com/qelphybox">Кирилл Бобыкин</a></p>
 
-<p class="lead">tg-mcp — MCP-сервер с открытым кодом, который подключает ваш личный аккаунт Telegram к Claude, ChatGPT, Gemini, Cursor и другим MCP-клиентам. Вышла версия 0.4.0. Публичный сервер <code>connector.tgmcp.dev</code> уже на ней, а для своего сервера берите образ <code>ghcr.io/qelphybox/tg-mcp:0.4.0</code> или <code>0.4.0-stt</code>, если нужно распознавание речи.</p>
-
-<h2>Текстовые файлы читаются прямо из чата</h2>
-<p>До сих пор файл из чата доходил до ИИ только ссылкой на скачивание. А ИИ-приложению без командной строки от ссылки мало толку: что внутри файла, оно так и не видит. Теперь <code>get_media</code> в новом режиме <code>document</code> отдаёт файлы <code>.txt</code>, <code>.csv</code>, <code>.md</code> и <code>.json</code> текстом, и ИИ читает их как обычное сообщение.</p>
+<p class="lead">tg-mcp — бесплатный MCP-сервер с открытым кодом, который подключает ваш личный аккаунт Telegram к Claude, ChatGPT, Gemini, Cursor и другим MCP-клиентам. Вышла версия 0.4.0, и главное в ней вот что: сервер tg-mcp, который вы запускаете сами, теперь умеет расшифровывать голосовые без Telegram Premium. Если вы здесь впервые, <a href="/ru/">подключить tg-mcp к своему ИИ-приложению на публичном сервере</a> можно прямо сегодня: сервер connector.tgmcp.dev уже работает на 0.4.0. Для голосовых без Premium нужен свой сервер, и в этой записи рассказано, что для него требуется.</p>
+<h2>Голосовые без Telegram Premium на своём сервере</h2>
+<p>Чтобы узнать, что сказано в голосовом, вашему ИИ-приложению нужен текст. tg-mcp просит этот текст у Telegram, а Telegram отдаёт его только аккаунту с Telegram Premium или несколько раз в неделю в рамках бесплатного пробного доступа. Агент с доступом к командной строке может скачать аудио и расшифровать его как-то иначе. У приложений без неё, например у Claude в браузере, на компьютере или на телефоне, другого способа узнать, что было сказано, нет.</p>
+<p>В 0.4.0 закрыть этот пробел может свой сервер. Сначала, как и раньше, запрос уходит в Telegram. Если Telegram не расшифровывает для вашего аккаунта, например когда нет ни Premium, ни пробного доступа или пробные расшифровки на эту неделю закончились, сервер на новом образе <code>-stt</code> с моделью распознавания речи сам расшифровывает голосовое или видеосообщение с помощью <a href="https://github.com/ggml-org/whisper.cpp">whisper.cpp</a>. В каждом ответе указано, кто это сделал: <code>transcribed_by</code> равно <code>telegram</code> или <code>server</code>.</p>
+<p>На публичном сервере серверная расшифровка выключена. Голосовые там расшифровывает Telegram, поэтому нужен Premium или пробный доступ Telegram. Расшифровывать голосовые всех пользователей на небольшом общем сервере — это расход процессора и памяти, поэтому серверная расшифровка включается только явно, а публичный сервер её не включает (<a href="https://github.com/qelphybox/tg-mcp/blob/main/docs/adr/0006-server-side-stt-is-opt-in.md" hreflang="en">ADR-0006</a>, на английском). Мы собираемся включить её и на публичном сервере, когда измерим, сколько железа это стоит. Срока пока нет.</p>
+<p>Когда расшифровывает ваш сервер, звук остаётся на этой машине, а в ваше ИИ-приложение возвращается только текст:</p>
 <ul>
-<li>Файлы до 1 МиБ, текст до 100 000 символов. Если текст длиннее, он обрезается, и ответ об этом говорит.</li>
-<li>PDF и остальные файлы по-прежнему идут через <code>download</code>. Чтобы читать PDF, текст из него надо извлекать на сервере, а это отдельное решение (<a href="https://github.com/qelphybox/tg-mcp/issues/160">#160</a>).</li>
+<li>сторонний сервис распознавания речи не участвует;</li>
+<li>файл декодируется в памяти и никогда не записывается на диск;</li>
+<li>в логи попадают id сообщения, размер файла и длительность, но никогда не сами слова.</li>
 </ul>
-<p><strong>Если на своём сервере вы задавали <code>TG_MCP_EXPERIMENTAL_DOCUMENTS</code></strong>: прототипа, который она включала, больше нет, и переменная не читается. PDF, отданный как встроенный ресурс MCP, в приложениях Claude до модели всё равно не доходил.</p>
-
-<h2>Голосовые без Telegram Premium, на своём сервере</h2>
-<p><code>get_media</code> умеет расшифровывать голосовые и видеосообщения, но делает это руками Telegram, а Telegram расшифровывает только с Premium или несколько раз в неделю бесплатно. Теперь свой сервер может закрыть этот пробел. В новом образе <code>-stt</code> есть <a href="https://github.com/ggml-org/whisper.cpp">whisper.cpp</a>: укажите в <code>TG_MCP_STT_MODEL</code> путь к модели, и когда Telegram откажется расшифровывать для вашего аккаунта, сервер сделает это сам.</p>
-<ul>
-<li>Сначала всегда спрашиваем Telegram. В каждом ответе видно, кто расшифровал: <code>transcribed_by</code> равно <code>telegram</code> или <code>server</code>.</li>
-<li>Звук и текст не покидают ваш сервер: никаких сторонних сервисов, ничего не пишется на диск, ни одного слова в логах.</li>
-<li>До 5 минут на сообщение, одна расшифровка за раз и до 3 в очереди.</li>
-<li>Модель <code>base</code> тратит около 4 секунд на минуту речи на 4 vCPU и около 400 МБ памяти. <code>small</code> заметно лучше слышит русский и другие языки, но просит около 850 МБ.</li>
-</ul>
-<p>Скачайте модель и запустите образ с ней:</p>
+<p>Серверная расшифровка принимает сообщения длиной до 5 минут. Сервер расшифровывает по одному сообщению за раз, ещё до 3 ждут в очереди; сверх этого он отвечает, что занят, и просит повторить через 30 секунд.</p>
+<h3>Что нужно для запуска</h3>
+<p>Распознавание речи поставляется в отдельном образе <code>-stt</code>; обычный образ не изменился, и кода для работы со звуком в нём нет. На amd64 образу <code>-stt</code> нужен процессор с AVX2 (Intel Haswell или AMD Zen, 2013 год и новее): его движок распознавания речи собран под AVX2 и работает примерно в 6 раз быстрее, чем сборка под обычный x86-64. На процессоре без AVX2 сервер с включённым распознаванием речи не запустится и объяснит почему. На arm64 ничего дополнительного не нужно.</p>
+<p>Для Claude Code, Cursor или другого ИИ-приложения, которое подключается к localhost на той же машине (Claude на компьютере так не может, см. ниже), скачайте модель в клоне репозитория, а затем запустите с ней образ:</p>
 <pre><code>scripts/stt-model.sh base ./models
 docker run -d -p 127.0.0.1:8080:8080 -v tg-mcp-data:/data \
   -v "$PWD/models:/models:ro" -e TG_MCP_STT_MODEL=/models/ggml-base.bin \
   ghcr.io/qelphybox/tg-mcp:0.4.0-stt</code></pre>
-<p>На amd64 образу <code>-stt</code> нужен процессор с AVX2 (Intel Haswell или AMD Zen, 2013 год и новее): whisper.cpp собран под него и работает примерно в 6 раз быстрее, чем под обычный x86-64. На процессоре постарше сервер скажет об этом при запуске. Обычный образ не изменился, кода для работы со звуком в нём нет. На публичном сервере распознавание речи выключено; почему — в <a href="https://github.com/qelphybox/tg-mcp/blob/main/docs/adr/0006-server-side-stt-is-opt-in.md" hreflang="en">ADR-0006</a> (на английском). Модели, скорость и память: <a href="https://github.com/qelphybox/tg-mcp/blob/main/docs/stt.md" hreflang="en">docs/stt.md</a> (на английском).</p>
-
-<h2>Деплой на Render одной кнопкой</h2>
-<p>Кнопка <a href="https://render.com/deploy?repo=https://github.com/qelphybox/tg-mcp">Deploy to Render</a> в README и в блоке про свою копию на этом сайте создаёт сервис из <code>render.yaml</code> репозитория и ничего не спрашивает: официальный образ с диском в <code>/data</code> на самом дешёвом платном тарифе Render (бесплатный не умеет хранить диск). Потом добавьте <code>https://&lt;сервис&gt;.onrender.com/mcp</code> в своё ИИ-приложение. После нового релиза нажмите <strong>Manual Deploy</strong>: сам Render за <code>latest</code> не следит.</p>
-
-<h2>И этот блог</h2>
-<p>Блог, который вы читаете, тоже появился в этом релизе — на русском и <a href="/blog/" hreflang="en">английском</a>, с <a href="/ru/blog/feed.xml">Atom-лентой</a>. Предыдущая запись: <a href="/ru/blog/tg-mcp-0-3-0/">tg-mcp 0.3.0</a>.</p>
-
-<p>Всё остальное — в <a href="https://github.com/qelphybox/tg-mcp/blob/main/CHANGELOG.md" hreflang="en">списке изменений</a> и на <a href="https://github.com/qelphybox/tg-mcp/releases/tag/v0.4.0" hreflang="en">странице релиза</a>. Нашли баг или чего-то не хватает? <a href="https://github.com/qelphybox/tg-mcp/issues">Заведите issue</a>.</p>
+<p>Модель <code>base</code> тратит около 4 секунд на минуту речи на 4 vCPU, а весь сервер на пике занимает около 400 МБ памяти. <code>small</code> заметно лучше слышит русский и другие языки и требует около 850 МБ (это цифра самого whisper.cpp). Модели с их скоростью и расходом памяти перечислены в <a href="https://github.com/qelphybox/tg-mcp/blob/main/docs/stt.md" hreflang="en">docs/stt.md</a> (на английском).</p>
+<p>Команда <code>docker run</code> выше делает сервер доступным только с той же машины: там Claude Code или Cursor подключается к <code>http://localhost:8080/mcp</code>. Для Claude в браузере, на телефоне или на компьютере, даже на этой же машине, нужен публичный адрес с HTTPS — о нём рассказывает <a href="https://github.com/qelphybox/tg-mcp#self-hosting" hreflang="en">руководство по запуску своего сервера</a> (на английском); на этом сервере запустите тот же образ <code>-stt</code>, примонтируйте модель и задайте <code>TG_MCP_STT_MODEL</code>, как показано выше.</p>
+<h2>Текстовые файлы читаются прямо из чата</h2>
+<p>До сих пор, не считая экспериментального прототипа, документ из чата доходил до ИИ только ссылкой на скачивание, и приложение без командной строки так и не видело, что внутри. В 0.4.0 у <code>get_media</code>, инструмента, который получает медиа из сообщения, появился новый режим <code>document</code>: файл <code>.txt</code>, <code>.csv</code>, <code>.md</code> или <code>.json</code> приходит текстом, и ИИ читает его как обычное сообщение. На публичном сервере это работает уже сегодня.</p>
+<p>Файл может весить до 1 МиБ, а текст — до 100 000 символов; более длинный текст обрезается, и ответ об этом сообщает. PDF и остальные файлы по-прежнему приходят ссылкой на скачивание. Чтобы читать PDF, текст из него нужно извлекать на сервере, а для этого сначала надо принять проектное решение (<a href="https://github.com/qelphybox/tg-mcp/issues/160">#160</a>).</p>
+<h2>Свой сервер в один клик: Deploy to Render</h2>
+<p>Кнопка Deploy to Render из README (в <a href="/ru/#verify">блоке про свой сервер на этом сайте</a> она называется «Развернуть на Render») создаёт сервис из <code>render.yaml</code> репозитория и ничего не просит заполнить. Она разворачивает обычный образ, в котором нет распознавания речи, поэтому такой сервер расшифровывает голосовые так же, как публичный: через Telegram, с Premium или пробным доступом. Вы получаете один инстанс с диском в <code>/data</code> на самом маленьком платном тарифе Render, потому что бесплатный тариф не может хранить диск. Затем добавьте <code>https://&lt;service&gt;.onrender.com/mcp</code> в своё ИИ-приложение. После каждого нового релиза нажимайте <strong>Manual Deploy</strong>: Render не следит за <code>latest</code>.</p>
+<p>Для расшифровки без Premium нужны образ <code>-stt</code> и модель, как описано выше.</p>
+<h2>У вас уже есть свой сервер?</h2>
+<p>Скачайте <code>ghcr.io/qelphybox/tg-mcp:0.4.0</code> или, если нужно распознавание речи, <code>0.4.0-stt</code> и модель. Одной настройки больше нет: <code>TG_MCP_EXPERIMENTAL_DOCUMENTS</code> теперь не читается, потому что экспериментальный прототип, который она включала, удалён. PDF, который так приходил встроенным ресурсом MCP, до модели в приложениях Claude не доходил.</p>
+<h2>Начните с публичного сервера</h2>
+<p>Чтобы попробовать tg-mcp, добавьте <code>https://connector.tgmcp.dev/mcp</code> в Claude, ChatGPT или Gemini и отсканируйте QR-код; <a href="/ru/">шаги для каждого приложения — на главной странице</a>. Если tg-mcp окажется вам полезен, можете <a href="https://github.com/qelphybox/tg-mcp">поставить ему звезду на GitHub</a>.</p>
+<p>Всё остальное в 0.4.0 — в <a href="https://github.com/qelphybox/tg-mcp/blob/main/CHANGELOG.md" hreflang="en">списке изменений</a> и на <a href="https://github.com/qelphybox/tg-mcp/releases/tag/v0.4.0" hreflang="en">странице релиза</a>. Нашли баг или вам нужно что-то из Telegram, чего tg-mcp не умеет? <a href="https://github.com/qelphybox/tg-mcp/issues">Заведите issue</a>. Предыдущий релиз: <a href="/ru/blog/tg-mcp-0-3-0/">tg-mcp 0.3.0</a>.</p>
 </article>
 <div class="end"><a href="/ru/blog/">Все записи</a><a href="/ru/blog/feed.xml">Atom-лента</a><a href="/ru/">Подключить tg-mcp</a></div>
+<p class="fine">Неофициальный проект. Сделал <a href="https://github.com/qelphybox">Кирилл Бобыкин</a>, независимый разработчик; с Telegram не связан.</p>
 </main>
 </body>
 </html>

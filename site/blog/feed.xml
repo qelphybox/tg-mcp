@@ -9,12 +9,12 @@
 <author><name>Kirill Bobykin</name><uri>https://github.com/qelphybox</uri></author>
 <updated>2026-12-17T00:00:00Z</updated>
 <entry>
-<title>tg-mcp 0.4.0: voice messages without Premium, text files, Deploy to Render</title>
+<title>tg-mcp 0.4.0: voice messages without Telegram Premium, on your own server</title>
 <id>https://tgmcp.dev/blog/tg-mcp-0-4-0/</id>
 <link rel="alternate" type="text/html" href="https://tgmcp.dev/blog/tg-mcp-0-4-0/"/>
 <published>2026-12-17T00:00:00Z</published>
 <updated>2026-12-17T00:00:00Z</updated>
-<summary>The AI reads .txt, .csv, .md and .json files straight from a chat, a self-hosted server can transcribe voice messages without Telegram Premium, and a Deploy to Render button.</summary>
+<summary>Your own server with the speech-to-text image can transcribe voice messages without Telegram Premium, and the AI reads text files from chats.</summary>
 </entry>
 <entry>
 <title>tg-mcp 0.3.0: messages send at once, /forget, a 15 MB image</title>

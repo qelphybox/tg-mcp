@@ -9,12 +9,12 @@
 <author><name>Кирилл Бобыкин</name><uri>https://github.com/qelphybox</uri></author>
 <updated>2026-12-17T00:00:00Z</updated>
 <entry>
-<title>tg-mcp 0.4.0: голосовые без Premium, текстовые файлы, деплой на Render</title>
+<title>tg-mcp 0.4.0: голосовые без Telegram Premium на своём сервере</title>
 <id>https://tgmcp.dev/ru/blog/tg-mcp-0-4-0/</id>
 <link rel="alternate" type="text/html" href="https://tgmcp.dev/ru/blog/tg-mcp-0-4-0/"/>
 <published>2026-12-17T00:00:00Z</published>
 <updated>2026-12-17T00:00:00Z</updated>
-<summary>ИИ читает .txt, .csv, .md и .json прямо из чата, свой сервер расшифровывает голосовые без Telegram Premium, а на Render tg-mcp разворачивается одной кнопкой.</summary>
+<summary>Свой сервер с образом для распознавания речи может расшифровывать голосовые без Telegram Premium, а ИИ читает текстовые файлы из чатов.</summary>
 </entry>
 <entry>
 <title>tg-mcp 0.3.0: сообщения уходят сразу, /forget, образ на 15 МБ</title>

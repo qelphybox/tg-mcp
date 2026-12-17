@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>tg-mcp 0.4.0: voice messages without Premium, text files, Deploy to Render · tg-mcp blog</title>
-<meta name="description" content="tg-mcp 0.4.0: the AI reads .txt, .csv, .md and .json files straight from a chat, a self-hosted server can transcribe voice messages without Telegram Premium, and a Deploy to Render button.">
+<title>tg-mcp 0.4.0: voice messages without Telegram Premium, on your own server · tg-mcp blog</title>
+<meta name="description" content="tg-mcp 0.4.0: your own server with the speech-to-text image can transcribe voice messages without Telegram Premium, and the AI reads text files from chats.">
 <link rel="canonical" href="https://tgmcp.dev/blog/tg-mcp-0-4-0/">
 <link rel="alternate" hreflang="en" href="https://tgmcp.dev/blog/tg-mcp-0-4-0/">
 <link rel="alternate" hreflang="ru" href="https://tgmcp.dev/ru/blog/tg-mcp-0-4-0/">
@@ -13,8 +13,8 @@
 <meta name="theme-color" content="#000000">
 <meta property="og:site_name" content="tg-mcp">
 <meta property="og:type" content="article">
-<meta property="og:title" content="tg-mcp 0.4.0: voice messages without Premium, text files, Deploy to Render">
-<meta property="og:description" content="The AI reads text files straight from a chat, a self-hosted server can transcribe voice messages without Telegram Premium, and a Deploy to Render button.">
+<meta property="og:title" content="tg-mcp 0.4.0: voice messages without Telegram Premium, on your own server">
+<meta property="og:description" content="Your own server with the speech-to-text image can transcribe voice messages without Telegram Premium, and the AI reads text files from chats.">
 <meta property="og:url" content="https://tgmcp.dev/blog/tg-mcp-0-4-0/">
 <meta property="og:locale" content="en_US">
 <meta property="og:image" content="https://tgmcp.dev/og.jpg">
@@ -30,7 +30,7 @@
  "@context": "https://schema.org",
  "@type": "BlogPosting",
  "@id": "https://tgmcp.dev/blog/tg-mcp-0-4-0/#post",
- "headline": "tg-mcp 0.4.0: voice messages without Premium, text files, Deploy to Render",
+ "headline": "tg-mcp 0.4.0: voice messages without Telegram Premium, on your own server",
  "datePublished": "2026-12-17",
  "inLanguage": "en",
  "url": "https://tgmcp.dev/blog/tg-mcp-0-4-0/",
@@ -48,43 +48,44 @@
 </nav>
 <main>
 <article>
-<h1>tg-mcp 0.4.0: voice messages without Premium, text files, Deploy to Render</h1>
+<h1>tg-mcp 0.4.0: voice messages without Telegram Premium, on your own server</h1>
 <p class="meta"><time datetime="2026-12-17">December 17, 2026</time> · <a href="https://github.com/qelphybox">Kirill Bobykin</a></p>
 
-<p class="lead">tg-mcp is an open-source MCP server that connects your personal Telegram account to Claude, ChatGPT, Gemini, Cursor and other MCP clients. Version 0.4.0 is out. The public server at <code>connector.tgmcp.dev</code> already runs it; self-hosters pull <code>ghcr.io/qelphybox/tg-mcp:0.4.0</code>, or <code>0.4.0-stt</code> for speech-to-text.</p>
-
-<h2>Text files, read straight from the chat</h2>
-<p>Until now, a file in a chat came to the AI only as a download link. An AI app without a shell can't do much with a link: it never sees what is inside. Now <code>get_media</code> in the new <code>document</code> mode returns a <code>.txt</code>, <code>.csv</code>, <code>.md</code> or <code>.json</code> file as text, and the AI reads it like a message.</p>
-<ul>
-<li>Files up to 1 MiB, text up to 100,000 characters. A longer text is cut, and the answer says so.</li>
-<li>PDFs and other files still go through <code>download</code>. Reading a PDF needs its text extracted on the server, and that is a decision of its own (<a href="https://github.com/qelphybox/tg-mcp/issues/160">#160</a>).</li>
-</ul>
-<p><strong>If you set <code>TG_MCP_EXPERIMENTAL_DOCUMENTS</code></strong> on your own server: the prototype it switched on is gone, and the variable is no longer read. A PDF sent as an MCP embedded resource didn't reach the model in Claude's apps anyway.</p>
-
+<p class="lead">tg-mcp is a free, open-source MCP server that connects your personal Telegram account to Claude, ChatGPT, Gemini, Cursor and other MCP clients. Version 0.4.0 is out, and its main news is this: a tg-mcp server you run yourself can now transcribe voice messages without Telegram Premium. If you're new here, you can <a href="/">connect tg-mcp to your AI app on the public server</a> today; the server at connector.tgmcp.dev already runs 0.4.0. Voice messages without Premium take your own server, and this post shows what that needs.</p>
 <h2>Voice messages without Telegram Premium, on your own server</h2>
-<p><code>get_media</code> can transcribe voice messages and video messages, but it uses Telegram's own transcription, and Telegram does that only with Premium or a few free tries a week. A self-hosted server can now fill the gap. The new <code>-stt</code> image comes with <a href="https://github.com/ggml-org/whisper.cpp">whisper.cpp</a>: point <code>TG_MCP_STT_MODEL</code> at a model, and when Telegram won't transcribe for your account, the server does it itself.</p>
+<p>To know what a voice message says, your AI app needs it as text. tg-mcp asks Telegram for that text, and Telegram gives it only to an account with Telegram Premium, or a few times a week on its free trial. An agent with a shell can download the audio and transcribe it some other way. Apps without one, such as Claude on the web, on the desktop or on a phone, have no other way to learn what was said.</p>
+<p>In 0.4.0, a self-hosted server can close that gap. Telegram is still asked first. When it won't transcribe for your account, for example with no Premium and no trial, or with the week's trial used up, a server running the new <code>-stt</code> image with a speech model transcribes the voice message or video message itself, with <a href="https://github.com/ggml-org/whisper.cpp">whisper.cpp</a>. Every answer says who did it: <code>transcribed_by</code> is <code>telegram</code> or <code>server</code>.</p>
+<p>On the public server, server-side transcription is off. Voice messages there are transcribed by Telegram, so they need Premium or Telegram's trial. Transcribing every user's voice messages on a small shared server costs CPU and memory, which is why server-side transcription is opt-in and the public server doesn't turn it on (<a href="https://github.com/qelphybox/tg-mcp/blob/main/docs/adr/0006-server-side-stt-is-opt-in.md">ADR-0006</a>). We plan to turn it on for the public server too, once we've measured how much hardware it takes. There's no date yet.</p>
+<p>When your own server does the transcribing, the audio stays on that machine, and only the text goes back to your AI app:</p>
 <ul>
-<li>Telegram is always asked first. Every answer says who transcribed it: <code>transcribed_by</code> is <code>telegram</code> or <code>server</code>.</li>
-<li>The audio and its text never leave your server: no third-party service, nothing written to disk, no words in the logs.</li>
-<li>Up to 5 minutes per message, one transcription at a time, up to 3 waiting.</li>
-<li>The <code>base</code> model takes about 4 seconds per minute of speech on 4 vCPU and about 400 MB of memory. <code>small</code> hears Russian and other languages noticeably better, at about 850 MB.</li>
+<li>no outside speech-to-text service is involved;</li>
+<li>the file is decoded in memory and never written to disk;</li>
+<li>the logs record the message id, file size and duration, never the words.</li>
 </ul>
-<p>Download a model and run the image with it:</p>
+<p>Server-side transcription takes messages up to 5 minutes long. The server handles one at a time, with up to 3 more waiting; beyond that, it answers that it's busy and asks to retry in 30 seconds.</p>
+<h3>What running it takes</h3>
+<p>Speech-to-text comes in a separate image, <code>-stt</code>; the default image is unchanged and carries no audio code. On amd64, the <code>-stt</code> image needs a CPU with AVX2 (Intel Haswell or AMD Zen, 2013 or later): its speech engine is built for AVX2 and runs about 6 times faster than a build for plain x86-64. On a CPU without AVX2, a server with speech-to-text turned on won't start and says why. On arm64 nothing extra is needed.</p>
+<p>For Claude Code, Cursor or another AI app that uses localhost on the same machine (Claude on the desktop can't, see below), download a model from a clone of the repository, then run the image with it:</p>
 <pre><code>scripts/stt-model.sh base ./models
 docker run -d -p 127.0.0.1:8080:8080 -v tg-mcp-data:/data \
   -v "$PWD/models:/models:ro" -e TG_MCP_STT_MODEL=/models/ggml-base.bin \
   ghcr.io/qelphybox/tg-mcp:0.4.0-stt</code></pre>
-<p>On amd64 the <code>-stt</code> image needs a CPU with AVX2 (Intel Haswell or AMD Zen, 2013 or later): whisper.cpp is built for it and runs about 6 times faster than for plain x86-64. On an older CPU the server says so at startup. The default image is unchanged and carries no audio code. The public server doesn't turn speech-to-text on; why is in <a href="https://github.com/qelphybox/tg-mcp/blob/main/docs/adr/0006-server-side-stt-is-opt-in.md">ADR-0006</a>. Models, speeds and memory: <a href="https://github.com/qelphybox/tg-mcp/blob/main/docs/stt.md">docs/stt.md</a>.</p>
-
-<h2>Deploy to Render in one click</h2>
-<p>The <a href="https://render.com/deploy?repo=https://github.com/qelphybox/tg-mcp">Deploy to Render</a> button, in the README and in the self-hosting block on this site, creates a service from the repository's <code>render.yaml</code> and asks for nothing: the official image with a disk at <code>/data</code>, on Render's smallest paid plan (the free plan can't keep a disk). Then add <code>https://&lt;service&gt;.onrender.com/mcp</code> to your AI app. After a new release, press <strong>Manual Deploy</strong>: Render doesn't follow <code>latest</code>.</p>
-
-<h2>And this blog</h2>
-<p>The blog you're reading arrived in this release too, in English and <a href="/ru/blog/">Russian</a>, with an <a href="/blog/feed.xml">Atom feed</a>. The previous post: <a href="/blog/tg-mcp-0-3-0/">tg-mcp 0.3.0</a>.</p>
-
-<p>Everything else is in the <a href="https://github.com/qelphybox/tg-mcp/blob/main/CHANGELOG.md">changelog</a> and on the <a href="https://github.com/qelphybox/tg-mcp/releases/tag/v0.4.0">release page</a>. Found a bug, or missing something in Telegram? <a href="https://github.com/qelphybox/tg-mcp/issues">Open an issue</a>.</p>
+<p>The <code>base</code> model takes about 4 seconds per minute of speech on 4 vCPU, and the whole server uses about 400 MB of memory at peak. <code>small</code> hears Russian and other languages noticeably better and needs about 850 MB (whisper.cpp's own figure). The models, with their speed and memory, are in <a href="https://github.com/qelphybox/tg-mcp/blob/main/docs/stt.md">docs/stt.md</a>.</p>
+<p>The <code>docker run</code> command above makes the server reachable only from the same machine: there, Claude Code or Cursor connects to <code>http://localhost:8080/mcp</code>. Claude on the web, on a phone or on the desktop, even on this same machine, needs a public HTTPS address, which the <a href="https://github.com/qelphybox/tg-mcp#self-hosting">self-hosting guide</a> covers; run the same <code>-stt</code> image on that server, with the model mounted and <code>TG_MCP_STT_MODEL</code> set as above.</p>
+<h2>Text files, read straight from the chat</h2>
+<p>Until now, apart from an experimental prototype, a document in a chat reached the AI only as a download link, and an app without a shell never saw what was inside. In 0.4.0, <code>get_media</code>, the tool that fetches a message's media, has a new <code>document</code> mode: a <code>.txt</code>, <code>.csv</code>, <code>.md</code> or <code>.json</code> file comes back as its text, and the AI reads it like a message. This works on the public server today.</p>
+<p>Files can be up to 1 MiB, and text up to 100,000 characters; a longer text is cut, and the answer says so. PDFs and other files still come as a download link. Reading a PDF needs its text extracted on the server, and that needs a design decision first (<a href="https://github.com/qelphybox/tg-mcp/issues/160">#160</a>).</p>
+<h2>Your own server in one click: Deploy to Render</h2>
+<p>The Deploy to Render button, in the README and in the <a href="/#verify">self-hosting block on this site</a>, creates a service from the repository's <code>render.yaml</code> and asks you to fill in nothing. It deploys the default image, which has no speech-to-text, so the server it makes transcribes voice messages the way the public server does: through Telegram, with Premium or the trial. You get one instance with a disk at <code>/data</code>, on Render's smallest paid plan, because the free plan can't keep a disk. Then add <code>https://&lt;service&gt;.onrender.com/mcp</code> to your AI app. After each new release, press <strong>Manual Deploy</strong>: Render doesn't follow <code>latest</code>.</p>
+<p>Transcription without Premium needs the <code>-stt</code> image and a model, as described above.</p>
+<h2>Already running your own server?</h2>
+<p>Pull <code>ghcr.io/qelphybox/tg-mcp:0.4.0</code>, or <code>0.4.0-stt</code> and a model if you want speech-to-text. One setting is gone: <code>TG_MCP_EXPERIMENTAL_DOCUMENTS</code> is no longer read, because the experimental prototype it switched on has been removed. A PDF sent that way, as an MCP embedded resource, didn't reach the model in Claude's apps.</p>
+<h2>Start on the public server</h2>
+<p>To try tg-mcp, add <code>https://connector.tgmcp.dev/mcp</code> to Claude, ChatGPT or Gemini and scan a QR code; <a href="/">the steps for each app are on the home page</a>. If tg-mcp turns out useful to you, you can <a href="https://github.com/qelphybox/tg-mcp">star it on GitHub</a>.</p>
+<p>Everything else in 0.4.0 is in the <a href="https://github.com/qelphybox/tg-mcp/blob/main/CHANGELOG.md">changelog</a> and on the <a href="https://github.com/qelphybox/tg-mcp/releases/tag/v0.4.0">release page</a>. Found a bug, or need something from Telegram that tg-mcp doesn't do? <a href="https://github.com/qelphybox/tg-mcp/issues">Open an issue</a>. The previous release: <a href="/blog/tg-mcp-0-3-0/">tg-mcp 0.3.0</a>.</p>
 </article>
 <div class="end"><a href="/blog/">All posts</a><a href="/blog/feed.xml">Atom feed</a><a href="/">Connect tg-mcp</a></div>
+<p class="fine">Unofficial. Made by <a href="https://github.com/qelphybox">Kirill Bobykin</a>, an independent developer; not affiliated with Telegram.</p>
 </main>
 </body>
 </html>
