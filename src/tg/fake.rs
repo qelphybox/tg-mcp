@@ -2142,8 +2142,6 @@ impl Telegram for FakeTelegram {
         Ok(info)
     }
 
-    /// Like Telegram: the user's common Chats as `messages.getCommonChats`
-    /// describes them, cut to `limit`.
     /// Like Telegram: a channel's or bot's recommendations, as
     /// [`FakeData::recommendations`] lists them, cut to `limit`; public
     /// channels the Account isn't in are not joined.
@@ -2184,6 +2182,8 @@ impl Telegram for FakeTelegram {
         ))
     }
 
+    /// Like Telegram: the user's common Chats as `messages.getCommonChats`
+    /// describes them, cut to `limit`.
     async fn common_chats(&self, user: ChatRef, limit: usize) -> Result<FoundChats, TgError> {
         self.flood()?;
         self.check_hash(user)?;

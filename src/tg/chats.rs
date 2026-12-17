@@ -294,7 +294,7 @@ pub struct ChatInfo {
     /// recommended similar channels or bots, at most 20; `joined: false`
     /// where the account isn't in one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(length(max = 20))]
+    #[schemars(length(max = super::find::MAX_SIMILAR))]
     pub similar: Option<Vec<FoundChat>>,
     /// Forums only: their Topics, at most 50, in Telegram's order.
     #[serde(default, skip_serializing_if = "Option::is_none")]

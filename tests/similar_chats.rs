@@ -211,3 +211,20 @@ async fn other_kinds_of_chat_are_invalid_params() {
             .contains("similar: true")
     );
 }
+
+#[tokio::test]
+async fn a_reading_flood_says_how_long() {
+    let mut flooded = data();
+    flooded.flood_wait = Some(300);
+    let server = start_with(vec![flooded]).await;
+    let (_, tokens) = server.login().await;
+    let client = server.mcp(tokens["access_token"].as_str().unwrap()).await;
+    let message = info(
+        &client,
+        json!({ "chat_id": fake_issued_id(NEWS), "similar": true }),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(message.contains("wait 300 s"), "{message}");
+}
