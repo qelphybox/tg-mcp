@@ -101,16 +101,24 @@ impl MessageFeed {
     /// A place among this Grant's waiters, subscribed from now on, or an
     /// error when [`MAX_WAITERS`] are already waiting.
     pub fn watch(&self) -> Result<Watch, TgError> {
-        self.waiters
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-                (n < MAX_WAITERS).then_some(n + 1)
-            })
-            .map_err(|_| {
-                TgError::InvalidInput(format!(
+        // A plain compare-and-swap loop: `fetch_update` is deprecated on
+        // newer toolchains.
+        let mut n = self.waiters.load(Ordering::SeqCst);
+        loop {
+            if n >= MAX_WAITERS {
+                return Err(TgError::InvalidInput(format!(
                     "this connection already has {MAX_WAITERS} get_messages calls waiting: \
                      let one of them end, or call without wait"
-                ))
-            })?;
+                )));
+            }
+            match self
+                .waiters
+                .compare_exchange(n, n + 1, Ordering::SeqCst, Ordering::SeqCst)
+            {
+                Ok(_) => break,
+                Err(now) => n = now,
+            }
+        }
         Ok(Watch {
             hints: self.hints.subscribe(),
             waiters: self.waiters.clone(),
