@@ -32,6 +32,17 @@ pub struct MessagesAnswer {
     pub waited: Option<u32>,
 }
 
+/// How much longer than `wait` a call may take (a slow last read, a slow
+/// client): together under the proxy's 30 s.
+const OVERRUN: Duration = Duration::from_secs(4);
+
+/// What a wait cut at `wait` + [`OVERRUN`] says.
+const SLOW: &str = "Telegram was too slow to answer while waiting: nothing was missed; call \
+                    again with the same after_id";
+
+/// How long one progress notification may take before it is skipped.
+const PROGRESS_SEND: Duration = Duration::from_secs(1);
+
 /// What `wait` must be, given whether `after_id` is.
 pub fn check(wait: Option<u32>, after_id: bool) -> Result<Option<Duration>, String> {
     let Some(seconds) = wait else {
@@ -74,10 +85,11 @@ pub async fn newer(
         |waited| report(&context.peer, progress.clone(), waited, wait),
     );
     let waited = tokio::select! {
-        waited = waiting => waited?,
+        waited = tokio::time::timeout(wait + OVERRUN, waiting) => waited
+            .map_err(|_| TgError::Upstream(SLOW.into()))??,
         () = context.ct.cancelled() => {
             tracing::info!(chat = %chat.chat(), "get_messages wait cancelled");
-            return Err(TgError::InvalidInput("cancelled".into()));
+            return Err(TgError::Upstream("the client cancelled the call".into()));
         }
     };
     let mut page = waited.page;
@@ -110,7 +122,7 @@ async fn report(
     let mut progress = ProgressNotificationParam::new(token, waited.as_secs_f64());
     progress.total = Some(wait.as_secs_f64());
     progress.message = Some("waiting for a newer message".into());
-    let _ = peer.notify_progress(progress).await;
+    let _ = tokio::time::timeout(PROGRESS_SEND, peer.notify_progress(progress)).await;
 }
 
 #[cfg(test)]

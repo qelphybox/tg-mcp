@@ -2481,12 +2481,13 @@ impl Telegram for FakeTelegram {
         }))
     }
 
-    /// Like `messages.getAllDrafts`: one `updateDraftMessage` per Draft,
-    /// with the Chats and users they are in.
+    /// The Grant's feed, as its Live client has one.
     fn watch_messages(&self) -> Result<Watch, TgError> {
         self.messages.watch()
     }
 
+    /// Like `messages.getAllDrafts`: one `updateDraftMessage` per Draft,
+    /// with the Chats and users they are in.
     async fn get_drafts(&self) -> Result<Drafts, TgError> {
         self.flood()?;
         let peers = self.peers();
@@ -3475,6 +3476,17 @@ impl FakeConnector {
     /// Every Account's history reads, and messages that reached it at run time.
     pub fn inbox(&self) -> Arc<FakeInbox> {
         self.telegram.inbox.clone()
+    }
+
+    /// How many get_messages calls wait now, over every Grant.
+    pub fn waiting(&self) -> usize {
+        self.telegram
+            .feeds
+            .lock()
+            .unwrap()
+            .values()
+            .map(MessageFeed::waiting)
+            .sum()
     }
 
     /// `message` reaches the Account in `chat`; with `push`, Telegram pushes

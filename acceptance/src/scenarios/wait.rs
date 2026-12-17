@@ -30,6 +30,7 @@ pub const SCENARIO: Scenario = Scenario {
 /// The wait asked for, in seconds.
 const WAIT_S: u64 = 20;
 
+/// [`wait`], then the Peer's message deleted.
 async fn wait_cleaning_up(run: &mut Run) -> Result<()> {
     let mut posted = None;
     let result = wait(run, &mut posted).await;
@@ -79,6 +80,7 @@ fn timed_out(page: &Value, after_id: i64, took: Duration) -> Result<()> {
     Ok(())
 }
 
+/// The two waits; `posted` is the Peer's message, for the clean-up.
 async fn wait(run: &mut Run, posted: &mut Option<i32>) -> Result<()> {
     let session = run.login(&[]).await?;
     let fixtures = Fixtures::resolve(&session, run.world.peer_account).await?;

@@ -93,6 +93,11 @@ impl MessageFeed {
         self.hints.subscribe()
     }
 
+    /// How many wait now.
+    pub fn waiting(&self) -> usize {
+        self.waiters.load(Ordering::SeqCst)
+    }
+
     /// A place among this Grant's waiters, subscribed from now on, or an
     /// error when [`MAX_WAITERS`] are already waiting.
     pub fn watch(&self) -> Result<Watch, TgError> {
@@ -181,8 +186,9 @@ pub const GONE: &str = "the connection to Telegram closed while waiting (the ser
 /// `watch` must be subscribed before the call, so nothing pushed between
 /// the first read and the first sleep is missed. Reads: one at once, one
 /// per matching hint, one every [`RECHECK_EVERY`] without one, and one at
-/// the deadline. `progress` is told the time waited at each recheck. An
-/// error from a read (a `FLOOD_WAIT` included) ends the wait as it is.
+/// the deadline. `progress` is told the time waited every
+/// [`RECHECK_EVERY`], however many hints came. An error from a read (a
+/// `FLOOD_WAIT` included) ends the wait as it is.
 pub async fn wait_newer<R, F, P, PF>(
     mut watch: Watch,
     chat: ChatId,
@@ -200,16 +206,20 @@ where
     let deadline = start + wait;
     let mut page = read().await?;
     let mut last_read = Instant::now();
+    let mut next_progress = start + RECHECK_EVERY;
     while !answered(&page) && last_read < deadline {
         let recheck = (last_read + RECHECK_EVERY).min(deadline);
         let wake = tokio::select! {
             () = tokio::time::sleep_until(recheck) => Wake::Tick,
             wake = watch.next_hint(chat) => wake,
         };
-        match wake {
-            Wake::Gone => return Err(TgError::Upstream(GONE.into())),
-            Wake::Tick if Instant::now() < deadline => progress(start.elapsed()).await,
-            Wake::Tick | Wake::Hint => {}
+        if let Wake::Gone = wake {
+            return Err(TgError::Upstream(GONE.into()));
+        }
+        let now = Instant::now();
+        if now >= next_progress && now < deadline {
+            progress(start.elapsed()).await;
+            next_progress += RECHECK_EVERY;
         }
         page = read().await?;
         last_read = Instant::now();
@@ -366,6 +376,35 @@ mod tests {
         // At once, at 10 s, at 20 s, at the deadline.
         assert_eq!(history.reads(), 4);
         assert_eq!(told, [Duration::from_secs(10), Duration::from_secs(20)]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn progress_comes_every_ten_seconds_however_many_hints_come() {
+        let (feed, history) = (MessageFeed::default(), History::default());
+        let pusher = {
+            let feed = feed.clone();
+            tokio::spawn(async move {
+                for _ in 0..8 {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                    feed.publish(Pushed::Gap);
+                }
+            })
+        };
+        let mut told = Vec::new();
+        wait_newer(
+            feed.watch().unwrap(),
+            CHAT,
+            Duration::from_secs(25),
+            || history.read(),
+            |at| {
+                told.push(at);
+                std::future::ready(())
+            },
+        )
+        .await
+        .unwrap();
+        pusher.await.unwrap();
+        assert_eq!(told, [Duration::from_secs(12), Duration::from_secs(21)]);
     }
 
     #[tokio::test(start_paused = true)]

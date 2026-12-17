@@ -2617,19 +2617,18 @@ fn message_hints(updates: &UpdatesLike) -> Vec<Pushed> {
             | tl::enums::Update::NewChannelMessage(tl::types::UpdateNewChannelMessage {
                 message,
                 ..
-            }) => match message {
-                tl::enums::Message::Message(m) => Some(Pushed::Message {
-                    chat: chat_id(&m.peer_id),
-                    id: m.id,
-                    outgoing: m.out,
-                }),
-                tl::enums::Message::Service(m) => Some(Pushed::Message {
-                    chat: chat_id(&m.peer_id),
-                    id: m.id,
-                    outgoing: m.out,
-                }),
-                tl::enums::Message::Empty(_) => None,
-            },
+            }) => {
+                let (peer, id, outgoing) = match message {
+                    tl::enums::Message::Message(m) => (&m.peer_id, m.id, m.out),
+                    tl::enums::Message::Service(m) => (&m.peer_id, m.id, m.out),
+                    tl::enums::Message::Empty(_) => return None,
+                };
+                Some(Pushed::Message {
+                    chat: chat_id(peer),
+                    id,
+                    outgoing,
+                })
+            }
             _ => None,
         })
         .collect()

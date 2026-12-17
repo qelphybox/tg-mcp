@@ -234,6 +234,12 @@ async fn cancelling_a_wait_stops_it() {
     // notifications/cancelled.
     let gave_up = tokio::time::timeout(Duration::from_millis(500), wait(&w.client, 20)).await;
     assert!(gave_up.is_err());
+    // The server hears of it and stops waiting.
+    let start = Instant::now();
+    while w.server.connector.waiting() > 0 {
+        assert!(start.elapsed() < Duration::from_secs(5), "still waiting");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     let reads = w.reads();
     // Four more waits fit: the cancelled one left.
     let calls = (0..4).map(|_| wait(&w.client, 1));
