@@ -1,5 +1,5 @@
-//! `s57`: acceptance §57, react and mark_read. Both act at once, only in the
-//! Send allow-list; a reaction is set, replaced and removed as Telegram holds
+//! `s57`: acceptance §57, react and mark_read. Both act at once, in any chat
+//! they can name (ADR-0010); a reaction is set, replaced and removed as Telegram holds
 //! it, odd emoji are refused before Telegram, a chat that restricts reactions
 //! refuses the others; mark_read moves the read marker as far as asked, in a
 //! whole chat or one forum Topic, and the Peer sees its messages read.
@@ -17,12 +17,12 @@ use super::util::{latest, messages_from, newest_in_topic, refused, stops_everyth
 use crate::{
     fixtures::{Fixtures, G_REACTION},
     run::{McpSession, Run, Scenario},
-    world::{OutboxRead, PeerPlace, Who},
+    world::{OutboxRead, PeerPlace},
 };
 
 pub const SCENARIO: Scenario = Scenario {
     id: "s57",
-    title: "react and mark_read: at once, only in the Send allow-list, as Telegram holds them",
+    title: "react and mark_read: at once, in any chat, as Telegram holds them",
     run: |run| Box::pin(s57_cleaning_up(run)),
 };
 
@@ -65,9 +65,7 @@ async fn s57(run: &mut Run, undo: &mut Undo) -> Result<()> {
         fixtures.g.clone(),
     );
     undo.g = g.clone();
-    let session = run
-        .login_sending(Who::TestAccount, &["send"], &[&a, &forum, &g])
-        .await?;
+    let session = run.login(&["write"]).await?;
 
     // 2. A reaction on a message from the Peer, as Telegram holds it.
     post(run, undo, PeerPlace::A, "§57 react to me").await?;
@@ -200,34 +198,16 @@ async fn s57(run: &mut Run, undo: &mut Undo) -> Result<()> {
         "removing in G answered {removed}"
     );
 
-    // 7. Outside the Send allow-list.
+    // 7. Any chat it can name: B was chosen nowhere, and is marked read.
+    // (Its newest message may be a service one, which takes no reaction:
+    // s56 already sends into B.)
     let b = fixtures.b.clone();
-    let in_b = *latest(&session, &b, 1)
-        .await?
-        .first()
-        .context("B has no message")?;
-    let b_read = run.world.driver.read_state(&b, None).await?;
-    refused(
-        "react in B",
-        react_try(&session, &b, in_b, json!("👍")).await?,
-        "is not one of the chats this connection may send to",
-    )?;
-    refused(
-        "mark_read B",
-        session
-            .try_call("mark_read", json!({ "chat_id": b }))
-            .await?,
-        "is not one of the chats this connection may send to",
-    )?;
+    let marked = session.call("mark_read", json!({ "chat_id": b })).await?;
     ensure!(
-        mine(run, &b, in_b).await?.is_none(),
-        "the refused reaction reached B"
+        marked == json!({ "chat_id": b }),
+        "mark_read B answered {marked}"
     );
-    ensure!(
-        run.world.driver.read_state(&b, None).await? == b_read,
-        "the refused mark_read moved B's read marker"
-    );
-    run.passed("B, outside the Send allow-list: react and mark_read refused, B unchanged");
+    run.passed("B, a group with the Peer chosen nowhere: mark_read answers (no list of ours)");
 
     // 8. mark_read moves A's read marker as far as asked.
     const WORDS: [&str; 3] = ["§57 one", "§57 two", "§57 three"];
@@ -505,12 +485,12 @@ async fn clean_up(run: &mut Run, undo: &Undo) -> Vec<String> {
             notes.push(format!("deleting the Peer's messages: {e:#}"));
         }
     }
-    // A's reactions go with the Peer's messages; G's messages are the
-    // fixture's own, so a reaction left there is reported.
-    for (chat, id) in undo.reacted.iter().filter(|(c, _)| *c == undo.g) {
+    // A's reactions go with the Peer's messages; G's and B's messages are
+    // the fixtures' own, so a reaction left there is reported.
+    for (chat, id) in undo.reacted.iter().filter(|(c, _)| !c.starts_with("user:")) {
         if !matches!(run.world.driver.my_reaction(chat, *id).await, Ok(None)) {
             notes.push(format!(
-                "message {id} in G may still carry a reaction of the Test account"
+                "message {id} in {chat} may still carry a reaction of the Test account"
             ));
         }
     }

@@ -39,6 +39,14 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("opening the database at {}", config.db_path.display()))?;
     tracing::info!(db = %config.db_path.display(), "database ready");
     let vault = Arc::new(Vault::new(pool.clone(), TokenTtl::default()));
+    // ADR-0010: the Send allow-lists of earlier Grants are read by nothing.
+    let erased = vault
+        .forget_send_allow_lists()
+        .await
+        .context("erasing old send allow-lists")?;
+    if erased > 0 {
+        tracing::info!(grants = erased, "send allow-lists of earlier grants erased");
+    }
     tokio::spawn(purge_expired_tokens(vault.clone()));
     tokio::spawn(drop_consumed_keys(vault.clone()));
 

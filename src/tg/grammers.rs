@@ -887,10 +887,6 @@ impl Telegram for LiveClient {
         .await
     }
 
-    async fn existing_dialogs(&self, chats: Vec<ChatRef>) -> Result<Vec<ChatId>, TgError> {
-        find::existing_dialogs(chats, |peers| self.peer_dialogs(peers)).await
-    }
-
     async fn media_file(&self, id: ChatRef, message_id: i32) -> Result<MediaFile, TgError> {
         let peer = self.resolve(id).await?;
         download::locate(id, message_id, |request| {
@@ -3084,17 +3080,6 @@ impl Connector for GrammersConnector {
         Ok(live)
     }
 
-    /// Not pooled: it lives as long as the Login flow holds it. Its calls go
-    /// through the Account's limiter, like every Live client's.
-    async fn connect_for_consent(
-        &self,
-        logged_in: &LoggedIn,
-    ) -> Result<Arc<dyn Telegram>, TgError> {
-        let store = SessionStore::from_snapshot(&logged_in.telegram_session)?;
-        let live = self.open_session(logged_in.account.id, store, None).await?;
-        Ok(Arc::new(live))
-    }
-
     async fn log_out(&self, grant: OpenedGrant) -> Result<(), TgError> {
         // A pooled Live client may hold a newer session than the sealed one (e.g.
         // after a DC migration); log out with that one.
@@ -5234,31 +5219,6 @@ mod resolve_tests {
                 bots: false,
                 q: "acc".into(),
                 limit: find::TELEGRAM_LIMIT,
-            }
-            .to_bytes()]
-        );
-    }
-
-    #[tokio::test]
-    async fn existing_dialogs_asks_get_peer_dialogs_once_for_every_chat() {
-        let (live, _dir) = cold_client().await;
-        let channel = ChatRef::new(ChatId::Channel(5), Some(7));
-        let group = ChatRef::from(ChatId::Chat(6));
-        assert!(
-            live.existing_dialogs(vec![channel, group]).await.is_err(),
-            "offline"
-        );
-        assert_eq!(
-            sent(&live),
-            [tl::functions::messages::GetPeerDialogs {
-                peers: [channel, group]
-                    .into_iter()
-                    .map(|id| {
-                        tl::enums::InputDialogPeer::Peer(tl::types::InputDialogPeer {
-                            peer: direct_input_peer(id).unwrap(),
-                        })
-                    })
-                    .collect(),
             }
             .to_bytes()]
         );

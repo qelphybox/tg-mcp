@@ -1,8 +1,6 @@
 //! tg-mcp: a remote MCP server for a personal Telegram account: reading, and
-//! the writes a Grant's Scopes allow (Drafts, and sends into its Send
-//! allow-list).
+//! writing when a Grant has the `write` Scope (ADR-0010).
 
-pub mod allow_list;
 pub mod auth;
 pub mod config;
 pub mod db;

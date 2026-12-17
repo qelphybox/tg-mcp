@@ -1,8 +1,8 @@
-//! The `send` Scope's tools through `/mcp` with rmcp's own client, on the
-//! fake Telegram: send_message (#46) sends at once (ADR-0008), never the same
-//! text twice within a minute, with save_draft's text and forum rules; react
-//! and mark_read (#47) a standard emoji only, a Topic only in a forum. All
-//! only into the Send allow-list.
+//! The sending tools of the `write` Scope through `/mcp` with rmcp's own
+//! client, on the fake Telegram: send_message (#46) sends at once (ADR-0008),
+//! never the same text twice within a minute, with save_draft's text and forum
+//! rules; react and mark_read (#47) a standard emoji only, a Topic only in a
+//! forum. In any Chat a tool can name (ADR-0010).
 
 use std::{net::SocketAddr, sync::Arc};
 
@@ -22,11 +22,10 @@ use serde_json::{Value, json};
 
 use super::TgMcp;
 use crate::{
-    allow_list::SendAllowList,
     auth::Caller,
     limits::WriteLimit,
     links::MediaLinks,
-    scope::{Scope, Scopes},
+    scope::Scopes,
     sessions::{TokenTtl, Vault},
     tg::{
         Account, Connector, FakeConnector, TgError,
@@ -38,16 +37,15 @@ use crate::{
 };
 
 const ME: i64 = 42;
-/// In the Send allow-list, with messages 5 and 6.
+/// With messages 5 and 6.
 const ALICE: ChatId = ChatId::User(101);
-/// One of the Account's chats, not in the Send allow-list.
+/// With message 7.
 const BOB: ChatId = ChatId::User(102);
-/// A forum in the Send allow-list: General (1) with message 5, Releases (10)
-/// with messages 10 and 12.
+/// A forum: General (1) with message 5, Releases (10) with messages 10 and 12.
 const FORUM: ChatId = ChatId::Channel(505);
-/// A channel in the Send allow-list whose admins allow only 👍.
+/// A channel whose admins allow only 👍.
 const STRICT: ChatId = ChatId::Channel(506);
-/// A group in the Send allow-list with reactions off.
+/// A group with reactions off.
 const QUIET: ChatId = ChatId::Chat(507);
 
 fn raw(id: i32, topic: Option<i32>) -> RawHistoryMessage {
@@ -114,8 +112,7 @@ fn data() -> FakeData {
 
 type Client = RunningService<RoleClient, ClientConfig>;
 
-/// `/mcp` for one Grant with `scopes`, its Send allow-list Alice and the
-/// forum, the strict channel and the quiet group (when it has `send`).
+/// `/mcp` for one Grant with `scopes`.
 struct Server {
     client: Client,
     connector: FakeConnector,
@@ -134,14 +131,10 @@ async fn server(scopes: Scopes) -> Server {
         .unwrap();
     let grant = vault.open(issued.access.expose()).await.unwrap();
     let connector = FakeConnector::default();
-    let send_allow_list = scopes
-        .contains(Scope::Send)
-        .then(|| Arc::new(SendAllowList::new([ALICE, FORUM, STRICT, QUIET]).unwrap()));
     let caller = Caller {
         grant_id: grant.grant_id.clone(),
         account_id: grant.account_id,
-        scopes: grant.scopes,
-        send_allow_list,
+        scopes,
         telegram: connector.connect(grant).await.unwrap(),
     };
 
@@ -185,7 +178,7 @@ async fn server(scopes: Scopes) -> Server {
 }
 
 async fn sending() -> Server {
-    server([Scope::Send].into_iter().collect()).await
+    server(Scopes::READ_WRITE).await
 }
 
 /// `tool` with `arguments`: its structured result, or the error's code and
@@ -264,7 +257,7 @@ fn refused(result: Result<Value, (i32, String)>) -> String {
 }
 
 #[tokio::test]
-async fn a_message_is_sent_at_once_and_only_into_the_allow_list() {
+async fn a_message_is_sent_at_once_to_any_chat_it_can_name() {
     let server = sending().await;
     let sent = send_text(&server, ALICE, "**hi** Alice").await.unwrap();
     assert_eq!(sent["status"], "sent", "{sent}");
@@ -280,12 +273,12 @@ async fn a_message_is_sent_at_once_and_only_into_the_allow_list() {
     assert_eq!(messages[0].text.text, "hi Alice");
     assert_eq!(messages[0].text.entities.len(), 1, "the bold");
 
-    let msg = invalid_params(send_text(&server, BOB, "hi Bob").await);
-    assert!(
-        msg.contains("user:102 is not one of the chats this connection may send to"),
-        "{msg}"
-    );
-    assert_eq!(server.connector.sent().of(ME).len(), 1);
+    // Any chat it can name: no list of ours.
+    let sent = send_text(&server, BOB, "hi Bob").await.unwrap();
+    assert_eq!(sent["status"], "sent", "{sent}");
+    let messages = server.connector.sent().of(ME);
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1].chat, BOB);
 }
 
 #[tokio::test]
@@ -637,35 +630,33 @@ async fn in_a_forum_only_the_topic_is_marked_read() {
 }
 
 #[tokio::test]
-async fn a_chat_outside_the_send_allow_list_is_refused_before_telegram() {
+async fn any_chat_it_can_name_takes_a_reaction_and_a_read_mark() {
     let server = sending().await;
-    let msg = invalid_params(react(&server, BOB, 7, Some("👍")).await);
-    assert!(
-        msg.contains("user:102 is not one of the chats this connection may send to"),
-        "{msg}"
-    );
-    let msg = invalid_params(mark_read(&server, BOB, json!({})).await);
-    assert!(msg.contains("Send allow-list"), "{msg}");
-    assert_eq!(server.connector.reactions().calls(ME), 0);
-    assert!(server.connector.reads().of(ME).is_empty());
+    let reacted = react(&server, BOB, 7, Some("👍")).await.unwrap();
+    assert_eq!(reacted["status"], "set", "{reacted}");
+    mark_read(&server, BOB, json!({})).await.unwrap();
+    assert_eq!(server.connector.reactions().calls(ME), 1);
+    assert_eq!(server.connector.reads().of(ME).len(), 1);
 }
 
 #[tokio::test]
-async fn without_send_neither_is_listed_nor_callable() {
-    let server = server([Scope::Draft].into_iter().collect()).await;
-    let tools = server.client.list_all_tools().await.unwrap();
-    assert!(tools.iter().any(|t| t.name == "save_draft"));
-    assert!(
-        !tools
-            .iter()
-            .any(|t| t.name == "react" || t.name == "mark_read")
-    );
-    let msg = invalid_params(react(&server, ALICE, 5, Some("👍")).await);
-    assert!(msg.contains("react needs the `send` Scope"), "{msg}");
-    let msg = invalid_params(mark_read(&server, ALICE, json!({})).await);
-    assert!(msg.contains("mark_read needs the `send` Scope"), "{msg}");
-    assert_eq!(server.connector.reactions().calls(ME), 0);
-    assert!(server.connector.reads().of(ME).is_empty());
+async fn without_write_neither_is_listed_nor_callable() {
+    for scopes in [Scopes::READ_ONLY, Scopes::from_stored("read draft send")] {
+        let server = server(scopes).await;
+        let tools = server.client.list_all_tools().await.unwrap();
+        assert!(tools.iter().any(|t| t.name == "get_drafts"));
+        assert!(
+            !tools
+                .iter()
+                .any(|t| t.name == "react" || t.name == "mark_read" || t.name == "save_draft")
+        );
+        let msg = invalid_params(react(&server, ALICE, 5, Some("👍")).await);
+        assert!(msg.contains("react needs the `write` Scope"), "{msg}");
+        let msg = invalid_params(mark_read(&server, ALICE, json!({})).await);
+        assert!(msg.contains("mark_read needs the `write` Scope"), "{msg}");
+        assert_eq!(server.connector.reactions().calls(ME), 0);
+        assert!(server.connector.reads().of(ME).is_empty());
+    }
 }
 
 #[tokio::test]

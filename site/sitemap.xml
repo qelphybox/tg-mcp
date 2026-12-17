@@ -39,4 +39,18 @@
     <xhtml:link rel="alternate" hreflang="ru" href="https://tgmcp.dev/ru/blog/tg-mcp-0-3-0/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://tgmcp.dev/blog/tg-mcp-0-3-0/"/>
   </url>
+  <url>
+    <loc>https://tgmcp.dev/blog/tg-mcp-0-4-0/</loc>
+    <lastmod>2026-12-17</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://tgmcp.dev/blog/tg-mcp-0-4-0/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://tgmcp.dev/ru/blog/tg-mcp-0-4-0/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://tgmcp.dev/blog/tg-mcp-0-4-0/"/>
+  </url>
+  <url>
+    <loc>https://tgmcp.dev/ru/blog/tg-mcp-0-4-0/</loc>
+    <lastmod>2026-12-17</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://tgmcp.dev/blog/tg-mcp-0-4-0/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://tgmcp.dev/ru/blog/tg-mcp-0-4-0/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://tgmcp.dev/blog/tg-mcp-0-4-0/"/>
+  </url>
 </urlset>

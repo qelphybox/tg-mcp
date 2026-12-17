@@ -48,7 +48,7 @@ const WRITES: Scenario = Scenario {
     title: "writes a Draft",
     run: |run| {
         Box::pin(async move {
-            let session = run.login(&["draft"]).await?;
+            let session = run.login(&["write"]).await?;
             session
                 .call(
                     "save_draft",
@@ -94,7 +94,7 @@ async fn the_test_account_writes_once_the_interlock_passed() {
 #[tokio::test]
 async fn the_consent_form_is_read_from_the_servers_page() {
     let world = FakeWorld::start().await.unwrap();
-    let mut flow = LoginFlow::start(&world.world, &["draft"]).await.unwrap();
+    let mut flow = LoginFlow::start(&world.world, &["write"]).await.unwrap();
     flow.wait_logged_in(&world.world, Who::TestAccount)
         .await
         .unwrap();
@@ -102,23 +102,14 @@ async fn the_consent_form_is_read_from_the_servers_page() {
     let consent = Form::find(&html, &format!("{}/consent", flow.login_path)).unwrap();
     assert_eq!(consent.method, "post");
     let boxes = consent.checkboxes("scope");
-    assert!(
-        boxes.contains(&("draft".to_string(), true)),
-        "draft was asked for, so it opens ticked: {boxes:?}"
-    );
-    assert!(
-        boxes.contains(&("send".to_string(), false)),
-        "send never opens ticked: {boxes:?}"
-    );
-    let chats = consent
-        .controls
-        .iter()
-        .find(|c| c.formaction.is_some())
-        .and_then(|c| c.formaction.clone());
     assert_eq!(
-        chats,
-        Some(format!("{}/consent/chats", flow.login_path)),
-        "the Send allow-list pickers post to their own action"
+        boxes,
+        [("write".to_string(), false)],
+        "one switch, off though write was asked for"
+    );
+    assert!(
+        consent.controls.iter().all(|c| c.formaction.is_none()),
+        "no chat picker posts to its own action"
     );
     // Unticking what was asked for grants read only.
     let code = flow.allow(&html, &[]).await.unwrap();
@@ -230,7 +221,7 @@ const MARKS: Scenario = Scenario {
     title: "marks what it writes",
     run: |run| {
         Box::pin(async move {
-            let session = run.login(&["draft"]).await?;
+            let session = run.login(&["write"]).await?;
             let mine = run.mark("hello");
             anyhow::ensure!(mine.starts_with("hello [tgmcp-accept "), "{mine}");
             let chat = format!("user:{TEST_ACCOUNT}");
@@ -310,7 +301,7 @@ const LOG_LEAK: Scenario = Scenario {
     title: "a run text in the log",
     run: |run| {
         Box::pin(async move {
-            run.login(&["draft"]).await?;
+            run.login(&["write"]).await?;
             let text = run.mark("a secret line nobody should log");
             if let Some(observed) = &run.world.observed {
                 observed

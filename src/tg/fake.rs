@@ -2204,12 +2204,6 @@ impl Telegram for FakeTelegram {
         Ok(page)
     }
 
-    /// The same `messages.getPeerDialogs` call as the Live client, answered
-    /// by [`Self::peer_dialogs`].
-    async fn existing_dialogs(&self, chats: Vec<ChatRef>) -> Result<Vec<ChatId>, TgError> {
-        find::existing_dialogs(chats, |peers| std::future::ready(self.peer_dialogs(&peers))).await
-    }
-
     /// The same `contacts.search` call as the Live client, answered by
     /// [`contacts_search`].
     async fn find_chats(&self, query: &str, limit: usize) -> Result<FoundChats, TgError> {
@@ -2697,8 +2691,9 @@ impl FakeTelegram {
         }
     }
 
-    /// The fake knows a Chat if it lists it, has history for it or it is a
-    /// contact.
+    /// The fake knows a Chat if it lists it, has history for it, it is a
+    /// contact, or a member of one of its groups (a user the Account may have
+    /// no dialog with, as get_members names them).
     fn knows(&self, chat: ChatId) -> bool {
         self.data.messages.contains_key(&chat)
             || self
@@ -2707,6 +2702,12 @@ impl FakeTelegram {
                 .iter()
                 .chain(&self.data.contacts)
                 .any(|c| c.id.parse::<ChatRef>().is_ok_and(|id| id.chat() == chat))
+            || self.data.members.values().any(|group| {
+                group
+                    .members
+                    .iter()
+                    .any(|member| ChatId::User(member.id) == chat)
+            })
     }
 
     /// One `messages.getDialogs` as Telegram answers it, `chats` being in
@@ -3332,8 +3333,6 @@ struct FakeTelegramSide {
     folder_caches: Mutex<std::collections::HashMap<String, Arc<FolderCache>>>,
     /// The folder requests answered, for every Grant, in order.
     folder_rpcs: Arc<Mutex<Vec<FolderRpc>>>,
-    /// How many Consent screens connected (see [`Connector::connect_for_consent`]).
-    consent_clients: std::sync::atomic::AtomicUsize,
 }
 
 impl FakeConnector {
@@ -3401,13 +3400,6 @@ impl FakeConnector {
     /// What every Account marked read, for all of its Grants.
     pub fn reads(&self) -> Arc<FakeReads> {
         self.telegram.reads.clone()
-    }
-
-    /// How many Live clients the Consent screen opened, for sessions without a Grant.
-    pub fn consent_clients(&self) -> usize {
-        self.telegram
-            .consent_clients
-            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// The folder requests Telegram answered since the last call, in order.
@@ -3502,41 +3494,6 @@ impl Connector for FakeConnector {
             data,
             known,
             folder_cache,
-            folder_rpcs: self.telegram.folder_rpcs.clone(),
-            files: self.telegram.files.clone(),
-            transcriber: self.telegram.transcriber.clone(),
-            drafts: self.telegram.drafts.clone(),
-            sent: self.telegram.sent.clone(),
-            reactions: self.telegram.reactions.clone(),
-            reads: self.telegram.reads.clone(),
-        }))
-    }
-
-    /// A fresh peer cache and folder cache: nothing is shared with the
-    /// Grant's Live client to come.
-    async fn connect_for_consent(
-        &self,
-        logged_in: &LoggedIn,
-    ) -> Result<Arc<dyn Telegram>, TgError> {
-        let data: FakeData = serde_json::from_slice(&logged_in.telegram_session)
-            .map_err(|e| TgError::BadSession(e.to_string()))?;
-        self.reachable()?;
-        if self
-            .telegram
-            .dead
-            .lock()
-            .unwrap()
-            .contains(&data.account.id)
-        {
-            return Err(TgError::BadSession("fake session was ended".into()));
-        }
-        self.telegram
-            .consent_clients
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(Arc::new(FakeTelegram {
-            data,
-            known: Arc::default(),
-            folder_cache: Arc::default(),
             folder_rpcs: self.telegram.folder_rpcs.clone(),
             files: self.telegram.files.clone(),
             transcriber: self.telegram.transcriber.clone(),

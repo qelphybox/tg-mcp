@@ -46,3 +46,5 @@ strong{color:#F1ECF7}
 .posts time{color:#8C809E;font-size:14.5px}
 .end{margin-top:48px;padding-top:20px;border-top:1px solid rgba(241,236,247,.1);display:flex;flex-wrap:wrap;gap:0 24px;font-size:15px}
 .end a{display:inline-block;padding:8px 0}
+.fine{margin:40px 0 0;font-size:13.5px;color:#B4A9C4}
+.end+.fine{margin-top:16px}

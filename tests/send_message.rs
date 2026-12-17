@@ -1,6 +1,7 @@
-//! send_message through the whole server (#46, ADR-0008): a Grant whose
-//! Consent ticked `send` sends into its Send allow-list at once; the same text
-//! isn't sent twice within a minute, whichever MCP session asks; there is no
+//! send_message through the whole server (#46, ADR-0008, ADR-0010): a Grant
+//! whose Consent turned writing on sends at once to any Chat a tool can name,
+//! a group member it has no dialog with included; the same text isn't sent
+//! twice within a minute, whichever MCP session asks; there is no
 //! confirmation page any more; and the logs carry ids, never the text or a
 //! Token.
 
@@ -17,19 +18,24 @@ use rmcp::{RoleClient, model::CallToolRequestParams, service::RunningService};
 use serde_json::{Value, json};
 use tg_mcp::tg::{
     chats::{ChatId, ChatKind, ChatSummary},
-    fake::{FIRST_SENT_ID, FakeData, fake_issued_id},
+    fake::{FIRST_SENT_ID, FakeData, FakeMember, FakeMembers, fake_issued_id},
+    members::Role,
 };
 
 const ME: i64 = 42;
 const ALICE: ChatId = ChatId::User(101);
-/// One of the Account's chats, never in the Send allow-list.
+/// One of the Account's chats too.
 const BOB: ChatId = ChatId::User(102);
+/// A group of the Account's.
+const CLUB: ChatId = ChatId::Chat(300);
+/// A member of the club the Account has no dialog with.
+const CAROL: ChatId = ChatId::User(103);
 
 fn data() -> FakeData {
-    let chat = |id: ChatId, title: &str| ChatSummary {
+    let chat = |id: ChatId, title: &str, kind| ChatSummary {
         id: id.to_string(),
         title: title.into(),
-        kind: ChatKind::Private,
+        kind,
         username: None,
         is_self: false,
         unread_count: 0,
@@ -38,33 +44,38 @@ fn data() -> FakeData {
         marked_unread: false,
         last_message: None,
     };
-    FakeData::new(account(ME, "Me")).with_chats(vec![chat(ALICE, "Alice"), chat(BOB, "Bob")])
+    FakeData::new(account(ME, "Me"))
+        .with_chats(vec![
+            chat(ALICE, "Alice", ChatKind::Private),
+            chat(BOB, "Bob", ChatKind::Private),
+            chat(CLUB, "Club", ChatKind::Group),
+        ])
+        .with_members(
+            CLUB,
+            FakeMembers {
+                members: vec![FakeMember {
+                    id: 103,
+                    name: "Carol".into(),
+                    username: None,
+                    bot: false,
+                    role: Role::Member,
+                }],
+                ..FakeMembers::default()
+            },
+        )
 }
 
-/// A Grant with `send` to Alice, through Consent: its access Token. Consent
-/// sets no cookie besides the login's.
+/// A Grant with `write`, through Consent: its access Token. Consent sets no
+/// cookie besides the login's.
 async fn grant(server: &TestServer) -> String {
     let client_id = server.register().await;
     let pkce = pkce();
     let (login_path, login_cookie) = server.start_authorize(&client_id, &pkce, "xyz").await;
     let consent_path = server.wait_logged_in(&login_path, &login_cookie).await;
-    let loaded = server
-        .post_form(
-            &format!("{consent_path}/chats"),
-            &[("scope", "send")],
-            Some(&login_cookie),
-        )
-        .await;
-    assert_eq!(loaded.status(), StatusCode::OK);
-    let alice = fake_issued_id(ALICE);
     let res = server
         .post_form(
             &consent_path,
-            &[
-                ("scope", "send"),
-                ("chat", alice.as_str()),
-                ("decision", "allow"),
-            ],
+            &[("scope", "write"), ("decision", "allow")],
             Some(&login_cookie),
         )
         .await;
@@ -76,7 +87,7 @@ async fn grant(server: &TestServer) -> String {
     let code = query(&location(&res), "code").expect("code in redirect");
     let (status, tokens) = json(server.exchange(&client_id, &code, &pkce.verifier).await).await;
     assert_eq!(status, StatusCode::OK, "{tokens}");
-    assert_eq!(tokens["scope"], "read send");
+    assert_eq!(tokens["scope"], "read write");
     tokens["access_token"].as_str().unwrap().to_string()
 }
 
@@ -95,7 +106,7 @@ async fn send(client: &Client, chat: ChatId, text: &str) -> Result<Value, String
 }
 
 #[tokio::test]
-async fn it_sends_at_once_once_only_into_the_allow_list_and_logs_ids_only() {
+async fn it_sends_at_once_once_only_anywhere_it_can_name_and_logs_ids_only() {
     let logs = captured_logs();
     let server = start_with(vec![data()]).await;
     let token = grant(&server).await;
@@ -113,13 +124,15 @@ async fn it_sends_at_once_once_only_into_the_allow_list_and_logs_ids_only() {
         err.contains(&format!("already sent: message {FIRST_SENT_ID}")),
         "{err}"
     );
-    let err = send(&client, BOB, "to Bob needle-7c1f9a")
+    // Any chat of the Account, and a group member without a dialog: no rule
+    // of ours about which (ADR-0010).
+    send(&client, BOB, "to Bob needle-7c1f9a").await.unwrap();
+    send(&client, CAROL, "to Carol needle-7c1f9a")
         .await
-        .unwrap_err();
-    assert!(err.contains("Send allow-list"), "{err}");
+        .unwrap();
     let messages = server.connector.sent().of(ME);
-    assert_eq!(messages.len(), 1, "sent once, and only to Alice");
-    assert_eq!(messages[0].chat, ALICE);
+    let to: Vec<ChatId> = messages.iter().map(|m| m.chat).collect();
+    assert_eq!(to, [ALICE, BOB, CAROL], "each once");
     assert_eq!(messages[0].text.text, "At once e2e needle-7c1f9a");
 
     let logs = String::from_utf8_lossy(&logs.lock().unwrap()).into_owned();
