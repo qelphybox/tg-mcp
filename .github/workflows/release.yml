@@ -2,7 +2,9 @@ name: Release
 
 # Push a tag like v0.1.0 to publish ghcr.io/qelphybox/tg-mcp:{0.1.0,0.1,latest}
 # (one build, one digest) for linux/amd64 and linux/arm64, and create a GitHub
-# Release with generated notes. GHCR is the image's only home (#131); the push
+# Release with generated notes. The same release also publishes the opt-in
+# speech-to-text variant ghcr.io/qelphybox/tg-mcp:{0.1.0,0.1,latest}-stt (#59,
+# ADR-0006): built with the `stt` feature, no model inside. GHCR is the image's only home (#131); the push
 # uses the job's own GITHUB_TOKEN. Production deploys are separate (push to
 # main: publish.yml, deploy.yml).
 
@@ -97,11 +99,47 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      # The -stt variant (#59, ADR-0006): the same Dockerfile with the `stt`
+      # feature; the model is not in the image (TG_MCP_STT_MODEL, docs/stt.md).
+      - id: meta-stt
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: |
+            latest=false
+            suffix=-stt,onlatest=true
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+          labels: |
+            org.opencontainers.image.title=tg-mcp (stt)
+            org.opencontainers.image.description=${{ env.DESCRIPTION }} With opt-in server-side speech-to-text (whisper.cpp).
+            org.opencontainers.image.licenses=MIT
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta-stt.outputs.tags }}
+          labels: ${{ steps.meta-stt.outputs.labels }}
+          secrets: |
+            tg_builtin_api_id=${{ secrets.TG_MCP_BUILTIN_API_ID }}
+            tg_builtin_api_hash=${{ secrets.TG_MCP_BUILTIN_API_HASH }}
+          build-args: |
+            TG_MCP_BUILTIN_APP=required
+            CARGO_FEATURES=stt
+          no-cache-filters: build
+          cache-from: type=gha,scope=stt
+          cache-to: type=gha,mode=max,scope=stt
+
       - uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
           body: |
             Image: `${{ env.IMAGE }}:${{ steps.meta.outputs.version }}` for linux/amd64 and linux/arm64, the same digest as this release's `X.Y` tag and `latest`.
+            With opt-in server-side speech-to-text: `${{ env.IMAGE }}:${{ steps.meta.outputs.version }}-stt` (bring your own model: docs/stt.md).
             Self-hosting: see the README. What changed: see CHANGELOG.md.
 
   latest:
@@ -150,3 +188,17 @@ jobs:
             test "$got" = "$DIGEST" || { echo "::error::$IMAGE:$t is $got, expected $DIGEST" >&2; exit 1; }
           done
           docker buildx imagetools inspect "$IMAGE:latest" | grep Platform | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The -stt variant of the same release, when it was published (#59).
+      - name: latest-stt and X.Y-stt → ${{ inputs.version }}-stt
+        env:
+          MINOR: ${{ steps.source.outputs.minor }}
+        run: |
+          digest="$(docker buildx imagetools inspect "$IMAGE:$VERSION-stt" --format '{{json .Manifest.Digest}}' | tr -d '"')" || {
+            echo "no $IMAGE:$VERSION-stt: nothing to point" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
+          docker buildx imagetools create -t "$IMAGE:latest-stt" -t "$IMAGE:$MINOR-stt" "$IMAGE@$digest"
+          for t in "$VERSION-stt" "$MINOR-stt" latest-stt; do
+            got="$(docker buildx imagetools inspect "$IMAGE:$t" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+            echo "$IMAGE:$t = $got" | tee -a "$GITHUB_STEP_SUMMARY"
+            test "$got" = "$digest" || { echo "::error::$IMAGE:$t is $got, expected $digest" >&2; exit 1; }
+          done

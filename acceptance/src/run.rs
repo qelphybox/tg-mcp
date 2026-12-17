@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use reqwest::header;
 use rmcp::{
     RoleClient, ServiceExt,
-    model::{CallToolRequestParams, ClientConfig},
+    model::{CallToolRequestParams, ClientConfig, GetPromptRequestParams},
     service::RunningService,
     transport::{
         StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
@@ -312,6 +312,11 @@ impl Run {
             .collect()
     }
 
+    /// How many characters [`Run::mark`] adds to a text.
+    pub fn mark_overhead(&self) -> usize {
+        marker(&self.run_id).chars().count() + 1
+    }
+
     /// Records a step the scenario proved.
     pub fn passed(&mut self, step: impl Into<String>) {
         self.steps.push(step.into());
@@ -347,6 +352,13 @@ impl Run {
         send_to: &[&str],
     ) -> Result<McpSession> {
         let grant = login::login_sending(&self.world, who, scopes, send_to).await?;
+        self.open_session(who, grant).await
+    }
+
+    /// Takes `grant` (of `who`, from a Login flow the scenario drove itself)
+    /// into the run: revoked when the scenario ends, its MCP session opened
+    /// and its `whoami` checked before anything else.
+    pub async fn open_session(&mut self, who: Who, grant: Grant) -> Result<McpSession> {
         self.grants.push(grant.clone());
         let by = match who {
             Who::TestAccount => "the Driver",
@@ -454,31 +466,94 @@ impl McpSession {
         tool: &str,
         arguments: Value,
     ) -> Result<std::result::Result<Value, String>> {
+        Ok(self.call_with_texts(tool, arguments).await?.map(
+            |(structured, texts)| match structured {
+                Value::Null => Value::String(texts.join("\n")),
+                structured => structured,
+            },
+        ))
+    }
+
+    /// `tool`'s structured result and its text blocks, in order; an error
+    /// answer is `Err(message)`, as with [`McpSession::try_call`].
+    pub async fn call_with_texts(
+        &self,
+        tool: &str,
+        arguments: Value,
+    ) -> Result<std::result::Result<(Value, Vec<String>), String>> {
         let Value::Object(arguments) = arguments else {
             anyhow::bail!("{tool}: arguments must be an object");
         };
-        let result = self
+        let result = match self
             .client
             .call_tool(CallToolRequestParams::new(tool.to_string()).with_arguments(arguments))
-            .await;
-        let result = match result {
+            .await
+        {
             Ok(result) => result,
             Err(rmcp::ServiceError::McpError(e)) => return Ok(Err(e.message.to_string())),
             Err(e) => return Err(anyhow::Error::new(e).context(tool.to_string())),
         };
-        let text = result
+        let texts: Vec<String> = result
             .content
             .iter()
             .filter_map(|c| c.as_text().map(|t| t.text.clone()))
-            .collect::<Vec<_>>()
-            .join("\n");
+            .collect();
         if result.is_error == Some(true) {
-            return Ok(Err(text));
+            return Ok(Err(texts.join("\n")));
         }
-        Ok(Ok(result
-            .structured_content
-            .clone()
-            .unwrap_or(Value::String(text))))
+        Ok(Ok((
+            result.structured_content.clone().unwrap_or(Value::Null),
+            texts,
+        )))
+    }
+
+    /// The server's `initialize` answer (`serverInfo`, `instructions`…), as JSON.
+    pub fn initialize_result(&self) -> Result<Value> {
+        let info = self
+            .client
+            .peer_info()
+            .context("the server sent no initialize result")?;
+        Ok(serde_json::to_value(&*info)?)
+    }
+
+    /// The tools this Grant lists, as `tools/list` gives them (JSON).
+    pub async fn tool_list(&self) -> Result<Vec<Value>> {
+        self.client
+            .list_all_tools()
+            .await
+            .context("tools/list")?
+            .iter()
+            .map(|t| Ok(serde_json::to_value(t)?))
+            .collect()
+    }
+
+    /// The prompts the server lists, as `prompts/list` gives them (JSON).
+    pub async fn prompts(&self) -> Result<Vec<Value>> {
+        self.client
+            .list_all_prompts()
+            .await
+            .context("prompts/list")?
+            .iter()
+            .map(|p| Ok(serde_json::to_value(p)?))
+            .collect()
+    }
+
+    /// `prompts/get`: the rendered prompt as JSON, or the error the server
+    /// answered.
+    pub async fn prompt(
+        &self,
+        name: &str,
+        arguments: Value,
+    ) -> Result<std::result::Result<Value, String>> {
+        let mut params = GetPromptRequestParams::new(name);
+        if let Value::Object(args) = arguments {
+            params.arguments = Some(args);
+        }
+        match self.client.get_prompt(params).await {
+            Ok(result) => Ok(Ok(serde_json::to_value(&result)?)),
+            Err(rmcp::ServiceError::McpError(e)) => Ok(Err(e.message.to_string())),
+            Err(e) => Err(anyhow::Error::new(e).context(format!("prompts/get {name}"))),
+        }
     }
 
     /// The tools this Grant lists.

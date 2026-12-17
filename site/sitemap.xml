@@ -13,4 +13,30 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://tgmcp.dev/"/>
   </url>
   <url><loc>https://tgmcp.dev/privacy.html</loc></url>
+  <url>
+    <loc>https://tgmcp.dev/blog/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://tgmcp.dev/blog/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://tgmcp.dev/ru/blog/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://tgmcp.dev/blog/"/>
+  </url>
+  <url>
+    <loc>https://tgmcp.dev/ru/blog/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://tgmcp.dev/blog/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://tgmcp.dev/ru/blog/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://tgmcp.dev/blog/"/>
+  </url>
+  <url>
+    <loc>https://tgmcp.dev/blog/tg-mcp-0-3-0/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://tgmcp.dev/blog/tg-mcp-0-3-0/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://tgmcp.dev/ru/blog/tg-mcp-0-3-0/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://tgmcp.dev/blog/tg-mcp-0-3-0/"/>
+  </url>
+  <url>
+    <loc>https://tgmcp.dev/ru/blog/tg-mcp-0-3-0/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://tgmcp.dev/blog/tg-mcp-0-3-0/"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://tgmcp.dev/ru/blog/tg-mcp-0-3-0/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://tgmcp.dev/blog/tg-mcp-0-3-0/"/>
+  </url>
 </urlset>

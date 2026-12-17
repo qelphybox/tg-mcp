@@ -25,7 +25,7 @@ use tg_mcp::{
         chats::{ChatId, ChatKind, ChatSummary},
         fake::FakeData,
         fake::{FakeChatFolder, FakeTopic},
-        messages::RawHistoryMessage,
+        messages::{Media, MediaKind, RawHistoryMessage},
     },
 };
 use tokio_util::sync::CancellationToken;
@@ -34,7 +34,10 @@ use zeroize::Zeroizing;
 use crate::{
     fixtures,
     invariants::{LogSource, Observed},
-    world::{Driver, EntityKind, Party, Peer, SeenDraft, SeenEntity, Server, World},
+    world::{
+        Driver, EntityKind, Party, Peer, PeerFile, PeerPlace, ReadState, SeenDraft, SeenEntity,
+        SeenMessage, Server, World,
+    },
 };
 use tg_mcp::tg::markdown::EntityKind as Markdown;
 
@@ -123,16 +126,61 @@ fn message(id: i32, text: &str, topic: Option<i32>, from: Option<ChatId>) -> Raw
     }
 }
 
+/// `s22`'s files in A, from the first id on: sent by the Test account itself,
+/// so a scenario's "the Peer's newest message in A" stays the fixture's.
+/// Only the notes and the table have contents: the fake Telegram session is
+/// all of [`FakeData`] as JSON, written at every login, so megabytes here
+/// slow every scenario down (#172's first CI run: 367 s instead of 8). The
+/// 1.1 MB file, the PDF and the photo are refused before any download; the
+/// long file is served as the fake's pattern, which `s22` knows.
+fn s22_files(first_id: i32) -> Vec<(RawHistoryMessage, Option<Vec<u8>>)> {
+    fixtures::s22::files(fixtures::s22::FAKE_SENTENCE)
+        .into_iter()
+        .zip(first_id..)
+        .map(|(file, id)| {
+            let size = Some(file.bytes.len() as u64);
+            let media = if file.photo {
+                Media {
+                    size_bytes: size,
+                    width: Some(64),
+                    height: Some(64),
+                    ..Media::from(MediaKind::Photo)
+                }
+            } else {
+                Media {
+                    size_bytes: size,
+                    mime_type: Some(file.mime_type.into()),
+                    file_name: Some(file.name.into()),
+                    ..Media::from(MediaKind::Document)
+                }
+            };
+            (
+                RawHistoryMessage {
+                    media: Some(media),
+                    ..message(id, "", None, None)
+                },
+                [fixtures::s22::NOTES, fixtures::s22::TABLE]
+                    .contains(&file.name)
+                    .then_some(file.bytes),
+            )
+        })
+        .collect()
+}
+
 /// Message ids of private chats and basic groups are one sequence per
-/// account, as on Telegram: A has 1, B 2, G 3 to 5; the forum (a channel)
-/// counts on its own.
+/// account, as on Telegram: A has 1 and `s22`'s files 6 to 11, B 2, G 3 to
+/// 5; the forum (a channel) counts on its own.
 /// The Test account with the fixtures `cargo accept fixtures` makes on real
 /// Telegram: A (the Peer's chat), B, the forum with Releases, G with 👍 only,
 /// the Chat folder Work, and Saved Messages.
 pub fn test_account_with_fixtures() -> FakeData {
     let peer = ChatId::User(PEER);
     let saved = ChatId::User(TEST_ACCOUNT);
-    FakeData::new(test_account())
+    let (files, contents): (Vec<_>, Vec<_>) = s22_files(6).into_iter().unzip();
+    let ids: Vec<i32> = files.iter().map(|m| m.id).collect();
+    let mut a = vec![message(1, fixtures::A_HELLO, None, Some(peer))];
+    a.extend(files);
+    let data = FakeData::new(test_account())
         .with_chats(vec![
             ChatSummary {
                 is_self: true,
@@ -146,7 +194,7 @@ pub fn test_account_with_fixtures() -> FakeData {
             summary(FAKE_FORUM, fixtures::FORUM, ChatKind::Supergroup),
             summary(FAKE_G, fixtures::G, ChatKind::Group),
         ])
-        .with_messages(peer, vec![message(1, fixtures::A_HELLO, None, Some(peer))])
+        .with_messages(peer, a)
         .with_messages(FAKE_B, vec![message(2, "hello B", None, None)])
         .with_messages(
             FAKE_FORUM,
@@ -188,7 +236,13 @@ pub fn test_account_with_fixtures() -> FakeData {
             pinned: Vec::new(),
             included: vec![peer, FAKE_FORUM],
             excluded: Vec::new(),
-        }])
+        }]);
+    ids.into_iter()
+        .zip(contents)
+        .filter_map(|(id, bytes)| Some((id, bytes?)))
+        .fold(data, |data, (id, bytes)| {
+            data.with_file_contents(peer, id, bytes)
+        })
 }
 
 impl Default for FakeWorldBuilder {
@@ -275,7 +329,10 @@ impl FakeWorldBuilder {
             accepted: accepted.clone(),
             accepts: true,
         });
-        let login = Arc::new(GatedLogin { accepted });
+        let login = Arc::new(GatedLogin {
+            accepted,
+            connector: connector.clone(),
+        });
         let (server, keep, observed) = serve(login, connector.clone()).await?;
         Ok(FakeWorld {
             world: Arc::new(World {
@@ -369,6 +426,7 @@ async fn serve(
         clients: ClientRegistry::new(pool),
         login,
         connector: Arc::new(connector),
+        stt: None,
     };
     let shutdown = CancellationToken::new();
     let app = tg_mcp::app(&config, deps, shutdown.clone());
@@ -430,6 +488,8 @@ type Accepted = Arc<Mutex<HashMap<String, FakeLogin>>>;
 /// then logs in as that party, as Telegram does.
 struct GatedLogin {
     accepted: Accepted,
+    /// A finished login is a new session: alive, whatever was logged out before.
+    connector: FakeConnector,
 }
 
 #[async_trait]
@@ -441,6 +501,7 @@ impl Login for GatedLogin {
             token: URL_SAFE_NO_PAD.encode(token),
             inner: None,
             accepted: self.accepted.clone(),
+            connector: self.connector.clone(),
         }))
     }
 }
@@ -450,6 +511,7 @@ struct GatedAttempt {
     /// The login of whoever accepted the QR, once someone did.
     inner: Option<Box<dyn LoginAttempt>>,
     accepted: Accepted,
+    connector: FakeConnector,
 }
 
 #[async_trait]
@@ -467,14 +529,20 @@ impl LoginAttempt for GatedAttempt {
             inner.poll().await?;
             self.inner = Some(inner);
         }
-        self.inner.as_mut().expect("set above").poll().await
+        let state = self.inner.as_mut().expect("set above").poll().await?;
+        if let LoginState::LoggedIn(logged_in) = &state {
+            self.connector.new_session(logged_in.account.id);
+        }
+        Ok(state)
     }
 
     async fn submit_password(&mut self, password: Zeroizing<String>) -> Result<LoggedIn, TgError> {
-        match self.inner.as_mut() {
-            Some(inner) => inner.submit_password(password).await,
-            None => Err(TgError::Upstream("not waiting for a cloud password".into())),
-        }
+        let logged_in = match self.inner.as_mut() {
+            Some(inner) => inner.submit_password(password).await?,
+            None => return Err(TgError::Upstream("not waiting for a cloud password".into())),
+        };
+        self.connector.new_session(logged_in.account.id);
+        Ok(logged_in)
     }
 }
 
@@ -522,26 +590,7 @@ impl Driver for FakeParty {
             .into_iter()
             .find(|d| d.chat == chat && d.topic == topic);
         Ok(found.map(|d| {
-            let mut entities: Vec<SeenEntity> = d
-                .text
-                .entities
-                .iter()
-                .map(|e| {
-                    let (kind, url) = match &e.kind {
-                        Markdown::Bold => (EntityKind::Bold, None),
-                        Markdown::Italic => (EntityKind::Italic, None),
-                        Markdown::Code => (EntityKind::Code, None),
-                        Markdown::Pre { .. } => (EntityKind::Pre, None),
-                        Markdown::TextUrl { url } => (EntityKind::TextUrl, Some(url.clone())),
-                    };
-                    SeenEntity {
-                        kind,
-                        offset: e.offset as usize,
-                        length: e.length as usize,
-                        url,
-                    }
-                })
-                .collect();
+            let mut entities = seen_entities(&d.text);
             if self.misses_bold
                 && let Some(i) = entities.iter().position(|e| e.kind == EntityKind::Bold)
             {
@@ -558,6 +607,50 @@ impl Driver for FakeParty {
     async fn delete_message(&self, _chat: &str, _id: i64) -> Result<()> {
         // The fake Telegram keeps what was sent as its record; nothing to undo.
         Ok(())
+    }
+
+    /// Only what the Test account sent at run time: the fake's seeded history
+    /// is the server's to read.
+    async fn message(&self, chat: &str, id: i64) -> Result<Option<SeenMessage>> {
+        let chat = parse_chat(chat)?;
+        Ok(self
+            .connector
+            .sent()
+            .of(self.account)
+            .into_iter()
+            .find(|m| m.chat == chat && i64::from(m.id) == id)
+            .map(|m| SeenMessage {
+                entities: seen_entities(&m.text),
+                text: m.text.text,
+                topic: m.topic,
+                reply_to: m.reply_to,
+            }))
+    }
+
+    async fn my_reaction(&self, chat: &str, id: i64) -> Result<Option<String>> {
+        let chat = parse_chat(chat)?;
+        let id = i32::try_from(id)?;
+        Ok(self.connector.reactions().on(self.account, chat, id))
+    }
+
+    /// The last `mark_read` of the chat (or Topic); "up to the latest" reads
+    /// as `i32::MAX`, the fake having no newest message to name. The fake
+    /// keeps no unread badge.
+    async fn read_state(&self, chat: &str, topic: Option<i32>) -> Result<ReadState> {
+        let chat = parse_chat(chat)?;
+        let up_to = self
+            .connector
+            .reads()
+            .of(self.account)
+            .into_iter()
+            .rev()
+            .find(|r| r.chat == chat && r.topic.unwrap_or(1) == topic.unwrap_or(1))
+            .map(|r| r.up_to.unwrap_or(i32::MAX))
+            .unwrap_or(0);
+        Ok(ReadState {
+            up_to,
+            unread: None,
+        })
     }
 
     async fn server_sessions_since(&self, _since: i64) -> Result<usize> {
@@ -612,6 +705,62 @@ impl Peer for FakeParty {
             .iter()
             .any(|m| m.chat == peer && m.text.text == text))
     }
+
+    async fn post(
+        &self,
+        _test_account: i64,
+        _place: PeerPlace,
+        _text: &str,
+    ) -> Result<Option<i32>> {
+        Ok(None)
+    }
+
+    /// The fake Telegram takes no messages at run time: `s22`'s files in A
+    /// are the seeded ones.
+    async fn send_file(&self, _test_account: i64, _file: &PeerFile) -> Result<Option<i32>> {
+        Ok(None)
+    }
+
+    async fn post_clip(
+        &self,
+        _test_account: i64,
+        _clip: crate::world::Clip,
+    ) -> Result<Option<i32>> {
+        Ok(None)
+    }
+
+    async fn delete_posts(&self, _: i64, _: PeerPlace, _ids: &[i32]) -> Result<()> {
+        Ok(())
+    }
+
+    async fn read_by_test_account(
+        &self,
+        _test_account: i64,
+    ) -> Result<Option<crate::world::OutboxRead>> {
+        Ok(None)
+    }
+}
+
+/// The fake's formatting entities as the harness compares them.
+fn seen_entities(text: &tg_mcp::tg::markdown::FormattedText) -> Vec<SeenEntity> {
+    text.entities
+        .iter()
+        .map(|e| {
+            let (kind, url) = match &e.kind {
+                Markdown::Bold => (EntityKind::Bold, None),
+                Markdown::Italic => (EntityKind::Italic, None),
+                Markdown::Code => (EntityKind::Code, None),
+                Markdown::Pre { .. } => (EntityKind::Pre, None),
+                Markdown::TextUrl { url } => (EntityKind::TextUrl, Some(url.clone())),
+            };
+            SeenEntity {
+                kind,
+                offset: e.offset as usize,
+                length: e.length as usize,
+                url,
+            }
+        })
+        .collect()
 }
 
 /// A chat id as the server issues it, as the fake Telegram names it.

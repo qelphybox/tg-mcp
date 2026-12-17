@@ -28,6 +28,7 @@ use tg_mcp::{
     config::Config,
     db,
     sessions::{PausedClock, TokenTtl, Vault},
+    stt::Stt,
     tg::{Account, FakeConnector, FakeLogin, Login, LoginAttempt, TgError, fake::FakeData},
 };
 use tokio_util::sync::CancellationToken;
@@ -131,20 +132,31 @@ const RELAXED_LIMITS: &[(&str, &str)] = &[
 
 /// A server with extra environment variables on top of the test defaults.
 pub async fn start_with_env(login: Arc<dyn Login>, env: &[(&str, &str)]) -> TestServer {
-    serve(login, env, None).await
+    serve(login, env, None, None).await
+}
+
+/// Logs in as each [`FakeData`] in turn, on a server with its own
+/// speech-to-text (#59).
+pub async fn start_with_stt(accounts: Vec<FakeData>, stt: Arc<Stt>) -> TestServer {
+    let login = Arc::new(SequenceLogin {
+        accounts,
+        next: AtomicUsize::new(0),
+    });
+    serve(login, &[], None, Some(stt)).await
 }
 
 /// A server whose vault reads the time from `clock` (Token expiry, the refresh
 /// grace window), logging in as each Account in turn.
 pub async fn start_with_clock(accounts: Vec<Account>, clock: PausedClock) -> TestServer {
     let login = Arc::new(SequenceLogin::new(accounts));
-    serve(login, &[], Some(clock)).await
+    serve(login, &[], Some(clock), None).await
 }
 
 async fn serve(
     login: Arc<dyn Login>,
     env: &[(&str, &str)],
     clock: Option<PausedClock>,
+    stt: Option<Arc<Stt>>,
 ) -> TestServer {
     let connector = FakeConnector::default();
     let dir = tempfile::tempdir().unwrap();
@@ -174,6 +186,7 @@ async fn serve(
         clients: ClientRegistry::new(pool),
         login,
         connector: Arc::new(connector.clone()),
+        stt,
     };
     let shutdown = CancellationToken::new();
     let app = tg_mcp::app(&config, deps, shutdown.clone());

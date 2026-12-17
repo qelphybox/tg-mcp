@@ -105,6 +105,19 @@ pub enum TgError {
     /// The caller passed something malformed (bad chat id, foreign cursor).
     #[error("{0}")]
     InvalidInput(String),
+    /// Telegram refused to transcribe message `message_id`
+    /// (`messages.transcribeAudio`): the caller's to know, like
+    /// [`TgError::InvalidInput`], and kept apart so the server's own
+    /// speech-to-text (#59, ADR-0006) can tell when Telegram can't.
+    #[error("{}", refusal.message(*message_id))]
+    TranscriptionRefused {
+        refusal: transcribe::Refusal,
+        message_id: i32,
+    },
+    /// The server's own speech-to-text (#59) is busy with other messages,
+    /// its queue full: nothing was done; retry after `seconds`.
+    #[error("the server's speech-to-text is busy; retry in {seconds} s")]
+    SttBusy { seconds: u32 },
 }
 
 /// Access to one Account: reading, and the writes its Grant's Scopes allow

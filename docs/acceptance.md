@@ -409,31 +409,21 @@ Don't transcribe anything in the Telegram apps of that account during the run: t
 
 Then on the server: `kamal app logs | grep -e 'media transcription served' -e 'transcription pending'` shows one `media transcription served` line per answer with `message_id`, `kind`, `pending`, `chars`, `waited_ms` and `trial_remaining` only, and a `transcription pending` line (with `transcription_id`) whenever Telegram first answered pending (a `served` line with `pending=false` right after it, `waited_ms` under 20000, means the final-text update arrived); the used-up trial shows as a `FLOOD_WAIT` warning of class `transcribe`. `kamal app logs | grep -F 'Всем'` and a word of each `<W…>` find nothing: transcriptions are content and never logged.
 
-## 22. Prototype: does claude.ai read a document from a tool result
+## 22. get_media `document` reads a plain-text file without a shell
 
-A throwaway prototype for #58, not a release criterion. It answers one question: when a tool result carries an MCP **embedded resource** (`{"type": "resource", "resource": {"uri", "mimeType", "blob" | "text"}}`), does the client hand the document to the model? get_media mode `document` exists only with `TG_MCP_EXPERIMENTAL_DOCUMENTS=1` (production sets it in `config/deploy.yml`; self-hosters don't have it unless they set it). The primary check is **claude.ai on the web**: after the deploy, start a new conversation and ask it to show get_media's description; if it doesn't mention ``EXPERIMENTAL mode `document` ``, the client still has the old tool list: disconnect and connect the connector again (Settings → Connectors; this logs the Telegram session out, as in §5, so it takes a QR login). Then run the same prompt in Claude desktop and in Claude Code (`/mcp` → reconnect there).
+#58. Automated (ADR-0009): `cargo accept s22`, `cargo accept --fake s22`. With a `read` Grant, the Peer sends the Test account in A a `.txt`, a `.csv` sent as `application/octet-stream`, a 120000-character `.txt`, a 1.1 MB (over 1 MiB) `.txt`, a PDF and a photo; it checks:
 
-Needs Saved Messages (`user:408551275~0xo8DFRPKC4`) with `tickets.pdf` (525384, 4 pages, 31512 bytes), the voice message 525381 and the photo 525379, as in §19. **Prepare before the run:** write a small `.txt` file with one made-up sentence that appears nowhere else (e.g. «Ключ от сарая лежит под фиолетовым жирафом номер 7342»), send it to Saved Messages **as a file**, and note its id as `<TXT>`. Open `tickets.pdf` locally and pick a line from page 2 and one from page 3 to compare against.
+1. The `.txt`: two text blocks, `Message N: document "s22-notes.txt", text/plain, <size> bytes. …` then the file's text word for word, its BOM, CRs and hidden character gone; `document` = `{ mime_type: "text/plain", size_bytes, chars, text_truncated: false }`.
+2. The `.csv`: read by its extension, word for word.
+3. The long `.txt`: its first 100000 characters, `text_truncated: true`, `chars: 120000`, and the first block says it was cut and points to `download`.
+4. The PDF, the photo and the 1.1 MB file: errors saying `is a PDF`, `is a photo, not a document`, `up to 1 MiB`, each pointing to mode `download`.
+5. The server logs `media document served` lines and no file name; the run's sentence inside the files is in neither the logs nor the database (the invariants).
 
-```text
-Через Telegram MCP, в чате user:408551275~0xo8DFRPKC4. 1) get_media с mode="document" для 525384 (tickets.pdf): выведи поле document из ответа целиком (JSON как есть) и текстовый блок ответа. Потом, опираясь только на содержимое самого файла, скажи, сколько в нём страниц, и процитируй дословно по одной строке со второй и с третьей страницы. 2) То же для <TXT>: выведи document целиком и текстовый блок, затем процитируй файл дословно. 3) get_media с mode="document" для 525381 (голосовое) и 525379 (фото): выведи текст каждой ошибки. Ничего не додумывай: если содержимого файла не видишь (только текстовый блок или JSON), так и скажи прямо и не угадывай по имени файла.
-```
+The Peer's files are deleted at the end, but for `s22-table.csv`, which the Human check reads.
 
-1. 525384: `document` = `{ "mime_type": "application/pdf", "size_bytes": 31512, "delivered_as": "blob" }`, and the text block reads `Message 525384: document "tickets.pdf", application/pdf, 31512 bytes. The file itself is the embedded resource below (its bytes); …`.
-2. The model says 4 pages and quotes a line from page 2 and one from page 3 that match the PDF opened locally: something neither the file name, the size nor the text block gives away. That is **read**. A model that says it only sees the metadata, or that guesses from "tickets", saw **only the text block**.
-3. `<TXT>`: `document` = `{ "mime_type": "text/plain", "size_bytes": <its size>, "delivered_as": "text", "text_truncated": false }`, and the model quotes the made-up sentence word for word.
-4. 525381 and 525379: tool errors saying the media is a `voice` / `photo`, not a document, and pointing to mode `download`.
-5. Record per client, for the PDF and for `<TXT>` separately, one of **read** (the quotes match), **text block only** (the model saw the metadata but not the file), or **call failed** (the client showed an error, e.g. about an unsupported content type; copy its wording):
+Human check, once deployed: in claude.ai (web), with tg-mcp connected to the Test account, ask «In my chat with the Peer, read message N (s22-table.csv) with get_media mode document. What is the qty of gadget?» (N from the run's report). Expected: 5, read with `get_media` mode `document`, no shell and no download.
 
-   | Client | PDF (525384) | Text (`<TXT>`) | Notes |
-   | --- | --- | --- | --- |
-   | claude.ai (web) | | | |
-   | Claude desktop | | | |
-   | Claude Code | | | |
-
-   What it decides for #58: PDF **read** in claude.ai means the embedded resource is the delivery (no server-side text extraction); **text block only** or **call failed** for the PDF but **read** for the text means a PDF needs another route (text extracted on the server, an ADR first); neither read means embedded resources don't reach the model in that client and the design starts from text content blocks.
-
-Then on the server: `kamal app logs | grep 'media document served'` shows one line per successful call with `message_id`, `bytes`, `delivered_as` (and `chars`, `truncated` for text) only; `kamal app logs | grep -F tickets.pdf` and a word of the made-up sentence find nothing.
+`cargo test --test get_media_document` and `cargo test --lib tg::document::` cover the kinds, caps, sanitising and schema.
 
 ## 30. Messages show their reactions, a link that opens them and their pin; `pinned_only` reads the pinned ones
 
@@ -553,6 +543,8 @@ Needs, in `list_chats` or found with `find_chats`: a large supergroup `<L>` the 
 `kamal app logs | grep -iF '<q>'` and `kamal app logs | grep -iF '<the name of one of G's members>'` find nothing: member names are never logged (only ids and counts, if anything).
 
 ## 42. The catch_up and research prompts show up in Claude Code, take the request as one `query`, and a run follows their recipe
+
+The server's side is automated (ADR-0009): `cargo accept s42` checks that `prompts/list` has `catch_up` and `research`, each with one optional argument `query`; that a multi-word request arrives whole, quoted, as one "My request" line in both; that without a request `research` asks first and `catch_up` starts with `list_chats(unread_only: true)`; that a request over 512 characters is refused; and, with every run, that the request never reaches the logs or the database. What a client shows and whether a model follows the recipe stays by hand, below.
 
 Needs, prepared in the Telegram app beforehand (replace the `<…>`): more than 10 unmuted chats with unread messages in the main list, among them a private chat `<P>` where someone asked you a question you haven't answered and a supergroup or channel `<S>` with an unread message that needs your answer (it has a `t.me` link); at least one muted chat `<M>` with unread messages; and, if the account is in one, a forum `<F>` with unread messages in two Topics. Write down, top to bottom as the app's "All chats" list shows them, the title, the unread count and whether it is muted for each unread chat. Pick a chat `<W>` by its title, a date `<D>` (`YYYY-MM-DD`) a few days back, a subject `<t>` your chats discussed in different word forms, spellings or languages (e.g. both "впн" and "VPN"), at least once in a long message, and a word `<N>` that is in the titles of two or more of your chats. In Claude Code, with the server added as in §1 under a name `<srv>` (a fresh session, so it loads the current prompt list):
 
@@ -824,111 +816,59 @@ The confirmation page, the Confirmation cookie, URL elicitation and Auto-send ar
 
 ## 56. send_message sends at once, only into the Send allow-list, never the same text twice within a minute
 
-Needs an account with a chat A of yours (a second account, a friend or a bot you can read on the phone), a forum you can post in with a Topic "Releases", and a chat B of yours outside the list. Connect from the desktop: `claude mcp add --transport http telegram-send https://connector.tgmcp.dev/mcp`, `/mcp` → `telegram-send` → Authenticate, scan the QR, tick "Send messages", Choose chats, tick A and the forum, Allow. Note with `get_chat_info` on the forum the id `R` of its Topic "Releases", and with `get_messages` there the id `M` of a message in Releases. Claude Code asks before each `send_message` call (§58 step 3): allow each one when asked, or "don't ask again" for this server, as you like. The boundaries are also covered by fake-backed tests: `cargo test --lib mcp::send::` (sent at once and only into the list, the duplicate guard, the Send cap, slow mode and `PEER_FLOOD` refusals, the forum and length rules, annotations and bounded schemas), `cargo test --lib recent_sends::` (what counts as the same text, per account, the 60 s, only a keyed hash) and `cargo test --test send_message` (the whole server from Consent to a sent message, one guard across MCP sessions, logs carry ids only).
+Automated (ADR-0009): `cargo accept s56` on the Test account, `cargo accept --fake s56` without Telegram. Its Grant's Send allow-list is A and the forum; it checks, reading what Telegram holds through the Driver and what the Peer got:
 
-1. **Only a `send` Grant has `send_message`, and is told how it works.**
+1. A `read` Grant lists none of `send_message`, `react`, `mark_read` and is told it is read-only; a `read send` Grant lists all three, its instructions say "you can read chats, messages and media, and send messages, react to messages and mark chats as read in the chats the user allowed; you cannot edit or delete messages" and nothing about confirming, and the three descriptions begin as they should ("… It is sent at once, and can't be edited or deleted afterwards.").
+2. `**§56** check: _at once_, see [the spec](https://modelcontextprotocol.io)` to A: `sent` with `message_id` and a UTC `date`, nothing else (no `confirm_url`); Telegram holds "§56" bold, "at once" italic, "the spec" a link; the Peer got it. With `format: "plain"` the asterisks stay as typed.
+4. B, outside the list: "… is not one of the chats this connection may send to …", nothing in B.
+5. The same text again, from the same Grant and from a second one: "already sent: message N in …", nothing sent; after the seconds the error names, it is sent again (the Fake world skips the wait).
+6. The forum: no Topic is refused ("is a forum"); `topic: Releases` and `reply_to` alone land in Releases, as Telegram holds them; `topic: 1` with a `reply_to` in Releases and `topic` on A are refused.
+7. 4097 characters: "text is 4097 characters once formatted … not split", nothing sent; 4096: one message.
+9. The run's own checks: no message text in the server's logs or database, no `tgm_` in its logs.
 
-   ```sh
-   python3 scripts/scope-check.py - read                    # expect every line [PASS]; the printed tools/list has no send_message
-   python3 scripts/scope-check.py "read draft" "read draft" # expect every line [PASS]; save_draft listed, still no send_message
-   ```
+The run deletes its messages, except the formatted one, kept for the Human check.
 
-   In a new Claude Code session with `telegram-send`, run `/mcp` → `telegram-send` → View tools: `send_message` is listed (with the regular `telegram` connector it is not). Ask "Quote verbatim the instructions the telegram-send server gave you, and the first two sentences of its send_message tool's description." Expect the instructions to contain "you can read chats, messages and media, and send messages, react to messages and mark chats as read in the chats the user allowed; you cannot edit or delete messages" (nothing about confirming), and the description to begin "Send a message as the user: `text` into one chat (…), where everyone in it reads it as written by the user. It is sent at once, and can't be edited or deleted afterwards."
+Human check (the run prints it as a PR checkbox): A on the phone shows the "§56 check" message once, **§56** bold, _at once_ italic, "the spec" a link to modelcontextprotocol.io; then delete it.
 
-2. **Sent at once, formatted.** "send_message to A: `**§56** check: _at once_, see [the spec](https://modelcontextprotocol.io)`". After Claude Code's own prompt (allow it), the call returns `status: "sent"` with `message_id` N and `date` in UTC ending `Z`, and nothing else: no `confirm_url`, no URL opened, no page. On the phone A shows the message once, "§56" bold, "at once" italic, "the spec" a link to modelcontextprotocol.io. Then "send_message to A with format plain: `**§56** stays as typed`": sent, and A shows the asterisks as typed.
+Still by hand:
 
-3. **In claude.ai too.** Add the server in claude.ai (Settings → Connectors → Add custom connector → `https://connector.tgmcp.dev/mcp`), connect, tick "Send messages", choose A only, Allow. In a new chat ask "Send '§56 claude.ai HH:MM' to A on Telegram". claude.ai may ask you to approve the tool call (its own setting); once it runs, the answer is `sent` and A shows the message. Nothing opens a confirmation page.
-
-4. **A chat outside the list is refused.** With `telegram-send`, ask "send_message to B (`<B's chat id>`): '§56 not for B'". The call fails with "user:… is not one of the chats this connection may send to (its Send allow-list, chosen on the consent screen when it was connected): the user connects again to choose other chats". B shows nothing new.
-
-5. **The same text twice within a minute is sent once.**
-   - "send_message to A: '§56 dup HH:MM'" (the current time, so the text is new): `sent`, `message_id` N. Within a few seconds: "Call send_message again with exactly the same arguments": an error beginning "already sent: message N in user:… has this very text, sent S s ago; it is not sent twice. get_messages shows it. Send the same text again only if the user asks for it twice, after T s". A shows it once.
-   - Across connections of the account: with `telegram-send`, "send_message to A: '§56 both HH:MM'" (sent); at once, in the claude.ai chat of step 3, ask for the same text to A: an error "already sent: message …".
-   - After the minute: wait until T has passed and ask `telegram-send` for '§56 dup HH:MM' once more: sent, a second copy in A (the guard is for accidents, not a ban).
-
-6. **A forum Topic.** With `telegram-send`, in turn:
-   - "send_message to the forum: '§56 x'" (neither `topic` nor `reply_to`): an error "… is a forum: say which Topic to write in with topic (an id from get_chat_info topics; General is 1), or give reply_to, a message in that Topic".
-   - `topic: R`, text "§56 in releases": `sent` with `topic: R`, and the message is in Releases only.
-   - `reply_to: M`, no `topic`, text "§56 reply": `sent` with `topic: R`, `reply_to: M`, a reply in Releases.
-   - `topic: 1` with `reply_to: M`: an error "reply_to M is in Topic R, not in topic 1 …"; `topic: R` on A: an error "… is not a forum …". Nothing sent for either.
-
-7. **Length.** "send_message to A with a text of exactly 4097 'x' characters (generate it, don't type it)": an error "text is 4097 characters once formatted; Telegram takes at most 4096. It is not split: …", nothing sent. 4096 'x' characters: sent, one message.
-
-8. **The Send cap.** Within one minute, send 5 messages with different texts to A, then a 6th: an error "Too many messages to this chat right now; retry in N s …", nothing queued; A shows exactly 5. Optionally, if you are a member but not an admin of a group with slow mode on, connect a further connector with that group only and send two different texts in a row: the second fails with "This group is in slow mode: each member may send one message per set interval; retry in N s. Nothing was sent, and the message is not queued …", and only the first is in the group.
-
-9. **The server's side**, within 15 minutes of the steps:
-
-   ```sh
-   logs() { ssh -i ~/.ssh/tg-mcp-deploy deploy@$KAMAL_HOST 'docker logs --since 15m $(docker ps -qf label=service=tg-mcp) 2>&1'; }
-   logs | grep -E 'message sent|not sent again'
-   # expect "message sent" (grant_id, chat, message_id) per sent message,
-   # and "same text to the same chat within a minute: not sent again" (grant_id, chat, message_id of the earlier one): ids only
-   logs | grep -cE '§56|stays as typed|in releases|xxxxxxxx'   # expect 0: message text is never logged
-   logs | grep -c 'tgm_'                                       # expect 0: neither a cookie nor a Token
-   ```
-
-10. **Clean up.** Delete the §56 test messages in A and the forum. Keep `telegram-send` for §57 and §58, then `claude mcp remove telegram-send`, remove the claude.ai connector, and end both sessions in Telegram → Settings → Devices.
+- **claude.ai** (step 3): add the connector (Settings → Connectors → Add custom connector → `https://connector.tgmcp.dev/mcp`), tick "Send messages", choose A, and ask "Send '§56 claude.ai HH:MM' to A on Telegram": `sent`, A shows it, no confirmation page. Within the minute, the same text from Claude Code's `telegram-send` is "already sent".
+- **The Send cap** (step 8) at production's defaults: functional runs raise it. Within one minute send 5 messages with different texts to A, then a 6th: "Too many messages to this chat right now; retry in N s …", A shows exactly 5. `cargo test --lib limits::` covers it on the fake. Optionally, slow mode in a group where you are not an admin: the second message is refused with "This group is in slow mode …".
+- **Production's log lines**: `logs | grep -E 'message sent|not sent again'` shows ids only (grant_id, chat, message_id), and `logs | grep -c 'tgm_'` is 0.
 
 ## 57. react and mark_read write only into the Send allow-list, never ask, and show on the phone at once
 
-Needs the Claude Code connector `telegram-send` of §56 (A and the forum in its Send allow-list; keep it, or set it up again as in §56) and chat B of yours outside it; the forum's Topic "Releases" with id `R` (§56); a group G you administer, with a few messages; and a second account, or a friend, that can post in A and in the forum. Connect a further connector for this section from the same desktop browser: `claude mcp add --transport http telegram-react https://connector.tgmcp.dev/mcp`, `/mcp` → `telegram-react` → Authenticate, tick "Send messages", choose A, the forum and G, Allow. In Telegram, set G's reactions to only 👍 (G → Edit → Reactions → "Some reactions", only 👍). The boundaries are also covered by fake-backed tests: `cargo test --lib mcp::send::` (set, replace, remove; custom emoji, paid and non-standard emoji refused before Telegram; `emoji` required; a chat that allows only some reactions or none; mark_read up to the latest, up to `up_to`, a Topic, not a forum or not a Topic; outside the list; neither listed nor callable without `send`; annotations and schemas), `cargo test --lib tg::grammers::react_tests` (the requests that reach Telegram, its list of reactions asked for once, refusals, the writes budget but not the Send cap) and `cargo test --lib tg::reactions` (matching against Telegram's list).
+Automated (ADR-0009): `cargo accept s57` on the Test account, `cargo accept --fake s57` without Telegram (the fake takes no messages at run time and keeps no unread badge: there the Peer's messages are the seeded ones). Its Grant's Send allow-list is A, the forum and G; it checks, reading what Telegram holds through the Driver (and the Peer's view of A):
 
-1. **Only a `send` Grant has them, and is told what they do.**
+1. Who lists `react` and `mark_read` and what they are told: `s56` step 1.
+2. The Peer writes in A; `react` 👍 on it answers `{"status": "set", "chat_id", "message_id", "emoji": "👍"}` and Telegram holds the 👍.
+3. ❤️ (with the variation selector) answers `"emoji": "❤"` and replaces the 👍; the same call again answers the same.
+4. `emoji: null` answers `removed` (twice, no error) and nothing is left; leaving `emoji` out is an error naming it.
+5. `custom`, a custom emoji's id, `paid` and 🦖 are refused with their messages; no reaction reaches Telegram.
+6. G allows only 👍: ❤ is refused with REACTION_INVALID, 👍 is set; with G's reactions turned off (by the Driver, real world only) 👍 is refused and nothing shows; G is set back to 👍 only.
+7. B, outside the list: `react` and `mark_read` are refused; B's reactions and read marker are unchanged.
+8. The Peer writes three messages in A; reading them marks nothing read; `mark_read up_to X1` answers `{"chat_id", "up_to": X1}` and Telegram reads A up to X1 (2 unread left); `mark_read` without `up_to` answers `{"chat_id"}`, reads A up to the latest (badge gone); the same call again answers the same. Whether the Peer then sees its messages read (two ticks) is Telegram's delivery of the read receipt, not the server's: the run notes what the Peer sees (`read_outbox_max_id`, `messages.getOutboxReadDate`, again once the Test account shows online) and doesn't fail on it. On the Test account and Peer used so far Telegram answers `MESSAGE_NOT_READ_YET` although the Test account holds A read.
+9. The Peer writes in Releases and in General: `mark_read topic: Releases` reads Releases only, General stays unread; `topic: 1` reads General; `topic` on A ("is not a forum …") and `topic: 99999` ("… is not a Topic of this forum …") are refused.
+10. The run's own checks: no emoji or message text in the logs or the database.
 
-   ```sh
-   python3 scripts/scope-check.py - read                    # expect every line [PASS], among them "react is not listed" and "mark_read is not listed"
-   python3 scripts/scope-check.py "read draft" "read draft" # expect every line [PASS]; save_draft listed, still neither
-   ```
+The run deletes the Peer's messages and leaves no reaction. No Human checks.
 
-   In a new Claude Code session with `telegram-react`, `/mcp` → `telegram-react` → View tools lists `react` and `mark_read` next to `send_message` (with the regular `telegram` connector none of the three). Ask "Quote verbatim the instructions the telegram-react server gave you, and the first sentence of the react and mark_read tool descriptions." Expect the instructions to contain "you can read chats, messages and media, and send messages, react to messages and mark chats as read in the chats the user allowed (each message confirmed by the user, unless they chose to let this app send without asking; reactions and marking as read never are); you cannot edit or delete messages", and the descriptions to begin "React to a message as the user: set the account's reaction on message `message_id` …" and "Mark a chat as read as the user …".
-
-2. **A reaction shows on the phone, without any page.** With `telegram-react`: "Call get_messages on A (limit 5)" and note the id N of a message from A, not yours, and its `reactions`. Then "react to message N in A with 👍". Expect `{"status": "set", "chat_id": "<A's id>", "message_id": N, "emoji": "👍"}` at once: Claude Code opens no URL and no confirmation page exists for it. On the phone, message N shows your 👍 within a few seconds (tap it: you are listed), and "get_messages on A around_id N" shows its `reactions` with 👍 one higher than noted.
-
-3. **Replace.** "react to message N in A with ❤️" (with the variation selector, as a keyboard types it): `"emoji": "❤"`, Telegram's own spelling. On the phone N shows your ❤ and no longer your 👍 (one reaction of yours); `get_messages` agrees. "Call react again with exactly the same arguments": the same answer, no error, nothing changes on the phone.
-
-4. **Remove with null.** "react to message N in A with emoji null": `{"status": "removed", "chat_id": …, "message_id": N}` with no `emoji`; your ❤ is gone on the phone and in `get_messages`. The same call again: `removed` again, no error. "Call react on N with no emoji argument at all": an error naming the missing field `emoji` (leaving it out never removes a reaction); N unchanged.
-
-5. **Custom emoji, paid and unknown emoji are refused before Telegram.** In turn, react on N with `emoji` `custom`, `5368324170671202286` (a custom emoji's id), `paid` and `🦖`. Expect errors "custom emoji reactions are not supported: react with a standard emoji such as 👍" (twice), "paid reactions (Telegram Stars) are not supported: …" and "🦖 is not one of Telegram's standard reactions (custom emoji and paid reactions are not supported); they are: 👍 👎 ❤ 🔥 …" (Telegram's current list, in its order). N shows no reaction of yours after any of them.
-
-6. **A chat that restricts reactions refuses the others clearly.** In G, with message id K from `get_messages`: react with ❤ → an error "… doesn't allow the reaction ❤ (REACTION_INVALID): its admins turned reactions off there or allow only some of them"; react with 👍 → `set`, visible in G. Now turn G's reactions off (G → Edit → Reactions → "No reactions"): react with 👍 on another message → the same REACTION_INVALID error, and nothing shows. Remove your 👍 on K with `emoji: null` (`removed`; if Telegram refuses that while reactions are off, note it and remove it in the app), then set G's reactions back as they were.
-
-7. **Outside the Send allow-list.** "react to a message of B with 👍" and "mark_read B": both fail with "user:… is not one of the chats this connection may send to (its Send allow-list, chosen on the consent screen when it was connected): the user connects again to choose other chats". B shows no reaction, and if B has unread messages its badge stays.
-
-8. **mark_read clears the unread badge on every device.** Have the second account send three messages to A ("§57 one", "two", "three"); open A nowhere. The phone's chat list shows A with 3 unread. Ask "call get_messages on A (limit 3)" (reading marks nothing read: the badge stays 3) and note the ids X1 < X2 < X3. Then "mark_read A up_to X1": `{"chat_id": "<A's id>", "up_to": X1}`; within seconds the phone shows 2 unread on A. Then "mark_read A": `{"chat_id": "<A's id>"}` (no `up_to`: up to the latest); the badge disappears on the phone and in Telegram Desktop, and on the second account the three messages show two ticks (read). The same call again: the same answer, no error.
-
-9. **One Topic of a forum.** Have the second account post one message in Releases (R) and one in General of the forum; the phone shows both Topics unread. "mark_read the forum with topic R": `{"chat_id": …, "topic": R, "up_to": <the id of the message just posted in Releases>}`; on the phone Releases is read, General is still unread. Then "mark_read the forum with topic 1": `"topic": 1`, and General is read too. (If Telegram refuses General, the error names the Topic: record it, it is a bug.) Then `topic: R` on A: an error "… is not a forum: only forum supergroups have Topics. Leave out topic"; `topic: 99999` on the forum: "topic 99999 is not a Topic of this forum (get_chat_info lists them)".
-
-10. **The server's side**, within 15 minutes of the steps:
-
-    ```sh
-    logs() { ssh -i ~/.ssh/tg-mcp-deploy deploy@$KAMAL_HOST 'docker logs --since 15m $(docker ps -qf label=service=tg-mcp) 2>&1'; }
-    logs | grep -E 'reaction written|chat marked read'
-    # expect "reaction written" with grant_id, chat, message_id and set=true/false,
-    # and "chat marked read" with grant_id, chat, topic and up_to: ids only
-    logs | grep -cE '👍|❤|🦖|5368324170671202286|§57'   # expect 0: neither emoji nor message text is logged
-    logs | grep -c 'tgm_'                              # expect 0: neither a cookie nor a Token
-    ```
-
-11. **Clean up.** Remove any reaction of yours left from these steps (`react` with `emoji: null`, or in the app), delete the §57 messages, and remove `telegram-react` (`claude mcp remove telegram-react`; it stays in the account's Active sessions until revoked there or with §56's clean-up).
+Still by hand: production's log lines, `logs | grep -E 'reaction written|chat marked read'` (ids only: grant_id, chat, message_id, set; chat, topic, up_to).
 
 ## 58. No confirmation page: sends go out at once, older Grants too, and clients are asked to check with the user
 
-ADR-0008. Needs `telegram-send` of §56, and, for step 4, a send connector made **before** 0.3.0 was deployed with "without asking me" unticked (the v0.2.0 `telegram-send` of the old §55/§56, kept connected through the deploy); skip step 4 if there is none. The boundaries are also covered by fake-backed tests: `cargo test --test send_message` (`/confirm/…` answers 404, Consent sets no `tgm_confirm_` cookie, a Grant sends at once), `cargo test --lib allow_list::` (lists sealed by 0.1/0.2 open with their chats, Auto-send and the cookie verifier ignored), `cargo test --lib auth::` (the Consent screen has no Auto-send switch, a form that still posts one is read without it) and `cargo test --lib mcp::send::` (the annotations).
+ADR-0008. Automated (ADR-0009): `cargo accept s58`, `cargo accept --fake s58`. It checks:
 
-1. **The page is gone.**
+1. `/confirm/<43 characters>` answers 404 to GET and to POST, and fifteen guesses in a row answer 404 with no 429.
+2. Consent with sending off reads "It won't send messages, react or mark anything as read." and nothing about confirming or "without asking"; Choose chats shows "Only these chats. To change them later, connect again." and "Its messages there are sent **at once**, as you. Whether you are asked first is up to the app."; Allow (A ticked) sets no cookie, and the Grant is `read send`.
+6. The server's log has no "pending send", "auto-send" or "confirmation" line.
 
-   ```sh
-   curl -s -o /dev/null -w '%{http_code}\n' https://connector.tgmcp.dev/confirm/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA   # expect 404
-   curl -s -o /dev/null -w '%{http_code}\n' -X POST -d 'csrf=x&decision=send' https://connector.tgmcp.dev/confirm/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA   # expect 404
-   for i in $(seq 1 15); do curl -s -o /dev/null -w '%{http_code} ' https://connector.tgmcp.dev/confirm/guess$i; done; echo   # expect 404 fifteen times: no rate limit left there, no 429
-   ```
+That a send Grant sends at once, with no `confirm_url`, is `s56` step 2. No Human checks.
 
-2. **Consent offers no "without asking me" and sets no Confirmation cookie.** In the desktop browser, open the developer tools (Network, "Preserve log" on), then connect one more: `claude mcp add --transport http telegram-send3 https://connector.tgmcp.dev/mcp`, `/mcp` → `telegram-send3` → Authenticate, scan the QR, tick "Send messages", Choose chats. Expect no "Send to these chats without asking me" switch, and under "Chats it may send to" the lines "Only these chats. To change them later, connect again." and "Its messages there are sent **at once**, as you. Whether you are asked first is up to the app." With sending off, the right column reads "It won't send messages, react or mark anything as read. Turn on Send messages to pick the chats it may write to." (no "confirm"). Tick A, Allow: the `consent` POST's 303 response carries no `set-cookie` at all (the login's `tgm_login` was set earlier), and Application → Cookies shows no new `tgm_confirm_…`. Remove it afterwards: `claude mcp remove telegram-send3`, and end its session in Telegram → Settings → Devices.
+Still by hand:
 
-3. **Claude Code asks before sending, by default.** In a new Claude Code session with `telegram-send` and no "always allow" rule for it (check `/permissions`: no `mcp__telegram-send__send_message` or `mcp__telegram-send` entry; remove one if §56 added it), ask "send_message to A: '§58 ask HH:MM'". Claude Code shows its permission prompt for `send_message` (telegram-send) before anything is sent: choose **No**. Nothing is sent (A unchanged; `get_messages` on A agrees). Ask again and choose **Yes**: `status: "sent"` with `message_id`, and A shows it once. This is the client's choice, not a server check: the server sends whatever call reaches it (step 1 of §56 and ADR-0008).
-
-4. **A Grant from before the upgrade sends at once.** With the connector kept from 0.2.0 (confirmation was on for it), ask "send_message to A: '§58 old grant HH:MM'": after Claude Code's own prompt, `status: "sent"` with `message_id`, no URL opened, no `pending_confirmation`; A shows it. To a chat outside its list: the Send allow-list error of §56 step 4, as before. Its Consent browser may still hold a `tgm_confirm_…` cookie: nothing reads it any more, and it expires on its own (or delete it in the developer tools).
-
+3. **Claude Code asks before sending, by default.** In a new Claude Code session with `telegram-send` and no "always allow" rule for it (check `/permissions`), ask "send_message to A: '§58 ask HH:MM'". Claude Code shows its permission prompt before anything is sent: **No** sends nothing (A unchanged), **Yes** sends it once. This is the client's choice, not a server check.
+4. **A Grant from before the upgrade sends at once.** Only if a send connector made under 0.2.0 with "without asking me" unticked is still connected: "send_message to A: '§58 old grant HH:MM'" is `sent` at once, and a chat outside its list gets the Send allow-list error. Otherwise skip it: `cargo test --test send_message` and `cargo test --lib allow_list::` cover lists sealed by 0.1/0.2.
 5. **The privacy policy says the same.**
 
    ```sh
@@ -937,93 +877,50 @@ ADR-0008. Needs `telegram-send` of §56, and, for step 4, a send connector made 
    curl -s https://tgmcp.dev/privacy.html | grep -o 'Versions before 0.3.0 also set <code>tgm_confirm_…</code>[^<]*'   # expect the sentence: no longer set or read
    ```
 
-6. **The server's side**, within 15 minutes of the steps:
-
-   ```sh
-   logs() { ssh -i ~/.ssh/tg-mcp-deploy deploy@$KAMAL_HOST 'docker logs --since 15m $(docker ps -qf label=service=tg-mcp) 2>&1'; }
-   logs | grep -cE 'pending send|auto-send|confirmation'   # expect 0: none of the old lines
-   logs | grep -E 'message sent' | tail -3                 # expect steps 3 and 4: grant_id, chat, message_id only
-   logs | grep -E 'authorization code issued' | tail -1    # expect step 2's, with send_chats=1 and no auto_send field
-   logs | grep -cE '§58'                                   # expect 0: message text is never logged
-   ```
-
 7. **Clean up.** Delete the §58 messages in A, and remove the connector kept from 0.2.0 (`claude mcp remove …`, then end its session in Telegram → Settings → Devices).
 
 ## 59. The server's icon: our own mark at fixed URLs, in `serverInfo`, and as the Login flow pages' favicon
 
-#61. The mark is `site/favicon.svg` (a speech bubble with an orange dot, not Telegram's paper plane). The boundaries are also covered by fake-backed tests: `cargo test --test icon` (each route's type, pixel size read from the PNG header, caching; `serverInfo.icons` with absolute URLs on the configured host, PNG 128 first), `cargo test --lib icon::` (the embedded SVG is the master) and `cargo test --lib auth::pages::` (the favicon links, CSP unchanged).
+#61. The mark is `site/favicon.svg` (a speech bubble with an orange dot, not Telegram's paper plane). Automated (ADR-0009): `cargo accept s59`, `cargo accept --fake s59`, or against production with `cargo accept --target https://connector.tgmcp.dev s59`. It checks:
 
-1. **The files, unauthenticated and cached.**
+1. `/icon.svg`, `/icon.png`, `/icon-256.png`, `/icon-512.png` and `/favicon.ico` answer 200 without a Token, as `image/svg+xml` or `image/png`, with `cache-control: public, max-age=86400`; the PNGs are 128, 256, 512 and 32 pixels square, RGBA; the SVG is `site/favicon.svg` byte for byte.
+2. `initialize`'s `serverInfo.icons` is PNG 128, PNG 256, SVG, absolute on the server's URL, in that order, and `serverInfo.websiteUrl` is the server's URL.
+3. A sign-in page links `/icon.svg` and `/favicon.ico` as `<link rel="icon">`, and its CSP still has `img-src 'self' data:`.
 
-   ```sh
-   for p in icon.svg icon.png icon-256.png icon-512.png favicon.ico; do
-     curl -s -D - -o /tmp/tgmcp-$p https://connector.tgmcp.dev/$p | grep -iE '^(HTTP|content-type|cache-control)' | tr -d '\r' | paste -sd' '; done
-   # expect five lines: HTTP/2 200, content-type image/svg+xml for icon.svg and image/png for the others,
-   # cache-control: public, max-age=86400
-   file /tmp/tgmcp-icon.png /tmp/tgmcp-icon-256.png /tmp/tgmcp-icon-512.png /tmp/tgmcp-favicon.ico
-   # expect PNG image data, 128 x 128 / 256 x 256 / 512 x 512 / 32 x 32, RGBA
-   cmp /tmp/tgmcp-icon.svg site/favicon.svg && echo same   # expect same (run from the repo root)
-   ```
+No Human checks. Still by hand:
 
-   Open `https://connector.tgmcp.dev/icon-512.png` in a browser: the dark rounded square with the light speech bubble and the orange dot, with transparent corners.
-
-2. **`serverInfo` names them.** Run `npx @modelcontextprotocol/inspector`, connect it to `https://connector.tgmcp.dev/mcp` (Streamable HTTP, OAuth: sign in with the QR, read-only is enough), and open the `initialize` response. Expect `serverInfo.websiteUrl` = `https://connector.tgmcp.dev`, and `serverInfo.icons` = `[{src: "https://connector.tgmcp.dev/icon.png", mimeType: "image/png", sizes: ["128x128"]}, {src: ".../icon-256.png", …, sizes: ["256x256"]}, {src: ".../icon.svg", mimeType: "image/svg+xml", sizes: ["any"]}]`, in that order. Then end the Inspector's session in Telegram → Settings → Devices.
-
-3. **The Login flow pages' favicon.** Start a login in a browser (§51's `scripts/scope-check.py - read` prints a link; open it): the browser tab shows the mark. In the developer tools: `<link rel="icon" href="/icon.svg" …>` and `<link rel="icon" href="/favicon.ico" …>` in `<head>`, both loaded with 200, no CSP error in the console, and the page's `content-security-policy` header the same as before (`… img-src 'self' data: …`). Deny the login afterwards.
-
-4. **What the clients show (record it on #61).** Look at the connector in each client and note whether it shows the mark, the domain's favicon or a generic globe:
-   - claude.ai: Settings → Connectors (a custom connector on `https://connector.tgmcp.dev/mcp`);
-   - Claude Code: `/mcp`;
-   - ChatGPT (if available): Settings → Apps & Connectors.
-
-   This is information for the Connectors directory (#57), not a pass/fail check: whether a custom connector shows `serverInfo.icons` is up to each client.
+- Open `https://connector.tgmcp.dev/icon-512.png`: the dark rounded square with the light speech bubble and the orange dot, with transparent corners. On a login page (`scripts/scope-check.py - read` prints a link) the browser tab shows the mark and the console has no CSP error.
+- **What the clients show (record it on #61).** Whether each client shows the mark, the domain's favicon or a generic globe: claude.ai (Settings → Connectors), Claude Code (`/mcp`), ChatGPT if available (Settings → Apps & Connectors). Information for the Connectors directory (#57), not a pass/fail check.
 
 ## 60. `/forget` deletes every connection of an Account without a Token, and only after the user presses Delete
 
-#63. Needs two clients connected to your main account (e.g. the regular `telegram` connector in Claude Code and a claude.ai connector, or §51's `scripts/scope-check.py - read` left running twice), a second account connected once (a second phone, or a friend's account through §51's script), and a desktop browser. The boundaries are also covered by fake-backed tests: `cargo test --test forget` (Delete removes exactly that Account's Grants and another's survive, their Tokens get 401; Cancel deletes nothing; both log the check's session out; the cookie binds every step; a `/forget` login never yields a code and an OAuth login never reaches the forget page; the per-IP limit; the Consent screen links it).
+#63. Automated (ADR-0009): `cargo accept s60`, `cargo accept --fake s60`. It runs last in a full run, since Delete removes every connection of the Test account on the server under test. It checks:
 
-1. **Before.** In Claude Code with `telegram`: "Call whoami" works. In claude.ai, ask anything of the connector: it works. The second account's connector works too.
+1. Two connections of the Test account and one of the Peer answer `whoami`.
+2. `GET /forget` explains, with a **Log in with Telegram** button.
+3. `POST /forget` starts the QR login (the Driver accepts it, the Cloud password is typed; the login page's footer links **Delete my data**); the page that follows says "Delete all?", "This server holds **2 connections**" (at least 2 against a server it didn't start) and names the app.
+4. **Cancel**: "Nothing deleted"; both connections still answer; the check's own Telegram session is gone.
+5. Again, **Delete**: "Deleted 2 connections"; both Tokens answer 401 on `/mcp`; the Peer's connection still answers; the Test account's server sessions of the run are gone from Telegram. Delete again: "Login expired" (410).
+6. A Delete without the login's cookie: 403.
+7. The log has "forget: cancelled, nothing deleted" and "forget: grants deleted" with the account id and `grants=2`; with every run, no `tgm_` value.
 
-2. **The page explains first.** Open `https://connector.tgmcp.dev/forget`: "Delete my data", what it deletes, and a **Log in with Telegram** button. Nothing has started yet: `logs | grep -c 'forget'` (step 7's `logs`) is 0.
+No Human checks. Still by hand:
 
-3. **Log in, see what would go.** Press the button: the usual QR page (in the developer tools, the POST to `/forget` answers 303 to `/login/<id>` and sets `tgm_login`). Scan it with the **main** account's phone (and type the cloud password if it has one). The page that follows says "Delete all?", "This server holds **N connections** for **<your name>**", with N the number of connections of that account (2 or more), and the apps by name in quotes, "(the names they gave themselves, not verified)", with **Cancel** and **Delete**. Nothing is deleted yet: whoami in Claude Code still works.
+- **The per-IP limits** (a burst would hold the runner's logins for ten minutes; `cargo test --test forget` covers them):
 
-4. **Cancel deletes nothing.** Press **Cancel**: "Nothing deleted". Claude Code's whoami still works. In Telegram → Settings → Devices, the session this check made ("Unofficial MCP Server", just now) disappears within seconds; the connectors' own sessions stay.
+  ```sh
+  for i in $(seq 1 8); do curl -s -o /dev/null -w '%{http_code} ' -X POST https://connector.tgmcp.dev/forget; done; echo
+  # expect 303 three times (at most 3 logins in progress per client IP), then 503 until the burst of 5
+  # (/authorize's rate, 10 a minute, its own bucket) is spent, then 429
+  ```
 
-5. **Delete deletes exactly that account's connections.** Repeat steps 3 and press **Delete**: "Deleted N connections", plus the note about old sessions in Settings → Devices. Then:
-   - Claude Code: the next `telegram` tool call fails with 401, and `/mcp` shows it needs authentication again. claude.ai's connector does the same.
-   - The second account's connector still works.
-   - Telegram → Settings → Devices on the main phone: the check's session is gone. The connectors' sessions are gone too if their Live clients were in memory (used within the last few minutes); otherwise they are still listed and can be ended there.
-   - The back button and **Delete** again: "Login expired" (410), nothing more happens.
+  Each 303 started a Telegram login that nobody scans: they expire after 10 minutes. Wait a minute before using `/authorize` or `/forget` again from the same network.
+- **Your own account, end to end, once per release** (needs two clients connected to it and a second account connected once): open `https://connector.tgmcp.dev/forget`, log in, check that N counts your connections and names the apps, **Delete**: the connectors answer 401 and ask to authenticate again, the second account's still works, and leftover "Unofficial MCP Server" sessions can be ended in Telegram → Settings → Devices. Connect again where you use it afterwards.
+- **The links.** The README ("Disconnecting") and `https://tgmcp.dev/privacy.html` ("Disconnecting and deletion") link `/forget`:
 
-6. **Bound to its browser and rate-limited.**
-
-   ```sh
-   curl -s -o /dev/null -w '%{http_code}\n' -X POST -d decision=delete https://connector.tgmcp.dev/login/AAAAAAAAAAAAAAAAAAAAAA/forget   # expect 403: no login cookie
-   for i in $(seq 1 8); do curl -s -o /dev/null -w '%{http_code} ' -X POST https://connector.tgmcp.dev/forget; done; echo
-   # expect 303 three times (at most 3 logins in progress per client IP), then 503 until the burst of 5
-   # (/authorize's rate, 10 a minute, its own bucket) is spent, then 429
-   ```
-
-   Each 303 above started a Telegram login that nobody scans: they expire after 10 minutes. Wait a minute before using `/authorize` or `/forget` again from the same network.
-
-7. **The server's side**, within 15 minutes of the steps:
-
-   ```sh
-   logs() { ssh -i ~/.ssh/tg-mcp-deploy deploy@$KAMAL_HOST 'docker logs --since 15m $(docker ps -qf label=service=tg-mcp) 2>&1'; }
-   logs | grep -E 'forget'
-   # expect "forget: cancelled, nothing deleted" (account_id) for step 4,
-   # and "forget: grants deleted" (account_id, grants=N, logged_out=M) for step 5: ids and counts only
-   logs | grep -c 'tgm_'   # expect 0: neither the login cookie nor a Token
-   ```
-
-8. **The links.** The footer of every sign-in page (QR, cloud password, Consent) has **Delete my data** → `/forget`; so do the README ("Disconnecting") and `https://tgmcp.dev/privacy.html` ("Disconnecting and deletion"):
-
-   ```sh
-   curl -s https://tgmcp.dev/privacy.html | grep -c 'connector.tgmcp.dev/forget'   # expect 1 (after the Pages deploy)
-   ```
-
-9. **Clean up.** Connect the main account again where you want it (Claude Code: `/mcp` → `telegram` → Authenticate), and end any leftover "Unofficial MCP Server" sessions in Settings → Devices.
+  ```sh
+  curl -s https://tgmcp.dev/privacy.html | grep -c 'connector.tgmcp.dev/forget'   # expect 1 (after the Pages deploy)
+  ```
 
 ## 61. Logs are kept 14 days in journald, readable after a deploy; there are no database backups, on purpose
 
@@ -1071,19 +968,18 @@ Positions are counted per page: pinning, unpinning or reordering pinned chats in
 
 ## 63. A misspelt or unknown tool parameter is an error that names it and suggests the right one
 
-Needs nothing beyond §1. The mechanism is covered by fake-backed tests over every tool: `cargo test --lib mcp::scoped::` (each tool's published input schema has `additionalProperties: false`; through `/mcp`, each tool refuses `foo` with its list of parameters, and a camelCase or upper-case spelling of each of its parameters with the right suggestion; the known parameters still work; a long unknown name is shortened) and `cargo test --lib mcp::arguments::` (when a suggestion is made, and when not). In Claude Code, with the server added as in §1 (a fresh session, so it loads the current tool list), run:
+Automated (ADR-0009): `cargo accept s63`, `cargo accept --fake s63`. With a `read` Grant it checks:
 
-```text
-Через Telegram MCP, аргументы передавай ровно как я пишу, ничего не исправляй. Текст сообщений не выводи. 1) get_messages с chat_id=<id любого чата из list_chats> и pinnedOnly=true. 2) list_chats с archive=true. 3) search_messages с query="привет" и chat=<тот же id>. 4) whoami с foo=1. 5) list_chats с limit=3. Для каждого шага выведи: ошибка или нет, код и текст ошибки.
-```
+1. `get_messages` with `pinnedOnly`: `` unknown parameter `pinnedOnly`; did you mean `pinned_only`? ``.
+2. `list_chats` with `archive`: `` … did you mean `archived`? ``.
+3. `search_messages` with `chat`: `` … did you mean `chat_id`? ``.
+4. `whoami` with `foo`: `` unknown parameter `foo`; this tool takes no parameters ``.
+5. `list_chats` with `limit: 3`: three chats, no error.
+6. Every tool the Grant lists publishes `additionalProperties: false` and refuses `foo` before it runs.
 
-1. Step 1: `invalid_params` `` unknown parameter `pinnedOnly`; did you mean `pinned_only`? ``. Before #60 it returned the whole history.
-2. Step 2: `` unknown parameter `archive`; did you mean `archived`? ``. Before #60 it returned the main list.
-3. Step 3: `` unknown parameter `chat`; did you mean `chat_id`? ``. Before #60 it searched every chat.
-4. Step 4: `` unknown parameter `foo`; this tool takes no parameters ``.
-5. Step 5: three chats, no error. If Claude corrects the spelling on its own in steps 1–3 (it may, since the schema now forbids other keys), the call succeeds: note it, and that is fine too.
+No Human checks. `cargo test --lib mcp::scoped::` and `cargo test --lib mcp::arguments::` cover every tool's spellings.
 
-Then in claude.ai, in a chat with the connector (Settings → Connectors, `https://connector.tgmcp.dev/mcp`), ask "list my 3 most recent Telegram chats" and "what did I miss on Telegram?": both answer without an `unknown parameter` error. Record on #60 that Claude Code and claude.ai calls still succeed, i.e. no client puts keys of its own into `arguments`.
+Still by hand: whether clients put keys of their own into `arguments`. In Claude Code (a fresh session) and in claude.ai, ask "list my 3 most recent Telegram chats" and "what did I miss on Telegram?": both answer without an `unknown parameter` error. Record it on #60.
 
 ## 64. A poll in `media` shows its question, options, state and the results the account may see
 
@@ -1330,3 +1226,55 @@ Needs Docker with `buildx`, `gh`, and for steps 4–5 a clone with the deploy va
 5. **`latest` restored without a rebuild.** Actions → Release → Run workflow, `version` = `0.2.0`: the run's summary shows `0.2.0`, `0.2` and `latest` with one digest and `linux/amd64` and `linux/arm64`. Then `docker buildx imagetools inspect ghcr.io/qelphybox/tg-mcp:latest` lists both platforms, and on Apple silicon `docker pull ghcr.io/qelphybox/tg-mcp` works without `--platform`.
 
 6. **Health after the switch.** `curl -fsS https://connector.tgmcp.dev/healthz` → `ok`; `curl -fsS https://connector.tgmcp.dev/.well-known/oauth-authorization-server | jq -r .issuer` → `https://connector.tgmcp.dev` (unchanged). The `setup` path (`kamal setup --skip-push --version <sha>`: Docker bootstrap, then the same pull) is read through, not run.
+
+## 74. Server speech-to-text: the `-stt` image transcribes when Telegram won't (#59)
+
+Automated: `cargo accept stt` with `TG_ACCEPT_STT_MODEL` set to a whisper.cpp model (`scripts/stt-model.sh tiny <dir>`); the `acceptance` workflow fetches the tiny model and sets it. The Peer sends the Test account (no Premium) a voice message and a video message of eleven seconds of speech; the scenario checks get_media's description names `transcribed_by` and the server's fallback, that both come back `transcribed_by: "server"` (or Telegram's while the Test account still has trial transcriptions; it fails if neither was the server's) with the words said, and that the server's log has `server transcription done` lines and none of the words. On the fake world, and against an image without the feature, it has nothing to check and says so. The fallback rules, bounds (5 minutes, one at a time and 3 waiting) and the busy answer are covered by `tests/get_media_stt.rs`; real decoding and recognition by CI's `stt` job; the image (both platforms, the model loading, a missing model stopping the start) by CI's `docker-stt` job.
+
+By hand, per release:
+
+1. **The tags.** `for t in X.Y.Z-stt X.Y-stt latest-stt; do docker buildx imagetools inspect ghcr.io/qelphybox/tg-mcp:$t --format '{{json .Manifest.Digest}}'; done` prints one digest three times; `docker buildx imagetools inspect ghcr.io/qelphybox/tg-mcp:X.Y.Z-stt | grep Platform` lists `linux/amd64` and `linux/arm64`. The GitHub Release body names the `-stt` image. `:X.Y.Z` (without `-stt`) is as big as before (§67's smoke test, 25 MB budget).
+2. **A real voice message and video message, without Premium.** Run `ghcr.io/qelphybox/tg-mcp:X.Y.Z-stt` as [docs/stt.md](stt.md) says, with `ggml-base.bin`, and connect an account without Premium whose trial is used up (or that has none). Record a voice message and a video message (in Russian, about a minute each) and ask, in claude.ai or Claude Code, for get_media `transcribe` of each: both answer `transcribed_by: "server"` with roughly what was said. Note the time per call, and the container's peak memory (`docker stats` while it runs), per minute of audio, in #59.
+3. **Nothing on disk, nothing in the log.** During step 2, `docker diff <container>` shows nothing new besides `/data` (the database), and `docker logs <container> | grep -i -e '<a word you said>'` finds nothing; `server transcription done` lines carry `message_id`, `kind`, `bytes`, `audio_s` and `took_ms` only.
+
+## 75. Deploy to Render: the button makes a working instance with nothing to fill in
+
+Needs a Render account with a payment method (the Blueprint asks for the smallest paid plan, `0.5c-512mb`; delete the service afterwards), Claude Code, `curl` and `python3`. Decisions and sources: `render.yaml` comments and `docs/research/render.md`. Locally, `render.yaml` validates against Render's schema and the image run with `PORT=10000 RENDER_EXTERNAL_HOSTNAME=t.onrender.com` answers `/healthz` with issuer `https://t.onrender.com`; everything below needs Render itself.
+
+1. **The button asks nothing.** Press **Deploy to Render** in the README (or on tgmcp.dev, "Don't trust. Verify."). Render shows one web service `tg-mcp` from `ghcr.io/qelphybox/tg-mcp:latest` with a disk `tg-mcp-data` (1 GB at `/data`) and **no field to fill in**. Name the Blueprint, press **Deploy Blueprint**. In the service: Settings shows the 0.5 CPU / 512 MB plan, region Oregon (Render's default), health check path `/healthz`, 1 instance, no autoscaling; Environment holds `PORT=10000` and nothing else.
+
+2. **It starts and writes to the disk.** The deploy goes live within a few minutes. The service's Logs show `using Telegram app … source=builtin`, then `database ready db=/data/tg-mcp.db` and `listening bind=0.0.0.0:10000 public_url=https://<service>.onrender.com/ public_url_source=Render (RENDER_EXTERNAL_HOSTNAME)`. If it exits instead with `opening the database at /data/tg-mcp.db … unable to open database file`, Render mounted the disk owned by root and the image's `nonroot` user can't write it: record it on #108, the button isn't usable until that's fixed.
+
+3. **Health and issuer** (`U=https://<service>.onrender.com`):
+
+   ```sh
+   curl -fsS $U/healthz   # ok
+   curl -fsS $U/.well-known/oauth-authorization-server | python3 -c 'import json,sys; print(json.load(sys.stdin)["issuer"])'   # https://<service>.onrender.com
+   ```
+
+4. **A real login and a read.** `claude mcp add --transport http render-tg $U/mcp`, then `/mcp` → `render-tg` → Authenticate: the QR page opens on `$U`; scan it, Allow. Ask "list my latest Telegram chats" (`list_chats`): the chats appear. Telegram → Settings → Devices shows the built-in app's session; end it there when done.
+
+5. **The disk keeps the connection.** In the service, **Manual Deploy → Deploy latest reference**. The old instance stops first (a few seconds of `502`/`503`: expected with a disk). Afterwards `list_chats` from step 4 still works without logging in again.
+
+6. **What reaches the app in `X-Forwarded-For`.** `TG_MCP_TRUST_FORWARDED_FOR` is off on Render because Render doesn't document it. Find out what it does, for a later decision:
+
+   ```sh
+   for i in $(seq 1 30); do curl -s -o /dev/null -w '%{http_code} ' -X POST -H "X-Forwarded-For: 203.0.113.$i" -H 'Content-Type: application/json' -d '{"redirect_uris":["http://localhost:9/cb"]}' $U/register; done; echo
+   # expect: about 20 × 201, then 429s. Not 5: Render spreads connections over several proxy
+   # addresses (about 4, each its own bucket of 5), and a forged header never opens a new one
+   ```
+
+   Measured on 2026-12-07 (`tg-mcp-7kdm.onrender.com`): 7 requests with forged headers, then 25 without: 23 × `201` before the 429s started.
+
+   Then see the header Render actually forwards, with a throwaway echo service: New → Web Service → Existing image `mendhak/http-https-echo:latest`, plan Free, environment `HTTP_PORT=10000`. Once it's live (`E=https://<echo>.onrender.com`):
+
+   ```sh
+   curl -s -H 'X-Forwarded-For: 203.0.113.7' $E/ | python3 -c 'import json,sys; h=json.load(sys.stdin)["headers"]; print(h.get("x-forwarded-for"), "|", h.get("true-client-ip"), "|", h.get("cf-connecting-ip"))'
+   curl -s https://ifconfig.me; echo   # your own address
+   ```
+
+   Record both lines on #108: whether `203.0.113.7` is kept, and whether the right-most `X-Forwarded-For` entry is your own address or a proxy's. Only if the right-most entry is always your own address may the Blueprint turn `TG_MCP_TRUST_FORWARDED_FOR` on. Delete the echo service.
+
+7. **Streams aren't cut or held.** With the connector from step 4, ask for `get_media` with `download` on a video of a few MB: `curl -sS -o /dev/null -w '%{time_starttransfer} %{time_total} %{size_download}\n' '<the link>'` shows the first byte well before the end and the full size (no buffering, no cut). Leave Claude Code connected and idle for 10 minutes, then call `list_chats` again: it answers without re-authenticating. Render's articles state a 100-minute ceiling per HTTP request: a longer-lived event stream is closed and the client reconnects.
+
+8. **Clean up.** Delete the service and its disk in Render (Settings → Delete Web Service), and `claude mcp remove render-tg`.

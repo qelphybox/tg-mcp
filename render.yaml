@@ -1,0 +1,52 @@
+# Render Blueprint for the "Deploy to Render" button (#108). Sources for every
+# choice below, with quotes: docs/research/render.md.
+#
+# Nothing to fill in: the official image logs in through its Built-in app
+# (ADR-0007), keeps its database at /data/tg-mcp.db (set by the image) and takes
+# its public URL from RENDER_EXTERNAL_HOSTNAME (https://<service>.onrender.com).
+#
+# A persistent disk needs a paid plan. Render's Free plan can't attach one: on it
+# every redeploy, restart or spin-down would lose the database, and with it
+# every connection. That is why this Blueprint asks for the smallest paid plan.
+
+services:
+  - type: web
+    name: tg-mcp
+    runtime: image
+    image:
+      # GHCR is the image's only registry (#131). Render doesn't redeploy an image
+      # service when `latest` moves: press "Manual Deploy" (or call the service's
+      # deploy hook) after a release.
+      url: ghcr.io/qelphybox/tg-mcp:latest
+    # The smallest paid web plan (legacy name `starter`). `free` can't have a disk.
+    plan: 0.5c-512mb
+    # No `region`: Render's default (Oregon). It can't be changed after creation.
+    # Exactly one instance, no autoscaling (no `scaling` block): Live clients and
+    # Login flows live in memory. A disk pins the service to one instance anyway.
+    numInstances: 1
+    healthCheckPath: /healthz
+    disk:
+      name: tg-mcp-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      # Render documents 10000 as the default PORT "for all Render web services",
+      # but lists PORT among variables you set yourself. Setting it removes the
+      # doubt; the server listens on it (TG_MCP_BIND stays unset).
+      - key: PORT
+        value: "10000"
+      # TG_MCP_TRUST_FORWARDED_FOR stays unset (off), on purpose. tg-mcp trusts
+      # the right-most X-Forwarded-For entry only if the proxy always sets it from
+      # its own TCP peer. Render's docs say nothing about how X-Forwarded-For is
+      # built; traffic passes "through Cloudflare and Render's load balancers"
+      # (two hops, so the right-most entry may be a proxy, not the client); and
+      # Render's own rate-limit example keys on the left-most entry, which the
+      # client controls. With it off, the per-IP limits of the OAuth endpoints
+      # count Render's proxy addresses, not clients: measured on a live service
+      # (2026-12-07), about 4 of them, so the limits hold for all clients
+      # together at about 4x their per-IP value. Fine for a personal instance,
+      # and no client can pick its own bucket with a forged header.
+      #
+      # Your own Telegram app (optional): add TG_MCP_API_ID and TG_MCP_API_HASH
+      # under the service's Environment in the Render Dashboard. They aren't
+      # prompted for here, so the deploy needs no input.

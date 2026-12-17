@@ -5628,16 +5628,27 @@ mod resolve_tests {
         ]);
         let ask = || live.transcribe_audio(&peer, ChatId::User(7), 525_381);
         match ask().await {
-            Err(TgError::InvalidInput(message)) => assert!(
-                message.contains("Premium") && !message.contains("PREMIUM_ACCOUNT_REQUIRED"),
-                "{message}"
-            ),
+            Err(
+                err @ TgError::TranscriptionRefused {
+                    refusal: Refusal::PremiumRequired,
+                    message_id: 525_381,
+                },
+            ) => {
+                let message = err.to_string();
+                assert!(
+                    message.contains("Premium") && !message.contains("PREMIUM_ACCOUNT_REQUIRED"),
+                    "{message}"
+                )
+            }
             other => panic!("expected the Premium refusal, got {other:?}"),
         }
         match ask().await {
-            Err(TgError::InvalidInput(message)) => {
-                assert!(message.contains("couldn't transcribe"), "{message}")
-            }
+            Err(
+                err @ TgError::TranscriptionRefused {
+                    refusal: Refusal::Failed,
+                    ..
+                },
+            ) => assert!(err.to_string().contains("couldn't transcribe"), "{err}"),
             other => panic!("expected the failure, got {other:?}"),
         }
         // A used-up trial: honoured for the Account, never asked again.

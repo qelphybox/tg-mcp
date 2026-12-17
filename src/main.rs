@@ -31,6 +31,8 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt().with_env_filter(filter).init();
 
     let config = Config::from_env()?;
+    // Before anything else: a model set but unusable stops the start (#59).
+    let stt = tg_mcp::stt::from_config(config.stt_model.as_deref())?;
 
     let pool = db::open(&config.db_path)
         .await
@@ -74,6 +76,7 @@ async fn main() -> anyhow::Result<()> {
         clients: ClientRegistry::new(pool),
         login,
         connector: connector.clone(),
+        stt,
     };
     let shutdown = CancellationToken::new();
     let app = tg_mcp::app(&config, deps, shutdown.clone());

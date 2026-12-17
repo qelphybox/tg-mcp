@@ -18,6 +18,10 @@ pub const PEER_ID: &str = "TG_ACCEPT_PEER_ID";
 pub const CLOUD_PASSWORD: &str = "TG_ACCEPT_CLOUD_PASSWORD";
 pub const DRIVER_SESSION: &str = "TG_ACCEPT_DRIVER_SESSION";
 pub const PEER_SESSION: &str = "TG_ACCEPT_PEER_SESSION";
+/// Optional: a whisper.cpp model file. When set, the server under test runs
+/// with its own speech-to-text (#59): `cargo run --features stt`, or the
+/// file mounted into the container, as `TG_MCP_STT_MODEL`.
+pub const STT_MODEL: &str = "TG_ACCEPT_STT_MODEL";
 
 /// Every key, in the order the setup wizard asks for them.
 pub const KEYS: &[&str] = &[
@@ -165,6 +169,8 @@ pub struct AcceptConfig {
     pub cloud_password: Zeroizing<String>,
     pub driver_session: Zeroizing<Vec<u8>>,
     pub peer_session: Zeroizing<Vec<u8>>,
+    /// [`STT_MODEL`], when set.
+    pub stt_model: Option<std::path::PathBuf>,
 }
 
 impl fmt::Debug for AcceptConfig {
@@ -173,6 +179,7 @@ impl fmt::Debug for AcceptConfig {
             .field("app", &self.app)
             .field("test_account", &self.test_account)
             .field("peer_account", &self.peer_account)
+            .field("stt_model", &self.stt_model)
             .finish_non_exhaustive()
     }
 }
@@ -198,6 +205,9 @@ impl AcceptConfig {
             cloud_password: required(CLOUD_PASSWORD)?,
             driver_session: session(DRIVER_SESSION)?,
             peer_session: session(PEER_SESSION)?,
+            stt_model: get(STT_MODEL)?
+                .filter(|v| !v.trim().is_empty())
+                .map(|v| std::path::PathBuf::from(v.as_str())),
         })
     }
 }
@@ -251,6 +261,7 @@ mod tests {
             cloud_password: Zeroizing::new("pw-secret".into()),
             driver_session: Zeroizing::new(b"session-secret".to_vec()),
             peer_session: Zeroizing::new(b"session-secret".to_vec()),
+            stt_model: None,
         };
         let shown = format!("{config:?}");
         assert!(!shown.contains("secret"), "{shown}");

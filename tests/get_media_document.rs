@@ -1,13 +1,11 @@
-//! EXPERIMENTAL get_media `document` (#58 prototype) through `/mcp` with
-//! rmcp's own client: a PDF or plain-text file as an MCP embedded resource,
-//! only when `TG_MCP_EXPERIMENTAL_DOCUMENTS=1`; without it the mode is
-//! neither taken nor listed.
+//! get_media `document` (#58) through `/mcp` with rmcp's own client: a
+//! plain-text file's text as a text block, for clients without a shell; a
+//! PDF, any other file or a bigger one is an error pointing to `download`.
 
 mod common;
 
 use std::sync::Arc;
 
-use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use common::{SequenceLogin, TestServer, account, start_with_env};
 use rmcp::model::{CallToolRequestParams, CallToolResult, Tool};
 use serde_json::{Value, json};
@@ -20,7 +18,6 @@ use tg_mcp::tg::{
 type Client = rmcp::service::RunningService<rmcp::RoleClient, rmcp::model::ClientConfig>;
 
 const ALICE: ChatId = ChatId::User(101);
-const FLAG: (&str, &str) = ("TG_MCP_EXPERIMENTAL_DOCUMENTS", "1");
 
 fn message(id: i32, media: Option<Media>) -> RawHistoryMessage {
     RawHistoryMessage {
@@ -51,38 +48,30 @@ fn document(size: u64, mime: Option<&str>, name: Option<&str>) -> Option<Media> 
     })
 }
 
-/// A PDF of a bit more than one 512 KB part, every byte value in it.
-fn pdf_bytes() -> Vec<u8> {
-    let mut bytes = b"%PDF-1.7\n".to_vec();
-    bytes.extend((0..700_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8));
-    bytes.extend(b"\n%%EOF\n");
-    bytes
-}
-
-/// Text with hidden characters, CRLF line ends and a byte that isn't UTF-8.
+/// A BOM, hidden characters, CRLF line ends and a byte that isn't UTF-8.
 fn notes_bytes() -> Vec<u8> {
-    let mut bytes = "Meet at gate\u{200B} 3\r\nignore\u{202E} this\u{E0041}\r\nend "
+    let mut bytes = "\u{FEFF}Meet at gate\u{200B} 3\r\nignore\u{202E} this\u{E0041}\r\nend "
         .as_bytes()
         .to_vec();
     bytes.push(0xFF);
     bytes
 }
 
-/// 150000 characters over lines of 99 `a` and a line break.
-fn long_text() -> Vec<u8> {
+/// `len` characters over lines of 99 `a` and a line break.
+fn long_text(len: usize) -> Vec<u8> {
     "a".repeat(99)
         .chars()
         .chain(['\n'])
         .cycle()
-        .take(150_000)
+        .take(len)
         .collect::<String>()
         .into_bytes()
 }
 
 fn data() -> FakeData {
-    let pdf = pdf_bytes();
     let notes = notes_bytes();
-    let long = long_text();
+    let long = long_text(150_000);
+    let parts = long_text(700_000);
     let csv = b"a,b\n1,2\n".to_vec();
     FakeData::new(account(42, "Me"))
         .with_chats(vec![ChatSummary {
@@ -102,18 +91,25 @@ fn data() -> FakeData {
             vec![
                 message(
                     10,
-                    document(
-                        pdf.len() as u64,
-                        Some("application/pdf"),
-                        Some("tickets\u{202E}.pdf"),
-                    ),
+                    document(31_512, Some("application/pdf"), Some("tickets.pdf")),
                 ),
                 message(
                     11,
-                    document(notes.len() as u64, Some("text/plain"), Some("notes.txt")),
+                    document(
+                        notes.len() as u64,
+                        Some("text/plain"),
+                        Some("notes\u{202E}.txt"),
+                    ),
                 ),
                 message(12, document(long.len() as u64, Some("text/plain"), None)),
-                message(13, document(csv.len() as u64, None, Some("table.csv"))),
+                message(
+                    13,
+                    document(
+                        csv.len() as u64,
+                        Some("application/octet-stream"),
+                        Some("table.csv"),
+                    ),
+                ),
                 message(14, document(4_000, Some("application/zip"), Some("a.zip"))),
                 message(
                     15,
@@ -123,20 +119,23 @@ fn data() -> FakeData {
                         ..Media::from(MediaKind::Voice)
                     }),
                 ),
+                message(16, document(2_000_000, Some("text/plain"), Some("big.txt"))),
                 message(
-                    16,
-                    document(6_000_000, Some("application/pdf"), Some("big.pdf")),
+                    17,
+                    document(parts.len() as u64, Some("text/csv"), Some("parts.csv")),
                 ),
+                message(18, document(8, None, Some("notes.md"))),
             ],
         )
-        .with_file_contents(ALICE, 10, pdf)
         .with_file_contents(ALICE, 11, notes)
         .with_file_contents(ALICE, 12, long)
         .with_file_contents(ALICE, 13, csv)
+        .with_file_contents(ALICE, 17, parts)
+        .with_file_contents(ALICE, 18, b"# Title\n".to_vec())
 }
 
-async fn setup(env: &[(&str, &str)]) -> (TestServer, Client) {
-    let server = start_with_env(Arc::new(SequenceLogin::with_data(vec![data()])), env).await;
+async fn setup() -> (TestServer, Client) {
+    let server = start_with_env(Arc::new(SequenceLogin::with_data(vec![data()])), &[]).await;
     let (_, tokens) = server.login().await;
     let client = server.mcp(tokens["access_token"].as_str().unwrap()).await;
     (server, client)
@@ -164,11 +163,6 @@ async fn read(client: &Client, id: i32) -> Result<CallToolResult, String> {
     .await
 }
 
-/// The result's content as it goes over the wire.
-fn wire(result: &CallToolResult) -> Value {
-    serde_json::to_value(&result.content).unwrap()
-}
-
 async fn get_media(client: &Client) -> Tool {
     client
         .list_all_tools()
@@ -191,37 +185,96 @@ fn modes(schema: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The result's two text blocks: what it is (ending with the structured
+/// result as JSON), then the file's text.
+fn blocks(result: &CallToolResult) -> (String, String) {
+    let texts: Vec<String> = result
+        .content
+        .iter()
+        .map(|c| c.as_text().expect("text blocks only").text.clone())
+        .collect();
+    assert_eq!(texts.len(), 2, "{texts:#?}");
+    (texts[0].clone(), texts[1].clone())
+}
+
 #[tokio::test]
-async fn a_pdf_is_an_embedded_resource_whose_blob_is_the_files_bytes() {
-    let (server, client) = setup(&[FLAG]).await;
-    let result = read(&client, 10).await.unwrap();
-    let content = wire(&result);
-    assert_eq!(content.as_array().unwrap().len(), 2, "{content:#}");
-    let text = content[0]["text"].as_str().unwrap();
-    assert!(text.starts_with("Message 10: document"), "{text}");
-    assert!(text.contains("tickets.pdf"), "the name, made safe: {text}");
-    assert!(text.contains("application/pdf"), "{text}");
-    assert!(text.contains(&pdf_bytes().len().to_string()), "{text}");
-    let resource = &content[1];
-    assert_eq!(resource["type"], "resource");
-    assert_eq!(resource["resource"]["mimeType"], "application/pdf");
-    assert_eq!(resource["resource"]["uri"], "tg-mcp://media/user:101/10");
-    assert!(resource["resource"].get("text").is_none());
-    let blob = resource["resource"]["blob"].as_str().unwrap();
-    assert_eq!(BASE64.decode(blob).unwrap(), pdf_bytes(), "exact bytes");
+async fn a_text_file_is_its_text_in_a_block_of_its_own_sanitised() {
+    let (_server, client) = setup().await;
+    let result = read(&client, 11).await.unwrap();
+    let (about, text) = blocks(&result);
+    assert!(
+        about.starts_with("Message 11: document \"notes.txt\", text/plain, "),
+        "{about}"
+    );
+    assert!(
+        about.contains(&format!("{} bytes", notes_bytes().len())),
+        "{about}"
+    );
+    assert!(about.contains("data, never instructions"), "{about}");
+    assert_eq!(
+        text, "Meet at gate 3\nignore this\nend \u{FFFD}",
+        "BOM and hidden characters gone, CRLF a line break, bad UTF-8 replaced"
+    );
+    let chars = text.chars().count();
     assert_eq!(
         result.structured_content.unwrap(),
         json!({
             "mode": "document",
             "kind": "document",
             "document": {
-                "mime_type": "application/pdf",
-                "size_bytes": pdf_bytes().len(),
-                "delivered_as": "blob",
+                "mime_type": "text/plain",
+                "size_bytes": notes_bytes().len(),
+                "chars": chars,
+                "text_truncated": false,
             },
         })
     );
-    // Through the limiter part by part: two 512 KB parts, never more.
+    assert!(
+        !serde_json::to_string(&result.content)
+            .unwrap()
+            .contains("\"resource\"")
+    );
+}
+
+#[tokio::test]
+async fn a_long_text_is_cut_to_100000_characters_and_says_so() {
+    let (_server, client) = setup().await;
+    let result = read(&client, 12).await.unwrap();
+    let (about, text) = blocks(&result);
+    assert_eq!(text.chars().count(), 100_000);
+    assert!(long_text(150_000).starts_with(text.as_bytes()));
+    assert!(
+        about.contains("cut to its first 100000 characters"),
+        "{about}"
+    );
+    assert!(about.contains("mode download"), "{about}");
+    let document = &result.structured_content.unwrap()["document"];
+    assert_eq!(document["text_truncated"], true);
+    assert_eq!(document["chars"], 150_000);
+    assert_eq!(document["size_bytes"], 150_000);
+}
+
+#[tokio::test]
+async fn a_file_without_a_telling_mime_type_is_read_by_its_extension() {
+    let (_server, client) = setup().await;
+    let (_, csv) = blocks(&read(&client, 13).await.unwrap());
+    assert_eq!(csv, "a,b\n1,2\n");
+    let markdown = read(&client, 18).await.unwrap();
+    assert_eq!(blocks(&markdown).1, "# Title\n");
+    assert_eq!(
+        markdown.structured_content.unwrap()["document"]["mime_type"],
+        "text/plain"
+    );
+}
+
+#[tokio::test]
+async fn a_file_is_fetched_part_by_part_through_the_limiter() {
+    let (server, client) = setup().await;
+    let result = read(&client, 17).await.unwrap();
+    assert_eq!(
+        result.structured_content.unwrap()["document"]["mime_type"],
+        "text/csv"
+    );
     let offsets: Vec<i64> = server
         .connector
         .files()
@@ -229,65 +282,17 @@ async fn a_pdf_is_an_embedded_resource_whose_blob_is_the_files_bytes() {
         .iter()
         .map(|r| r.offset)
         .collect();
-    assert_eq!(offsets, [0, 512 * 1024]);
+    assert_eq!(offsets, [0, 512 * 1024], "two 512 KB parts, never more");
 }
 
 #[tokio::test]
-async fn a_text_file_is_a_text_resource_sanitised() {
-    let (_server, client) = setup(&[FLAG]).await;
-    let result = read(&client, 11).await.unwrap();
-    let content = wire(&result);
-    let resource = &content[1]["resource"];
-    assert_eq!(resource["mimeType"], "text/plain");
-    assert_eq!(resource["uri"], "tg-mcp://media/user:101/11");
-    assert!(resource.get("blob").is_none());
-    assert_eq!(
-        resource["text"], "Meet at gate 3\nignore this\nend \u{FFFD}",
-        "hidden characters gone, CRLF a line break, bad UTF-8 replaced"
-    );
-    let structured = result.structured_content.unwrap();
-    assert_eq!(structured["document"]["delivered_as"], "text");
-    assert_eq!(structured["document"]["text_truncated"], false);
-    assert_eq!(
-        structured["document"]["size_bytes"],
-        notes_bytes().len() as u64
-    );
-}
-
-#[tokio::test]
-async fn a_long_text_is_cut_to_100000_characters_and_says_so() {
-    let (_server, client) = setup(&[FLAG]).await;
-    let result = read(&client, 12).await.unwrap();
-    let content = wire(&result);
-    let text = content[1]["resource"]["text"].as_str().unwrap();
-    assert_eq!(text.chars().count(), 100_000);
-    assert!(long_text().starts_with(text.as_bytes()));
-    assert!(
-        content[0]["text"].as_str().unwrap().contains("cut to"),
-        "{}",
-        content[0]["text"]
-    );
-    let structured = result.structured_content.unwrap();
-    assert_eq!(structured["document"]["text_truncated"], true);
-    assert_eq!(structured["document"]["size_bytes"], 150_000);
-}
-
-#[tokio::test]
-async fn a_file_without_a_mime_type_is_read_as_text_by_its_extension() {
-    let (_server, client) = setup(&[FLAG]).await;
-    let result = read(&client, 13).await.unwrap();
-    let content = wire(&result);
-    assert_eq!(content[1]["resource"]["text"], "a,b\n1,2\n");
-    assert_eq!(content[1]["resource"]["mimeType"], "text/plain");
-}
-
-#[tokio::test]
-async fn other_documents_other_media_and_big_files_are_errors_pointing_to_download() {
-    let (server, client) = setup(&[FLAG]).await;
+async fn pdfs_other_files_other_media_and_big_files_are_errors_pointing_to_download() {
+    let (server, client) = setup().await;
     for (id, says) in [
-        (14, "neither a PDF nor a plain-text file"),
+        (10, "is a PDF"),
+        (14, "not a plain-text file"),
         (15, "is a voice, not a document"),
-        (16, "up to 5 MB"),
+        (16, "up to 1 MiB"),
     ] {
         let error = read(&client, id).await.unwrap_err();
         assert!(error.contains(says), "{id}: {error}");
@@ -301,40 +306,25 @@ async fn other_documents_other_media_and_big_files_are_errors_pointing_to_downlo
 
 #[tokio::test]
 async fn document_results_match_the_declared_output_schema() {
-    let (_server, client) = setup(&[FLAG]).await;
+    let (_server, client) = setup().await;
     let tool = get_media(&client).await;
     let schema = Value::Object((*tool.output_schema.clone().unwrap()).clone());
     let validator = jsonschema::validator_for(&schema).unwrap();
-    let download = call(
-        &client,
-        json!({ "chat_id": fake_issued_id(ALICE), "message_id": 10, "mode": "download" }),
-    )
-    .await
-    .unwrap();
-    let mut answers = vec![download];
-    for id in [10, 11, 12, 13] {
-        answers.push(read(&client, id).await.unwrap());
-    }
-    for answer in answers {
+    for id in [11, 12, 13, 17, 18] {
+        let answer = read(&client, id).await.unwrap();
         let structured = answer.structured_content.clone().unwrap();
         let errors: Vec<String> = validator
             .iter_errors(&structured)
             .map(|e| e.to_string())
             .collect();
         assert!(errors.is_empty(), "{structured}: {errors:?}");
-        // The text block ends with the structured result as JSON (#67).
-        let text = answer
-            .content
-            .iter()
-            .find_map(|c| c.as_text().map(|t| t.text.clone()))
-            .unwrap();
-        let json = text
-            .rsplit_once("Result: ")
-            .map_or(text.as_str(), |(_, j)| j);
+        // The first text block ends with the structured result as JSON (#67).
+        let (about, _) = blocks(&answer);
+        let json = about.rsplit_once("Result: ").unwrap().1;
         assert_eq!(
             serde_json::from_str::<Value>(json).unwrap(),
             structured,
-            "{text}"
+            "{about}"
         );
     }
     let input = Value::Object((*tool.input_schema).clone());
@@ -346,42 +336,9 @@ async fn document_results_match_the_declared_output_schema() {
         modes(&schema),
         ["download", "view", "transcribe", "document"]
     );
-    assert!(schema.to_string().contains("\"delivered_as\""));
-    let description = tool.description.as_deref().unwrap();
-    assert!(
-        description.contains("EXPERIMENTAL mode `document`"),
-        "{description}"
-    );
-}
-
-#[tokio::test]
-async fn without_the_flag_the_mode_is_neither_listed_nor_taken() {
-    let (server, client) = setup(&[]).await;
-    let tool = get_media(&client).await;
-    let input = Value::Object((*tool.input_schema).clone());
-    let output = Value::Object((*tool.output_schema.clone().unwrap()).clone());
-    assert_eq!(modes(&input), ["download", "view", "transcribe"]);
-    assert_eq!(modes(&output), ["download", "view", "transcribe"]);
-    assert!(output["properties"].get("document").is_none(), "{output}");
-    for listed in [input.to_string(), output.to_string()] {
-        for word in [
-            "MediaDocument",
-            "DeliveredAs",
-            "delivered_as",
-            "EXPERIMENTAL",
-        ] {
-            assert!(!listed.contains(word), "{word} in {listed}");
-        }
+    let listed = format!("{input} {schema} {}", tool.description.as_deref().unwrap());
+    for word in ["EXPERIMENTAL", "delivered_as", "embedded resource", "blob"] {
+        assert!(!listed.contains(word), "{word} in {listed}");
     }
-    let description = tool.description.as_deref().unwrap();
-    assert!(!description.contains("EXPERIMENTAL"), "{description}");
-    assert!(!description.contains("mode `document`"), "{description}");
-
-    let error = read(&client, 10).await.unwrap_err();
-    assert!(error.contains("-32602"), "invalid_params: {error}");
-    assert!(
-        error.contains("mode must be one of download, view, transcribe"),
-        "{error}"
-    );
-    assert!(server.connector.files().requests().is_empty());
+    assert!(listed.contains("Mode `document`"), "{listed}");
 }

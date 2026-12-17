@@ -4,6 +4,11 @@
 # No emulation: the build stage runs on the builder's own platform and
 # cross-compiles for the target one, with zig (through cargo-zigbuild) as the C
 # compiler (bundled SQLite, mimalloc) and the linker for both targets.
+#
+# The `-stt` image (#59, ADR-0006) is this file with
+# `--build-arg CARGO_FEATURES=stt`: whisper.cpp and libopus compiled in (cmake,
+# zig's C++ for both targets), the same distroless/static final stage. The
+# default build leaves CARGO_FEATURES empty and its stages as they were.
 
 FROM --platform=$BUILDPLATFORM rust:1-slim-bookworm AS build
 ARG TARGETARCH
@@ -19,6 +24,15 @@ RUN set -eu; \
     esac; \
     echo "$triple" > /triple; \
     rustup target add "$triple"
+ARG CARGO_FEATURES=
+# Only the -stt build compiles C++ with cmake (whisper.cpp, libopus). Their
+# Rust bindings come pregenerated (no libclang): both targets are LP64 Linux.
+RUN if [ -n "$CARGO_FEATURES" ]; then \
+      apt-get update \
+      && apt-get install -y --no-install-recommends cmake make \
+      && rm -rf /var/lib/apt/lists/*; \
+    fi
+ENV WHISPER_DONT_GENERATE_BINDINGS=1
 WORKDIR /src
 COPY . .
 # The Built-in app (ADR-0007) comes only as BuildKit secrets, never as ARGs
@@ -37,12 +51,22 @@ RUN --mount=type=cache,id=cargo-registry-$TARGETARCH,target=/usr/local/cargo/reg
     --mount=type=secret,id=tg_builtin_api_id,env=TG_MCP_BUILTIN_API_ID \
     --mount=type=secret,id=tg_builtin_api_hash,env=TG_MCP_BUILTIN_API_HASH \
     set -eu; triple="$(cat /triple)"; \
+    # ggml (whisper.cpp, -stt only) for a CPU family, never the builder's own:
+    # amd64 at x86-64-v3 (AVX2, FMA, F16C: about 6× faster than its SSE2
+    # default; the server refuses to start STT on a CPU without them), arm64
+    # at its NEON baseline. whisper-rs-sys passes GGML_* to cmake; nothing
+    # else reads them, so the default build is unchanged.
+    export GGML_NATIVE=OFF; \
+    if [ "$TARGETARCH" = amd64 ]; then \
+      export GGML_AVX=ON GGML_AVX2=ON GGML_FMA=ON GGML_F16C=ON GGML_BMI2=ON; \
+    fi; \
     if [ "$TG_MCP_BUILTIN_APP" = required ] \
        && { [ -z "${TG_MCP_BUILTIN_API_ID:-}" ] || [ -z "${TG_MCP_BUILTIN_API_HASH:-}" ]; }; then \
       echo "TG_MCP_BUILTIN_APP=required, but the tg_builtin_api_id / tg_builtin_api_hash secrets are missing" >&2; \
       exit 1; \
     fi; \
     cargo zigbuild --release --locked --target "$triple" \
+      ${CARGO_FEATURES:+--features "$CARGO_FEATURES"} \
     && cp "target/$triple/release/tg-mcp" /tg-mcp \
     && mkdir /data-empty
 

@@ -21,6 +21,17 @@ async fn every_scenario_passes_on_the_fake_world() {
     }
 }
 
+/// What `cargo accept --fake` does: every scenario one after another in one
+/// world, each logging the Test account in again after the one before
+/// revoked its Grants (or `/forget` deleted them).
+#[tokio::test]
+async fn a_whole_run_passes_in_one_fake_world() {
+    let world = FakeWorld::start().await.unwrap();
+    let all: Vec<&Scenario> = scenarios::ALL.iter().collect();
+    let report = run::run(world.world.clone(), &all).await;
+    assert_eq!(report.outcome(), Outcome::Pass, "{report}");
+}
+
 #[tokio::test]
 async fn the_login_waits_for_the_driver() {
     let world = FakeWorld::builder().idle_driver().start().await.unwrap();

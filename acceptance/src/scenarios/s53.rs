@@ -7,6 +7,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
+use super::util::{newest_from, newest_in_topic};
 use crate::{
     fixtures::Fixtures,
     run::{McpSession, Run, Scenario},
@@ -435,48 +436,6 @@ fn check_markdown(seen: &SeenDraft) -> Result<()> {
         "Markdown marks are left in the text Telegram holds"
     );
     Ok(())
-}
-
-/// The newest message `from` sent in `chat`.
-async fn newest_from(
-    session: &McpSession,
-    chat: &str,
-    from: i64,
-    topic: Option<i64>,
-) -> Result<i64> {
-    let mut args = json!({ "chat_id": chat, "limit": 20 });
-    if let Some(t) = topic {
-        args["topic"] = json!(t);
-    }
-    let page = session.call("get_messages", args).await?;
-    page["messages"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|m| {
-            m["sender"]["id"]
-                .as_str()
-                .is_some_and(|s| s.starts_with(&format!("user:{from}")))
-        })
-        .and_then(|m| m["id"].as_i64())
-        .with_context(|| format!("no message from {from} in {chat}"))
-}
-
-/// The newest message in a forum Topic (1: General).
-async fn newest_in_topic(session: &McpSession, forum: &str, topic: i64) -> Result<i64> {
-    let page = session
-        .call(
-            "get_messages",
-            json!({ "chat_id": forum, "topic": topic, "limit": 5 }),
-        )
-        .await?;
-    page["messages"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|m| m["id"].as_i64())
-        .find(|id| *id != topic)
-        .with_context(|| format!("no message in Topic {topic} of {forum}"))
 }
 
 /// Clears the Drafts in B and the forum. The Human checks are asked at the
