@@ -89,19 +89,6 @@ pub async fn latest(session: &McpSession, chat: &str, limit: i64) -> Result<Vec<
         .collect())
 }
 
-/// The texts of the latest `limit` messages of `chat`.
-pub async fn latest_texts(session: &McpSession, chat: &str, limit: i64) -> Result<Vec<String>> {
-    let page = session
-        .call("get_messages", json!({ "chat_id": chat, "limit": limit }))
-        .await?;
-    Ok(page["messages"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|m| m["text"].as_str().map(str::to_string))
-        .collect())
-}
-
 /// The description of `tool` in a `tools/list`.
 pub fn description<'a>(tools: &'a [Value], tool: &str) -> Result<&'a str> {
     tools

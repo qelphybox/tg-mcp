@@ -79,12 +79,11 @@ async fn authorization_code(auth: &AuthState, form: TokenForm) -> Response {
     let account_id = issued.logged_in.account.id;
     match auth
         .vault
-        .create_grant_with_send(
+        .create_grant_with_scopes(
             &request.client_id,
             account_id,
             &issued.logged_in.telegram_session,
             issued.scopes,
-            issued.send_allow_list.as_ref(),
         )
         .await
     {
@@ -94,7 +93,7 @@ async fn authorization_code(auth: &AuthState, form: TokenForm) -> Response {
 }
 
 /// A `scope` parameter is ignored: a refresh never changes a Grant's Scopes
-/// (ADR-0005), and the response's `scope` says what the Grant has.
+/// (ADR-0010), and the response's `scope` says what the Grant has.
 async fn refresh_token(auth: &AuthState, form: TokenForm) -> Response {
     let (Some(token), Some(client_id)) = (form.refresh_token.as_deref(), form.client_id.as_deref())
     else {

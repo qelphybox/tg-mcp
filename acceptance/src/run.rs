@@ -340,18 +340,7 @@ impl Run {
 
     /// [`Run::login`] for `who`.
     pub async fn login_as(&mut self, who: Who, scopes: &[&str]) -> Result<McpSession> {
-        self.login_sending(who, scopes, &[]).await
-    }
-
-    /// [`Run::login_as`] with a Send allow-list of the Chats whose ids start
-    /// with `send_to` (e.g. `user:<the Peer>` for A).
-    pub async fn login_sending(
-        &mut self,
-        who: Who,
-        scopes: &[&str],
-        send_to: &[&str],
-    ) -> Result<McpSession> {
-        let grant = login::login_sending(&self.world, who, scopes, send_to).await?;
+        let grant = login::login(&self.world, who, scopes).await?;
         self.open_session(who, grant).await
     }
 

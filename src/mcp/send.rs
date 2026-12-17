@@ -1,11 +1,14 @@
-//! The tools of the `send` Scope, in their own router, so their Scope is the
-//! block they are in:
+//! The sending tools of the `write` Scope (ADR-0010), in their own router, so
+//! their Scope is the block they are in:
 //!
 //! - `send_message` (#46) checks and formats its input as `save_draft` does,
-//!   and sends it at once (ADR-0008): only into the Grant's Send allow-list,
-//!   and never the same text to the same Chat twice within a minute of a
-//!   send ([`crate::recent_sends`]);
-//! - `react` and `mark_read` (#47) write only into the Send allow-list too.
+//!   and sends it at once (ADR-0008) to any Chat it can name, never the same
+//!   text to the same Chat twice within a minute of a send
+//!   ([`crate::recent_sends`]);
+//! - `react` and `mark_read` (#47).
+//!
+//! No rule of ours says which Chats: Telegram's own refusals (privacy
+//! settings, membership, slow mode, `PEER_FLOOD`) are reported as they come.
 //!
 //! Whether a human approves each call is the MCP client's business: the
 //! annotations ask clients to, and nothing here relies on it. Each spends the
@@ -40,8 +43,7 @@ use crate::{
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SendMessageParams {
     /// A chat id exactly as list_chats or find_chats gave it, e.g.
-    /// `user:N~H`, `channel:N~H` or `chat:N`. Only the chats the user allowed
-    /// this app to send to.
+    /// `user:N~H`, `channel:N~H` or `chat:N`.
     #[schemars(length(max = CHAT_REF_MAX_LEN), regex(pattern = CHAT_REF_PATTERN))]
     pub chat_id: String,
     /// The message, 1 to 4096 characters once formatted.
@@ -87,8 +89,7 @@ pub struct SendResult {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ReactParams {
-    /// A chat id exactly as list_chats or find_chats gave it. Only the chats
-    /// the user allowed this app to send to.
+    /// A chat id exactly as list_chats or find_chats gave it.
     #[schemars(length(max = CHAT_REF_MAX_LEN), regex(pattern = CHAT_REF_PATTERN))]
     pub chat_id: String,
     /// The message to react to, an id from get_messages.
@@ -142,8 +143,7 @@ pub struct ReactResult {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct MarkReadParams {
-    /// A chat id exactly as list_chats or find_chats gave it. Only the chats
-    /// the user allowed this app to send to.
+    /// A chat id exactly as list_chats or find_chats gave it.
     #[schemars(length(max = CHAT_REF_MAX_LEN), regex(pattern = CHAT_REF_PATTERN))]
     pub chat_id: String,
     /// Mark read up to and including this message (an id from
@@ -170,15 +170,15 @@ pub struct MarkReadResult {
     pub up_to: Option<i32>,
 }
 
-/// The tools of the `send` Scope.
+/// The sending tools of the `write` Scope.
 #[tool_router(router = send_tools, vis = "pub(super)")]
 impl TgMcp {
     #[tool(
         title = "Send message",
         description = "Send a message as the user: `text` into one chat (`chat_id` as list_chats \
 or find_chats gave it, passed verbatim), where everyone in it reads it as written by the user. \
-It is sent at once, and can't be edited or deleted afterwards. Only the chats the user allowed \
-when connecting this app work; any other is an error. `format` is `markdown` (default): \
+It is sent at once, and can't be edited or deleted afterwards. Telegram may refuse a chat (the \
+person's privacy settings, not a member, slow mode): an error says why. `format` is `markdown` (default): \
 **bold**, *italic* or _italic_, `inline code`, ``` code blocks (```lang on the first line names \
 the language), [text](https://…) links (http, https, tg and mailto); a backslash before a \
 punctuation character writes it as is; anything else, and a marker without its partner, stays \
@@ -217,7 +217,7 @@ means nothing was sent: never retry it on your own; tell the user.",
         }
         let text = compose::prepare_message(&params.text, params.format.unwrap_or_default())
             .map_err(tool_error)?;
-        let caller = writer(&parts, chat)?;
+        let caller = caller(&parts)?;
         let message = NewMessage::new(chat, text, params.reply_to, params.topic);
         let key = self
             .recent_sends
@@ -259,8 +259,7 @@ it, passed verbatim) to `emoji`, one standard Telegram reaction such as 👍 ❤
 replacing the account's previous reaction on that message; `emoji: null` removes it. Everyone \
 in the chat sees it as the user's. Custom emoji and paid (Telegram Stars) reactions are not \
 supported, and an emoji that is no standard reaction is an error that lists them; a chat whose \
-admins allow only some reactions, or none, refuses the others with an error. Only the chats the \
-user allowed when connecting this app work; any other is an error. Setting the reaction that \
+admins allow only some reactions, or none, refuses the others with an error. Setting the reaction that \
 is already there changes nothing and is no error. Counts against the account's writes budget \
 (not the chat's limit of messages). get_messages shows a message's reactions as counts. \
 Returns `status` (`set` or `removed`), the `chat_id`, `message_id` and the `emoji` as Telegram \
@@ -293,7 +292,7 @@ PEER_FLOOD, means nothing was written: never retry it on your own; tell the user
             .map(reactions::requested)
             .transpose()
             .map_err(tool_error)?;
-        let caller = writer(&parts, chat)?;
+        let caller = caller(&parts)?;
         let reacted = telegram(&parts)?
             .react(NewReaction {
                 chat,
@@ -330,8 +329,7 @@ get_messages gave it). The unread counter clears on all the account's devices, a
 private chat the other person sees their messages as read. In a forum (get_chat_info lists its \
 `topics`) `topic` marks only that Topic read (General is 1), up to its latest message or \
 `up_to`; without `topic` the whole chat. `topic` on a chat that is no forum, or a Topic it \
-doesn't have, is an error. Only the chats the user allowed when connecting this app work; any \
-other is an error. Marking read again changes nothing. Counts \
+doesn't have, is an error. Marking read again changes nothing. Counts \
 against the account's writes budget. Returns the `chat_id`, and the `topic` and `up_to` it \
 marked read (no `up_to`: up to the latest message). An error that says to retry in N s means \
 nothing was marked: never retry it on your own; tell the user.",
@@ -358,7 +356,7 @@ nothing was marked: never retry it on your own; tell the user.",
                 return Err(invalid(format!("{name} must be a positive id")));
             }
         }
-        let caller = writer(&parts, chat)?;
+        let caller = caller(&parts)?;
         let marked = telegram(&parts)?
             .mark_read(MarkRead {
                 chat,
@@ -395,15 +393,6 @@ fn refuse_duplicate(caller: &Caller, key: &SendKey, duplicate: Duplicate) -> Err
         "same text to the same chat within a minute: not sent again"
     );
     ErrorData::invalid_params(duplicate.to_string(), None)
-}
-
-/// The caller, if it may write to `chat`: only into its Send allow-list.
-fn writer(parts: &http::request::Parts, chat: ChatRef) -> Result<&Caller, ErrorData> {
-    let caller = caller(parts)?;
-    caller
-        .may_write_to(chat.chat())
-        .map_err(|refused| ErrorData::invalid_params(refused.to_string(), None))?;
-    Ok(caller)
 }
 
 #[cfg(test)]

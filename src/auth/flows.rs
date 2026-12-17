@@ -8,9 +8,8 @@ use std::{
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
-use super::{rate_limit::ClientIp, send_list::Pickers};
+use super::rate_limit::ClientIp;
 use crate::{
-    allow_list::SendAllowList,
     scope::Scopes,
     tg::{LoggedIn, LoginAttempt},
 };
@@ -26,8 +25,6 @@ pub struct AuthRequest {
     pub redirect_uri: String,
     pub code_challenge: String,
     pub state: Option<String>,
-    /// The `scope` the client asked for (`read` at least): pre-checked on Consent.
-    pub scopes: Scopes,
 }
 
 /// What a Login flow is for.
@@ -69,12 +66,6 @@ pub struct PendingLogin {
     pub progress: tokio::sync::Mutex<Progress>,
     /// Only touched while `progress` is locked.
     pub password_gate: Mutex<PasswordGate>,
-    /// The Consent screen's chat pickers, once loaded: they hold a Live client
-    /// for the logged-in session, closed when the login goes. Locked after
-    /// `progress`, never before.
-    pub send_pickers: tokio::sync::Mutex<Option<Pickers>>,
-    /// How many times loading the pickers was tried.
-    pub picker_loads: std::sync::atomic::AtomicU32,
     client: ClientIp,
     created: Instant,
 }
@@ -92,8 +83,6 @@ pub struct IssuedCode {
     pub logged_in: LoggedIn,
     /// What the user allowed on Consent: the new Grant's Scopes.
     pub scopes: Scopes,
-    /// With `send`: the Chats chosen on Consent, to seal with the new Grant.
-    pub send_allow_list: Option<SendAllowList>,
     expires: Instant,
 }
 
@@ -208,8 +197,6 @@ impl Flows {
                 purpose,
                 progress: tokio::sync::Mutex::new(Progress::InProgress(attempt)),
                 password_gate: Mutex::default(),
-                send_pickers: tokio::sync::Mutex::default(),
-                picker_loads: Default::default(),
                 client,
                 created: Instant::now(),
             }),
@@ -245,13 +232,7 @@ impl Flows {
             .filter(|l| l.created.elapsed() < LOGIN_TTL)
     }
 
-    pub fn issue_code(
-        &self,
-        request: AuthRequest,
-        logged_in: LoggedIn,
-        scopes: Scopes,
-        send_allow_list: Option<SendAllowList>,
-    ) -> String {
+    pub fn issue_code(&self, request: AuthRequest, logged_in: LoggedIn, scopes: Scopes) -> String {
         let mut codes = self.codes.lock().expect("flows lock");
         codes.retain(|_, c| c.expires > Instant::now());
         let code = new_id();
@@ -261,7 +242,6 @@ impl Flows {
                 request,
                 logged_in,
                 scopes,
-                send_allow_list,
                 expires: Instant::now() + CODE_TTL,
             },
         );
@@ -318,7 +298,6 @@ mod tests {
             redirect_uri: "http://127.0.0.1/cb".into(),
             code_challenge: "x".into(),
             state: None,
-            scopes: Scopes::READ_ONLY,
         }
     }
 

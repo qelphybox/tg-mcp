@@ -1,5 +1,5 @@
 //! `s53`: acceptance §53, Drafts. `save_draft` writes a formatted Draft that
-//! Telegram holds as written, only with `draft`; `get_drafts` reads them back.
+//! Telegram holds as written, only with `write`; `get_drafts` reads them back.
 //!
 //! Every Draft goes to the fixtures (A, B, the forum), never to Saved
 //! Messages: Saved Messages holds the run's lease.
@@ -16,7 +16,7 @@ use crate::{
 
 pub const SCENARIO: Scenario = Scenario {
     id: "s53",
-    title: "Drafts: formatted, replaced, cleared, in Topics, only with `draft`",
+    title: "Drafts: formatted, replaced, cleared, in Topics, only with `write`",
     run: |run| Box::pin(s53_cleaning_up(run)),
 };
 
@@ -38,7 +38,7 @@ async fn s53_cleaning_up(run: &mut Run) -> Result<()> {
 
 /// Clears every Draft s53 may have written, through the Driver.
 async fn clear_everywhere(run: &mut Run) -> Result<()> {
-    let session = run.login(&["draft"]).await?;
+    let session = run.login(&["write"]).await?;
     let fixtures = Fixtures::resolve(&session, run.world.peer_account).await?;
     for chat in [&fixtures.a, &fixtures.b, &fixtures.g] {
         save(&session, json!({ "chat_id": chat, "text": "" })).await?;
@@ -58,7 +58,7 @@ async fn clear_everywhere(run: &mut Run) -> Result<()> {
 const MARKDOWN: &str = "😀 **Release** _notes_: run `cargo test`, see [the PR](https://github.com/qelphybox/tg-mcp)\n```rust\nfn main() {}\n```";
 
 async fn s53(run: &mut Run) -> Result<()> {
-    // 1. Only a `draft` Grant has save_draft.
+    // 1. Only a `write` Grant has save_draft.
     let reader = run.login(&[]).await?;
     let fixtures = Fixtures::resolve(&reader, run.world.peer_account).await?;
     let tools = reader.tools().await?;
@@ -74,8 +74,8 @@ async fn s53(run: &mut Run) -> Result<()> {
         )
         .await?;
     match refused {
-        Err(message) if message.contains("needs the `draft` Scope") => {}
-        other => bail!("save_draft without `draft`: {other:?}"),
+        Err(message) if message.contains("needs the `write` Scope") => {}
+        other => bail!("save_draft without `write`: {other:?}"),
     }
     ensure!(
         run.world.driver.draft(&fixtures.a, None).await? == before,
@@ -85,13 +85,13 @@ async fn s53(run: &mut Run) -> Result<()> {
         "a read Grant lists get_drafts, not save_draft; calling it is refused and writes nothing",
     );
 
-    let drafter = run.login(&["draft"]).await?;
+    let drafter = run.login(&["write"]).await?;
     let tools = drafter.tools().await?;
     ensure!(
         tools.iter().any(|t| t == "save_draft") && tools.iter().any(|t| t == "get_drafts"),
-        "a draft Grant lists {tools:?}"
+        "a write Grant lists {tools:?}"
     );
-    run.passed("a draft Grant lists save_draft and get_drafts");
+    run.passed("a write Grant lists save_draft and get_drafts");
 
     // 2. Markdown becomes formatting; plain stays as typed.
     let text = run.mark(MARKDOWN);

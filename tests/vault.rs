@@ -4,10 +4,8 @@ use std::time::Duration;
 
 use tempfile::TempDir;
 use tg_mcp::{
-    allow_list::{SendAllowList, WriteRefused},
-    scope::{Scope, Scopes},
+    scope::Scopes,
     sessions::{GrantId, PausedClock, RevokeReason, TokenTtl, Vault, VaultError},
-    tg::chats::ChatId,
 };
 
 const SESSION: &[u8] = b"grammers-session-bytes: auth key, dc, peers";
@@ -324,7 +322,7 @@ async fn grants_survive_reopening_the_database() {
 async fn a_grant_keeps_its_scopes_through_refresh_and_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("vault.db");
-    let drafts: Scopes = [Scope::Draft].into_iter().collect();
+    let drafts = Scopes::READ_WRITE;
     let (issued, reader) = {
         let vault = Vault::open_path(&path, TokenTtl::default()).await.unwrap();
         let issued = vault
@@ -335,7 +333,7 @@ async fn a_grant_keeps_its_scopes_through_refresh_and_restart() {
         vault.close().await;
         (issued, reader)
     };
-    assert_eq!(issued.scopes.to_string(), "read draft");
+    assert_eq!(issued.scopes.to_string(), "read write");
     assert_eq!(reader.scopes, Scopes::READ_ONLY);
 
     let vault = Vault::open_path(&path, TokenTtl::default()).await.unwrap();
@@ -366,65 +364,46 @@ async fn a_grant_keeps_its_scopes_through_refresh_and_restart() {
     );
 }
 
-/// A `send` Grant opens with exactly the Chats chosen on Consent, through every
-/// Token, a refresh and a restart, and may write to those only; a Grant
-/// without `send` has no list and may write nowhere, whatever it is given.
+/// A Grant stored with the Scopes of before ADR-0010 (`read draft send`) opens
+/// read-only, marked as predating `write`, through every Token, a refresh
+/// and a restart; a refresh says `read`.
 #[tokio::test]
-async fn a_send_grant_keeps_its_allow_list_through_refresh_and_restart() {
+async fn a_grant_stored_with_old_scopes_stays_read_only() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("vault.db");
-    let sending: Scopes = [Scope::Send].into_iter().collect();
-    let alice = ChatId::User(7);
-    let team = ChatId::Channel(9);
-    let list = SendAllowList::new([alice, team]).unwrap();
-    let (sender, drafter) = {
+    let old = {
         let vault = Vault::open_path(&path, TokenTtl::default()).await.unwrap();
-        let sender = vault
-            .create_grant_with_send("client", 42, SESSION, sending, Some(&list))
-            .await
-            .unwrap();
-        // A list without `send` is not kept.
-        let drafts: Scopes = [Scope::Draft].into_iter().collect();
-        let drafter = vault
-            .create_grant_with_send("client", 42, SESSION, drafts, Some(&list))
-            .await
-            .unwrap();
+        let old = vault.create_grant("client", 42, SESSION).await.unwrap();
         vault.close().await;
-        (sender, drafter)
+        old
     };
-    assert_eq!(sender.scopes.to_string(), "read send");
-
-    let vault = Vault::open_path(&path, TokenTtl::default()).await.unwrap();
-    let rotated = vault
-        .refresh(sender.refresh.expose(), "client")
+    {
+        let pool = sqlx::SqlitePool::connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new().filename(&path),
+        )
         .await
         .unwrap();
+        sqlx::query("UPDATE grants SET scopes = 'read draft send'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+    }
+
+    let vault = Vault::open_path(&path, TokenTtl::default()).await.unwrap();
+    let rotated = vault.refresh(old.refresh.expose(), "client").await.unwrap();
+    assert_eq!(rotated.scopes.to_string(), "read");
     for grant in [
-        vault.open(sender.access.expose()).await.unwrap(),
+        vault.open(old.access.expose()).await.unwrap(),
         vault.open(rotated.access.expose()).await.unwrap(),
         vault
             .open_for_client(rotated.refresh.expose(), "client")
             .await
             .unwrap(),
     ] {
-        let opened = grant
-            .send_allow_list
-            .as_ref()
-            .expect("a send Grant has its list");
-        let mut chats: Vec<String> = opened.chats().map(|c| c.to_string()).collect();
-        chats.sort();
-        assert_eq!(chats, ["channel:9", "user:7"]);
-        assert_eq!(grant.may_write_to(alice), Ok(()));
-        assert_eq!(grant.may_write_to(team), Ok(()));
-        assert_eq!(
-            grant.may_write_to(ChatId::Chat(8)),
-            Err(WriteRefused::NotInAllowList(ChatId::Chat(8)))
-        );
+        assert!(!grant.scopes.writes());
+        assert!(grant.scopes.predates_write());
     }
-
-    let drafter = vault.open(drafter.access.expose()).await.unwrap();
-    assert_eq!(drafter.send_allow_list, None);
-    assert_eq!(drafter.may_write_to(alice), Err(WriteRefused::NoSendScope));
 }
 
 #[tokio::test]
@@ -433,10 +412,8 @@ async fn debug_output_never_contains_secrets() {
     let issued = vault.create_grant("client", 42, SESSION).await.unwrap();
     let grant = vault.open(issued.access.expose()).await.unwrap();
 
-    let list = SendAllowList::new([ChatId::User(4_711_000_042)]).unwrap();
-    let sending: Scopes = [Scope::Send].into_iter().collect();
     let sender = vault
-        .create_grant_with_send("client", 42, SESSION, sending, Some(&list))
+        .create_grant_with_scopes("client", 42, SESSION, Scopes::READ_WRITE)
         .await
         .unwrap();
     let sender = vault.open(sender.access.expose()).await.unwrap();
@@ -445,7 +422,6 @@ async fn debug_output_never_contains_secrets() {
     assert!(!printed.contains(issued.access.expose()));
     assert!(!printed.contains(issued.refresh.expose()));
     assert!(!printed.contains("grammers-session-bytes"));
-    assert!(!printed.contains("4711000042"), "a listed Chat: {printed}");
     assert!(
         printed.contains(issued.grant_id.as_str()),
         "ids stay visible: {printed}"

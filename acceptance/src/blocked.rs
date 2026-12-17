@@ -104,7 +104,7 @@ mod tests {
             server_message("Telegram limits password attempts. Try again in 2 minutes.").is_some()
         );
         assert_eq!(server_message("unknown parameter `foo`"), None);
-        assert_eq!(server_message("save_draft needs the `draft` Scope"), None);
+        assert_eq!(server_message("save_draft needs the `write` Scope"), None);
     }
 
     #[test]

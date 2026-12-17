@@ -43,6 +43,8 @@ pub struct TestServer {
     pub connector: FakeConnector,
     /// The server's vault, to look at what a Grant holds.
     pub vault: Arc<Vault>,
+    /// The server's database, to plant what an earlier release stored.
+    pub pool: sqlx::SqlitePool,
     shutdown: CancellationToken,
     _dir: TempDir,
 }
@@ -126,8 +128,6 @@ const RELAXED_LIMITS: &[(&str, &str)] = &[
     ("TG_MCP_TOKEN_BURST", "10000"),
     ("TG_MCP_MEDIA_PER_MINUTE", "10000"),
     ("TG_MCP_MEDIA_BURST", "10000"),
-    ("TG_MCP_CONSENT_CHATS_PER_MINUTE", "10000"),
-    ("TG_MCP_CONSENT_CHATS_BURST", "10000"),
 ];
 
 /// A server with extra environment variables on top of the test defaults.
@@ -183,7 +183,7 @@ async fn serve(
     let vault = Arc::new(vault);
     let deps = Deps {
         vault: vault.clone(),
-        clients: ClientRegistry::new(pool),
+        clients: ClientRegistry::new(pool.clone()),
         login,
         connector: Arc::new(connector.clone()),
         stt,
@@ -209,6 +209,7 @@ async fn serve(
         http,
         connector,
         vault,
+        pool,
         shutdown,
         _dir: dir,
     }

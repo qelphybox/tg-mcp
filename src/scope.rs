@@ -1,39 +1,38 @@
-//! Scopes: the kinds of access a Grant has (ADR-0005). Shared by the OAuth
+//! Scopes: the kinds of access a Grant has (ADR-0010). Shared by the OAuth
 //! layer (requested at `/authorize`, chosen on Consent, returned by `/token`),
 //! the vault (stored with the Grant) and the MCP layer (which tools a caller
 //! sees and may call).
 
 use std::fmt;
 
-/// One kind of access. `read` is always granted; the others are chosen by the
-/// user on the Consent screen, and changing them means a new Grant.
+/// One kind of access. `read` is always granted; `write` is chosen by the
+/// user on the Consent screen, and changing it means a new Grant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Scope {
-    /// Read chats, messages and media.
+    /// Every tool that only fetches data.
     Read,
-    /// Write Drafts: text left in a Chat's input field; only the user sends it.
-    Draft,
-    /// Send messages, within the Grant's Send allow-list.
-    Send,
-    /// Organize the Account's chats.
-    Organize,
+    /// Every tool that changes anything in Telegram, in any Chat a tool can name.
+    Write,
 }
+
+/// Scope names of before ADR-0010. Asked for at `/authorize` they mean
+/// `write`; stored with a Grant they make it read-only and [`Scopes::predates_write`].
+const LEGACY_WRITE: [&str; 3] = ["draft", "send", "organize"];
 
 impl Scope {
     /// Every Scope, in canonical order: the order of `scopes_supported` and of a
     /// granted `scope` string.
-    pub const ALL: [Scope; 4] = [Scope::Read, Scope::Draft, Scope::Send, Scope::Organize];
+    pub const ALL: [Scope; 2] = [Scope::Read, Scope::Write];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Scope::Read => "read",
-            Scope::Draft => "draft",
-            Scope::Send => "send",
-            Scope::Organize => "organize",
+            Scope::Write => "write",
         }
     }
 
     /// The Scope named exactly `name` (OAuth scope tokens are case-sensitive).
+    /// The legacy names are not Scopes: see [`Scopes::parse_request`].
     pub fn parse(name: &str) -> Option<Scope> {
         Scope::ALL.into_iter().find(|scope| scope.as_str() == name)
     }
@@ -50,11 +49,18 @@ impl fmt::Display for Scope {
 }
 
 /// A set of Scopes that always contains [`Scope::Read`]. Displays as an OAuth
-/// `scope` value: space-separated, in canonical order (`read draft`).
+/// `scope` value: space-separated, in canonical order (`read write`).
+///
+/// A read-only set may also be marked as [predating write](Scopes::predates_write):
+/// a Grant stored with `draft`, `send` or `organize`. The mark is not a Scope
+/// and is never displayed; it only changes what a refused write says.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Scopes(u8);
 
-/// Longest `scope` value `/authorize` accepts: every Scope once, with room for
+/// The mark of a Grant that predates `write`; above every Scope's bit.
+const PREDATES_WRITE: u8 = 1 << 7;
+
+/// Longest `scope` value `/authorize` accepts: every name once, with room for
 /// repeats, never a reason to parse kilobytes.
 pub const MAX_SCOPE_PARAM_LEN: usize = 256;
 
@@ -67,9 +73,17 @@ impl Scopes {
     /// `read` alone: what every Grant has, and all a Grant from before Scopes has.
     pub const READ_ONLY: Scopes = Scopes(1);
 
-    /// These Scopes plus `scope`.
+    /// `read write`.
+    pub const READ_WRITE: Scopes = Scopes(1 | 2);
+
+    /// These Scopes plus `scope`. Adding `write` drops the predating mark.
     pub fn with(self, scope: Scope) -> Scopes {
-        Scopes(self.0 | scope.bit())
+        let scopes = Scopes(self.0 | scope.bit());
+        if scope == Scope::Write {
+            Scopes(scopes.0 & !PREDATES_WRITE)
+        } else {
+            scopes
+        }
     }
 
     pub fn contains(self, scope: Scope) -> bool {
@@ -81,14 +95,21 @@ impl Scopes {
         Scope::ALL.into_iter().filter(move |s| self.contains(*s))
     }
 
-    /// Whether any Scope beyond `read` is in the set.
+    /// Whether `write` is in the set.
     pub fn writes(self) -> bool {
-        self != Scopes::READ_ONLY
+        self.contains(Scope::Write)
+    }
+
+    /// Read-only because the Grant was stored with `draft`, `send` or
+    /// `organize` before `write` existed: connecting again gets writes back.
+    pub fn predates_write(self) -> bool {
+        self.0 & PREDATES_WRITE != 0
     }
 
     /// An OAuth `scope` request value (space-separated, RFC 6749 §3.3). Missing or
-    /// empty means `read`; `read` is added either way. An unknown name fails the
-    /// whole request.
+    /// empty means `read`; `read` is added either way. `draft`, `send` and
+    /// `organize` ask for `write` (a client may have cached old metadata). An
+    /// unknown name fails the whole request.
     pub fn parse_request(value: Option<&str>) -> Result<Scopes, UnknownScope> {
         let value = value.unwrap_or_default();
         if value.len() > MAX_SCOPE_PARAM_LEN {
@@ -96,21 +117,26 @@ impl Scopes {
         }
         value.split(' ').filter(|name| !name.is_empty()).try_fold(
             Scopes::READ_ONLY,
-            |scopes, name| {
-                Scope::parse(name)
-                    .map(|s| scopes.with(s))
-                    .ok_or(UnknownScope)
+            |scopes, name| match Scope::parse(name) {
+                Some(scope) => Ok(scopes.with(scope)),
+                None if LEGACY_WRITE.contains(&name) => Ok(scopes.with(Scope::Write)),
+                None => Err(UnknownScope),
             },
         )
     }
 
     /// The Scopes stored with a Grant. A name this build doesn't know (written by
-    /// a newer one) is left out: that only ever takes access away.
+    /// a newer one) is left out: that only ever takes access away. The legacy
+    /// names grant nothing (a Send allow-list of three Chats never becomes
+    /// every Chat) and mark the set as predating `write`.
     pub fn from_stored(value: &str) -> Scopes {
-        value
-            .split(' ')
-            .filter_map(Scope::parse)
-            .fold(Scopes::READ_ONLY, Scopes::with)
+        let names = || value.split(' ');
+        let scopes: Scopes = names().filter_map(Scope::parse).collect();
+        if !scopes.writes() && names().any(|name| LEGACY_WRITE.contains(&name)) {
+            Scopes(scopes.0 | PREDATES_WRITE)
+        } else {
+            scopes
+        }
     }
 }
 
@@ -140,7 +166,11 @@ impl fmt::Display for Scopes {
 
 impl fmt::Debug for Scopes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Scopes({self})")
+        if self.predates_write() {
+            write!(f, "Scopes({self}, predates write)")
+        } else {
+            write!(f, "Scopes({self})")
+        }
     }
 }
 
@@ -152,12 +182,13 @@ mod tests {
     fn read_is_always_there_and_first() {
         assert_eq!(Scopes::READ_ONLY.to_string(), "read");
         assert_eq!(Scopes::default(), Scopes::READ_ONLY);
-        let scopes = Scopes::READ_ONLY.with(Scope::Organize).with(Scope::Draft);
-        assert_eq!(scopes.to_string(), "read draft organize");
+        let scopes = Scopes::READ_ONLY.with(Scope::Write);
+        assert_eq!(scopes, Scopes::READ_WRITE);
+        assert_eq!(scopes.to_string(), "read write");
         assert!(scopes.contains(Scope::Read));
-        assert!(!scopes.contains(Scope::Send));
         assert!(scopes.writes());
         assert!(!Scopes::READ_ONLY.writes());
+        assert!(!scopes.predates_write());
     }
 
     #[test]
@@ -166,27 +197,29 @@ mod tests {
             (None, "read"),
             (Some(""), "read"),
             (Some("read"), "read"),
-            (Some("draft"), "read draft"),
-            (Some("draft read  draft"), "read draft"),
-            (Some("organize send draft read"), "read draft send organize"),
+            (Some("write"), "read write"),
+            (Some("write read  write"), "read write"),
+            // Legacy names, from clients with cached metadata, ask for `write`.
+            (Some("draft"), "read write"),
+            (Some("read send"), "read write"),
+            (Some("organize send draft read"), "read write"),
         ] {
-            assert_eq!(
-                Scopes::parse_request(value).unwrap().to_string(),
-                expected,
-                "{value:?}"
-            );
+            let scopes = Scopes::parse_request(value).unwrap();
+            assert_eq!(scopes.to_string(), expected, "{value:?}");
+            assert!(!scopes.predates_write(), "{value:?}");
         }
     }
 
     #[test]
     fn unknown_or_oversized_requests_fail_whole() {
         for value in [
-            "write",
-            "read write",
+            "teleport",
+            "read teleport",
             "READ",
+            "Write",
             "Draft",
-            "read\tdraft",
-            "read,draft",
+            "read\twrite",
+            "read,write",
         ] {
             assert_eq!(
                 Scopes::parse_request(Some(value)),
@@ -200,17 +233,34 @@ mod tests {
 
     #[test]
     fn stored_values_round_trip_and_unknown_names_take_nothing() {
-        for scopes in [
-            Scopes::READ_ONLY,
-            Scope::ALL.into_iter().collect(),
-            [Scope::Draft].into_iter().collect(),
-        ] {
+        for scopes in [Scopes::READ_ONLY, Scopes::READ_WRITE] {
             assert_eq!(Scopes::from_stored(&scopes.to_string()), scopes);
         }
+        assert_eq!(Scopes::from_stored("read teleport"), Scopes::READ_ONLY);
         assert_eq!(
-            Scopes::from_stored("read draft teleport"),
-            [Scope::Draft].into_iter().collect()
+            Scopes::from_stored("read write teleport"),
+            Scopes::READ_WRITE
         );
         assert_eq!(Scopes::from_stored(""), Scopes::READ_ONLY);
+    }
+
+    #[test]
+    fn a_grant_stored_with_a_legacy_scope_is_read_only_and_predates_write() {
+        for stored in [
+            "read draft",
+            "read send",
+            "read draft send",
+            "read organize",
+            "read draft send organize",
+        ] {
+            let scopes = Scopes::from_stored(stored);
+            assert!(!scopes.writes(), "{stored}");
+            assert!(scopes.predates_write(), "{stored}");
+            // What a token response or a refresh says.
+            assert_eq!(scopes.to_string(), "read", "{stored}");
+        }
+        assert!(!Scopes::from_stored("read").predates_write());
+        // Never written by us, but `write` wins over a legacy name.
+        assert_eq!(Scopes::from_stored("read draft write"), Scopes::READ_WRITE);
     }
 }
