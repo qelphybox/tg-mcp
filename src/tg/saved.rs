@@ -64,7 +64,7 @@ pub fn listed(answer: &SavedDialogsAnswer, known: KnownHashes<'_>) -> (Vec<Saved
             let peer = issuer.peer(d.peer);
             SavedDialog {
                 chat_id: issuer.issue(d.peer, ChatRef::from(d.peer)).to_string(),
-                title: peer.map_or_else(|| d.peer.to_string(), |p| p.title.clone()),
+                title: peer.map_or_else(|| "Unknown chat".into(), |p| p.title.clone()),
                 is_self: peer.is_some_and(|p| p.is_self),
                 last_message_date: d.date.map(rfc3339),
             }

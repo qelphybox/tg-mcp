@@ -1829,7 +1829,9 @@ pub fn fake_issued_id(chat: ChatId) -> String {
 
 impl FakeTelegram {
     /// Where a message of Saved Messages came from, as Telegram's
-    /// `saved_peer_id` says: its original author, else the Account itself.
+    /// `saved_peer_id` says for a forward from a private chat: its original
+    /// author, else the Account itself. (Telegram files a group's message
+    /// under the group; the fake keeps no forward's source chat.)
     fn saved_source(&self, m: &RawHistoryMessage) -> ChatId {
         m.forwarded_from
             .unwrap_or(ChatId::User(self.data.account.id))

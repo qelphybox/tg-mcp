@@ -149,6 +149,13 @@ pub trait Driver: Party {
         Ok(None)
     }
 
+    /// The id of the chat Telegram files message `id` of Saved Messages
+    /// under (`saved_peer_id`), or `None` where the world can't tell.
+    async fn saved_peer_of(&self, id: i32) -> Result<Option<i64>> {
+        let _ = id;
+        Ok(None)
+    }
+
     /// Types a Draft into `chat` as another app would (plain text).
     async fn type_draft(&self, chat: &str, text: &str) -> Result<()>;
 

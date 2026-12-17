@@ -686,9 +686,33 @@ impl Driver for TgClient {
             })
             .await
             .map_err(|e| telegram(e, "messages.forwardMessages"))?;
-        sent_id(&updates, random_id)
-            .context("Telegram's answer to the forward names no message id")
-            .map(Some)
+        if let Some(id) = sent_id(&updates, random_id) {
+            return Ok(Some(id));
+        }
+        // The answer named no id: find the copy, so the run can delete it.
+        let copy = self
+            .history(tl::enums::InputPeer::PeerSelf, 10)
+            .await?
+            .iter()
+            .find_map(|m| match m {
+                tl::enums::Message::Message(m) if m.message == text => Some(m.id),
+                _ => None,
+            })
+            .context("the forward to Saved Messages left no copy there")?;
+        Ok(Some(copy))
+    }
+
+    async fn saved_peer_of(&self, id: i32) -> Result<Option<i64>> {
+        let found = self.messages(tl::enums::InputPeer::PeerSelf, &[id]).await?;
+        Ok(found
+            .into_iter()
+            .find(|m| m.id == id)
+            .and_then(|m| match m.saved_peer_id {
+                Some(tl::enums::Peer::User(u)) => Some(u.user_id),
+                Some(tl::enums::Peer::Chat(c)) => Some(c.chat_id),
+                Some(tl::enums::Peer::Channel(c)) => Some(c.channel_id),
+                None => None,
+            }))
     }
 
     async fn type_draft(&self, chat: &str, text: &str) -> Result<()> {

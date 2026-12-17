@@ -2,6 +2,9 @@
 //! saves the Peer's message from A to Saved Messages; get_chat_info lists A
 //! among its saved dialogs and get_messages `saved_from` reads it; on any
 //! other chat `saved_from` is an error.
+//!
+//! It writes one message to Saved Messages and deletes it again: the run's
+//! lease there is a Draft, which neither touches (scenarios.md).
 
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
@@ -78,6 +81,17 @@ async fn saved(run: &mut Run, undo: &mut Undo) -> Result<()> {
     // holds the Peer's fixture message from A.
     let real = undo.copy.is_some();
     let text = if real { text } else { A_HELLO.to_string() };
+
+    if let Some(copy) = undo.copy {
+        let filed = run.world.driver.saved_peer_of(copy).await?;
+        ensure!(
+            filed.is_none_or(|peer| peer == run.world.peer_account),
+            "Telegram files the copy under {filed:?}, not A"
+        );
+        run.passed(
+            "the Driver forwarded the Peer's message to Saved Messages; Telegram files it under A",
+        );
+    }
 
     // 2. get_chat_info on Saved Messages lists A, most recent first.
     let info = session
