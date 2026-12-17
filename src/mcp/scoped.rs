@@ -109,7 +109,7 @@ fn refusal(name: &str, scope: Scope, scopes: Scopes) -> String {
     if scope == Scope::Write && scopes.predates_write() {
         format!(
             "{name} needs the `write` Scope. This connection was made before tg-mcp had it \
-             (it was granted `draft` or `send`), so it is read-only now: the user connects \
+             (it was granted `draft`, `send` or `organize`), so it is read-only now: the user connects \
              again and allows writing on the consent screen."
         )
     } else {
@@ -234,7 +234,7 @@ mod tests {
         assert_eq!(
             old.message,
             "react needs the `write` Scope. This connection was made before tg-mcp had it (it \
-             was granted `draft` or `send`), so it is read-only now: the user connects again \
+             was granted `draft`, `send` or `organize`), so it is read-only now: the user connects again \
              and allows writing on the consent screen."
         );
     }

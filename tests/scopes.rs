@@ -287,7 +287,7 @@ async fn a_grant_from_before_write_reads_only_and_is_told_to_connect_again() {
         assert!(
             refused
                 .to_string()
-                .contains("made before tg-mcp had it (it was granted `draft` or `send`), so it is read-only now: the user connects again"),
+                .contains("made before tg-mcp had it (it was granted `draft`, `send` or `organize`), so it is read-only now: the user connects again"),
             "{name}: {refused}"
         );
     }
