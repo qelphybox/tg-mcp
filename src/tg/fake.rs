@@ -169,8 +169,8 @@ pub struct FakeData {
     pub requirements: std::collections::HashMap<ChatId, FakeRequirement>,
 }
 
-/// What a recipient wants before taking the Account's messages
-/// (`users.getRequirementsToContact`).
+/// What a recipient wants before taking the Account's messages, which
+/// Telegram enforces by refusing the send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FakeRequirement {
@@ -2510,7 +2510,9 @@ impl Telegram for FakeTelegram {
         }
         // Telegram's own refusal: the Account never offers Stars.
         match self.data.requirements.get(&chat) {
-            Some(FakeRequirement::Stars(stars)) => return Err(send::charges_stars(chat, *stars)),
+            Some(FakeRequirement::Stars(stars)) => {
+                return Err(send::charges_stars(chat, Some(*stars)));
+            }
             Some(FakeRequirement::Premium) => return Err(send::premium_required(chat)),
             None => {}
         }

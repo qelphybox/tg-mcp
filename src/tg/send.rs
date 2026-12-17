@@ -106,12 +106,13 @@ pub fn already_sent() -> TgError {
 }
 
 /// What a send to `chat` says when Telegram refused it because the recipient
-/// charges `stars` Stars per message (`ALLOW_PAYMENT_REQUIRED_N`): tg-mcp
-/// never pays (ADR-0010's never-list), so nothing went out. A Draft costs
-/// nothing.
-pub fn charges_stars(chat: ChatId, stars: u32) -> TgError {
+/// charges `stars` Stars per message (`ALLOW_PAYMENT_REQUIRED_N`; `None`
+/// when Telegram named no price): this server never pays (ADR-0010's
+/// never-list), so nothing went out. A Draft costs nothing.
+pub fn charges_stars(chat: ChatId, stars: Option<u32>) -> TgError {
+    let price = stars.map_or_else(|| "Stars".to_string(), |n| format!("{n} Stars"));
     TgError::InvalidInput(format!(
-        "{chat} charges {stars} Stars per message (ALLOW_PAYMENT_REQUIRED): tg-mcp never pays \
+        "{chat} charges {price} per message (ALLOW_PAYMENT_REQUIRED): this server never pays \
          Stars, so nothing was sent; don't retry. The user can send it from Telegram, or \
          save_draft the text there for them (Drafts cost nothing)"
     ))

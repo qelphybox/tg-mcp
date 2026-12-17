@@ -1075,7 +1075,7 @@ impl Telegram for LiveClient {
                 },
                 Some(chat),
                 |err| {
-                    paid_refusal(err, chat)
+                    recipient_refusal(err, chat)
                         .or_else(|| write_refusal(err, chat, placement, "the message"))
                 },
             )
@@ -1438,12 +1438,12 @@ fn write_refusal(
 /// `allow_paid_stars` is never set, so Telegram refuses instead of charging),
 /// or Telegram Premium. Asked for nothing in advance: the refusal is free and
 /// always current.
-fn paid_refusal(err: &InvocationError, chat: ChatId) -> Option<TgError> {
+fn recipient_refusal(err: &InvocationError, chat: ChatId) -> Option<TgError> {
     let InvocationError::Rpc(rpc) = err else {
         return None;
     };
     match rpc.name.as_str() {
-        "ALLOW_PAYMENT_REQUIRED" => Some(send::charges_stars(chat, rpc.value?)),
+        "ALLOW_PAYMENT_REQUIRED" => Some(send::charges_stars(chat, rpc.value)),
         "PRIVACY_PREMIUM_REQUIRED" => Some(send::premium_required(chat)),
         _ => None,
     }
@@ -6931,7 +6931,7 @@ mod send_tests {
     }
 
     #[tokio::test]
-    async fn a_recipient_that_charges_stars_is_refused_by_telegram_never_paid() {
+    async fn a_recipient_who_charges_stars_or_wants_premium_is_refused_by_telegram_never_paid() {
         let (live, _dir) = cold_client().await;
         type Send = tl::functions::messages::SendMessage;
         live.answers.lock().unwrap().extend([
