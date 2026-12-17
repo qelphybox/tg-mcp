@@ -22,6 +22,8 @@ const BOB: ChatId = ChatId::User(102);
 const SHY: ChatId = ChatId::User(103);
 const FAMILY: ChatId = ChatId::Chat(404);
 const BIG: ChatId = ChatId::Channel(300);
+/// A broadcast channel the account posts in.
+const NEWS: ChatId = ChatId::Channel(500);
 /// 2026-11-06T00:00:00Z
 const DAY: i32 = 1_793_923_200;
 
@@ -74,7 +76,9 @@ async fn client() -> (common::TestServer, Client) {
             chat(SHY, "Shy", ChatKind::Private),
             chat(FAMILY, "Family", ChatKind::Group),
             chat(BIG, "Big", ChatKind::Supergroup),
+            chat(NEWS, "News", ChatKind::Channel),
         ])
+        .with_messages(NEWS, vec![message(7, None)])
         .with_messages(ALICE, vec![message(1, Some(ALICE)), message(2, None)])
         .with_messages(SHY, vec![message(3, None)])
         .with_messages(FAMILY, vec![message(4, None), message(5, Some(BOB))])
@@ -212,6 +216,8 @@ async fn when_telegram_does_not_tell_the_answer_says_why() {
         // Not the account's own message: only its own have read receipts.
         (ALICE, 1, "not_own_message"),
         (FAMILY, 5, "not_own_message"),
+        // Telegram tells nobody who read a channel post.
+        (NEWS, 7, "channel"),
     ];
     for (chat, id, why) in cases {
         let page = audience(

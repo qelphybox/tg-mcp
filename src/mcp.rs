@@ -1738,7 +1738,7 @@ impl TgMcp {
             )
             .await
             .map_err(tool_error)?;
-        page.audience = Some(audience);
+        page.audience = Some(bound_audience(audience));
         Ok(Json(bound_history(page, Reach::Chain)))
     }
 
@@ -1898,6 +1898,21 @@ fn bound_chat_info(mut info: ChatInfo) -> ChatInfo {
         }
     }
     info
+}
+
+/// Cut readers' and reactors' names like members' (a reactor may be a
+/// channel with a long title).
+fn bound_audience(mut audience: audience::Audience) -> audience::Audience {
+    for reader in audience.read_by.iter_mut().flatten() {
+        reader.name = reader
+            .name
+            .take()
+            .map(|n| shorten(&n, MAX_MEMBER_NAME_CHARS));
+    }
+    for reactor in audience.reactions.iter_mut().flatten() {
+        reactor.name = shorten(&reactor.name, MAX_MEMBER_NAME_CHARS);
+    }
+    audience
 }
 
 /// Cut members' names to size. No member is cut off the page: the backend

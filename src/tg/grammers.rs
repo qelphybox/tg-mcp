@@ -834,6 +834,9 @@ impl Telegram for LiveClient {
         let mut peers = Vec::new();
         let read = if !own {
             RawRead::Unknown(Unknown::NotOwnMessage)
+        } else if self.is_broadcast(id).await? {
+            // Telegram tells nobody who read a channel post.
+            RawRead::Unknown(Unknown::Channel)
         } else if matches!(chat, ChatId::User(_)) {
             match self
                 .refusable(
@@ -1578,6 +1581,30 @@ impl LiveClient {
             (Err(TgError::InvalidInput(_)), Some(why)) => Ok(Err(why)),
             (Err(err), _) => Err(err),
         }
+    }
+
+    /// Whether a Chat is a broadcast channel: one `channels.getChannels`
+    /// for a channel id, nothing for any other.
+    async fn is_broadcast(&self, id: ChatRef) -> Result<bool, TgError> {
+        let chat = id.chat();
+        if !matches!(chat, ChatId::Channel(_)) {
+            return Ok(false);
+        }
+        let channel = self.input_channel(id).await?;
+        let chats = match self
+            .call(
+                &tl::functions::channels::GetChannels { id: vec![channel] },
+                Some(chat),
+            )
+            .await?
+        {
+            tl::enums::messages::Chats::Chats(c) => c.chats,
+            tl::enums::messages::Chats::Slice(c) => c.chats,
+        };
+        Ok(self
+            .described(Vec::new(), chats)
+            .iter()
+            .any(|p| p.id == chat && p.kind == ChatKind::Channel))
     }
 
     /// The users `ids` this client has hashes for, named by one

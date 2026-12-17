@@ -79,7 +79,10 @@ async fn audience(run: &mut Run, undo: &mut Undo) -> Result<()> {
         (Some(a), Some(g)) => (a, g),
         _ => (FAKE_AUDIENCE_A, FAKE_AUDIENCE_G),
     };
-    let read_before = run.world.driver.read_state(&fixtures.a, None).await?;
+    let read_before = (
+        run.world.driver.read_state(&fixtures.a, None).await?,
+        run.world.driver.read_state(&fixtures.g, None).await?,
+    );
 
     // 2. A: when the Peer read it, or why Telegram doesn't say; the Peer's 👍.
     let a = of(&session, &fixtures.a, in_a).await?;
@@ -126,15 +129,16 @@ async fn audience(run: &mut Run, undo: &mut Undo) -> Result<()> {
     run.passed("a message of the Peer's: read_unknown not_own_message");
 
     // 5. Nothing was marked read on the Test account's side.
-    let read_after = run.world.driver.read_state(&fixtures.a, None).await?;
+    let read_after = (
+        run.world.driver.read_state(&fixtures.a, None).await?,
+        run.world.driver.read_state(&fixtures.g, None).await?,
+    );
     ensure!(
-        read_after.up_to == read_before.up_to,
-        "reading the audience moved A's read mark from {} to {}",
-        read_before.up_to,
-        read_after.up_to
+        read_after == read_before,
+        "reading the audience moved the read marks of A and G from {read_before:?} to {read_after:?}"
     );
     run.passed(if real {
-        "A's read mark is where it was: reading the audience marked nothing read"
+        "A's and G's read marks and unread counts are where they were: reading the audience marked nothing read"
     } else {
         "the fake keeps no read marks but the server's own mark_read: none was made"
     });

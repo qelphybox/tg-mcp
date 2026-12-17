@@ -2199,8 +2199,12 @@ impl Telegram for FakeTelegram {
             .get(&chat)
             .and_then(|all| all.iter().find(|a| a.message_id == message_id));
         let refused = |code: &str| Unknown::of(code).unwrap_or(Unknown::NotAvailable);
+        let broadcast = self.data.chats.iter().any(|c| {
+            c.kind == ChatKind::Channel && c.id.parse::<ChatRef>().is_ok_and(|r| r.chat() == chat)
+        });
         let read = match (own, found.map(|a| &a.read)) {
             (false, _) => RawRead::Unknown(Unknown::NotOwnMessage),
+            (true, _) if broadcast => RawRead::Unknown(Unknown::Channel),
             (true, Some(FakeRead::At(date))) => RawRead::At(*date),
             (true, Some(FakeRead::Readers(readers))) => RawRead::Readers(
                 readers

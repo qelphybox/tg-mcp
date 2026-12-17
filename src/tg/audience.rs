@@ -57,9 +57,11 @@ impl Unknown {
             "MESSAGE_TOO_OLD" | "MSG_TOO_OLD" => Unknown::TooOld,
             "CHAT_TOO_BIG" => Unknown::GroupTooBig,
             "BROADCAST_FORBIDDEN" => Unknown::Channel,
-            "PEER_ID_INVALID" | "CHAT_ADMIN_REQUIRED" | "CHANNEL_PRIVATE" | "MSG_ID_INVALID" => {
-                Unknown::NotAvailable
-            }
+            "PEER_ID_INVALID"
+            | "CHAT_ADMIN_REQUIRED"
+            | "CHANNEL_PRIVATE"
+            | "MSG_ID_INVALID"
+            | "MESSAGE_ID_INVALID" => Unknown::NotAvailable,
             _ => return None,
         })
     }
@@ -216,4 +218,27 @@ pub fn bad_cursor() -> TgError {
          first page"
             .into(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn telegrams_refusals_say_why_and_anything_else_is_an_error() {
+        for (code, why) in [
+            ("USER_PRIVACY_RESTRICTED", Unknown::HiddenByThem),
+            ("YOUR_PRIVACY_RESTRICTED", Unknown::HiddenByYou),
+            ("MESSAGE_NOT_READ_YET", Unknown::NotReadYet),
+            ("MESSAGE_TOO_OLD", Unknown::TooOld),
+            ("MSG_TOO_OLD", Unknown::TooOld),
+            ("CHAT_TOO_BIG", Unknown::GroupTooBig),
+            ("BROADCAST_FORBIDDEN", Unknown::Channel),
+            ("MESSAGE_ID_INVALID", Unknown::NotAvailable),
+        ] {
+            assert_eq!(Unknown::of(code), Some(why), "{code}");
+        }
+        assert_eq!(Unknown::of("FLOOD_WAIT_30"), None);
+        assert_eq!(Unknown::of("AUTH_KEY_UNREGISTERED"), None);
+    }
 }
