@@ -4,6 +4,7 @@ use crate::run::Scenario;
 
 mod login;
 mod login_peer;
+mod public_posts;
 mod resolve;
 mod s22;
 mod s42;
@@ -32,6 +33,7 @@ pub static ALL: &[Scenario] = &[
     s59::SCENARIO,
     s63::SCENARIO,
     resolve::SCENARIO,
+    public_posts::SCENARIO,
     stt::SCENARIO,
     write::SCENARIO,
     // Last: it deletes every connection of the Test account on the server.

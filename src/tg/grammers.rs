@@ -869,6 +869,10 @@ impl Telegram for LiveClient {
     }
 
     async fn search_messages(&self, query: SearchQuery) -> Result<SearchPage, TgError> {
+        if query.scope == SearchScope::Public {
+            let quota = self.posts_quota(&query.text).await?;
+            search::check_posts_quota(&quota, unix_now())?;
+        }
         if let SearchScope::Chat {
             chat,
             topic: Some(_),
@@ -1770,6 +1774,40 @@ impl LiveClient {
                 )
                 .await?
             }
+            RequestScope::Public {
+                hashtag,
+                offset_rate,
+                offset_peer,
+                offset_id,
+            } => {
+                let offset_peer = offset_peer
+                    .and_then(|peer| {
+                        direct_input_peer(peer).or_else(|| {
+                            self.cached(peer.chat())
+                                .map(|hash| input_peer(peer.chat(), Some(hash)))
+                        })
+                    })
+                    .unwrap_or(tl::enums::InputPeer::Empty);
+                let (hashtag, query) = if hashtag {
+                    (Some(q), None)
+                } else {
+                    (None, Some(q))
+                };
+                self.call(
+                    &tl::functions::channels::SearchPosts {
+                        hashtag,
+                        query,
+                        offset_rate,
+                        offset_peer,
+                        offset_id,
+                        limit,
+                        // Never: ADR-0010, no payments.
+                        allow_paid_stars: None,
+                    },
+                    None,
+                )
+                .await?
+            }
         };
         let (messages, topics, chats, users, complete, next_rate) = match answer {
             tl::enums::messages::Messages::Messages(m) => {
@@ -1787,14 +1825,40 @@ impl LiveClient {
         };
         let returned = messages.len();
         let forums = raw_forums(&chats, topics);
+        let left = chats
+            .iter()
+            .filter(|c| !chat_joined(c))
+            .map(tl_chat_id)
+            .collect();
         let peers = self.described(users, chats);
         Ok(SearchAnswer {
+            left,
             messages: messages.into_iter().filter_map(raw_found_message).collect(),
             returned,
             complete,
             next_rate,
             peers,
             forums,
+        })
+    }
+
+    /// One `channels.checkSearchPostsFlood` (method class Search): whether
+    /// a public post search for `query` is within the free quota.
+    async fn posts_quota(&self, query: &str) -> Result<search::PostsQuota, TgError> {
+        let tl::enums::SearchPostsFlood::Flood(flood) = self
+            .call(
+                &tl::functions::channels::CheckSearchPostsFlood {
+                    query: Some(query.trim().to_string()),
+                },
+                None,
+            )
+            .await?;
+        Ok(search::PostsQuota {
+            query_is_free: flood.query_is_free,
+            total_daily: flood.total_daily,
+            remains: flood.remains,
+            wait_till: flood.wait_till,
+            stars_amount: flood.stars_amount,
         })
     }
 
@@ -5468,6 +5532,37 @@ mod resolve_tests {
             Err(TgError::InvalidInput(message)) => assert!(message.contains("expired")),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn a_public_search_asks_for_its_free_quota_first() {
+        let (live, _dir) = cold_client().await;
+        let query = SearchQuery {
+            scope: SearchScope::Public,
+            text: "#rust".into(),
+            media: None,
+            since: None,
+            until: None,
+            limit: 20,
+            cursor: None,
+        };
+        assert!(live.search_messages(query).await.is_err(), "offline");
+        // The quota check failed: no search went out after it.
+        assert_eq!(
+            sent(&live),
+            [tl::functions::channels::CheckSearchPostsFlood {
+                query: Some("#rust".into()),
+            }
+            .to_bytes()]
+        );
+        assert_eq!(
+            method_class::<tl::functions::channels::SearchPosts>(),
+            MethodClass::Search
+        );
+        assert_eq!(
+            method_class::<tl::functions::channels::CheckSearchPostsFlood>(),
+            MethodClass::Search
+        );
     }
 
     #[tokio::test]

@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Public posts across channels** (#167): `search_messages` with `public: true` searches posts of public channels across Telegram (`channels.searchPosts`), joined or not, by words or one `#hashtag`. Hits have the usual shape; their chat is marked `joined: false` where the account isn't in it, and reads with `get_messages` `around_id`. Telegram's free daily quota is checked first (`channels.checkSearchPostsFlood`): once it is used up the call is refused with when it resets, and Stars are never paid. Not combined with `chat_id`, `from`, `topic` or the other filters. A global search no longer covers chats the account isn't in, also in the fake.
 - **find_chats understands what you paste** (#165): a whole `@username` or a `t.me/name` link also finds a public chat, channel, user or bot the account hasn't joined, marked `joined: false`, and `get_messages`, `get_chat_info` and `get_media` read it without joining. A message link (`t.me/name/123`, `t.me/c/123/456`, with a Topic part in forums) answers the chat with `message_id` for `get_messages` `around_id`. An invite link (`t.me/+…`, `t.me/joinchat/…`) is previewed (`invite`: title, type, member count, `joined`, description) with `messages.checkChatInvite`, never imported. Resolving runs in a method class of its own: its `FLOOD_WAIT` (Telegram's limits on `contacts.resolveUsername` are tight) says how long and holds back nothing else. The server refuses to call any method that joins or leaves a chat, whatever asks for it.
 
 ## 0.5.0
