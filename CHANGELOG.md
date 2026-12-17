@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Landing page
+
+- **Voice messages say what they need.** The "What is a Telegram MCP server?" answer (both languages, the visible text and its FAQ schema) and `llms.txt` now say that transcribing a voice message takes Telegram Premium or Telegram's free trial, and that without them only a self-hosted server with speech-to-text does it. `llms.txt` also lists get_media's `document` mode (plain-text files read as text) and the `-stt` image.
+
 ## 0.4.0
 
 ### New
