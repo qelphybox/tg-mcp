@@ -105,6 +105,29 @@ pub fn already_sent() -> TgError {
     TgError::InvalidInput(ALREADY_SENT.into())
 }
 
+/// What a send to `chat` says when Telegram refused it because the recipient
+/// charges `stars` Stars per message (`ALLOW_PAYMENT_REQUIRED_N`; `None`
+/// when Telegram named no price): this server never pays (ADR-0010's
+/// never-list), so nothing went out. A Draft costs nothing.
+pub fn charges_stars(chat: ChatId, stars: Option<u32>) -> TgError {
+    let price = stars.map_or_else(|| "Stars".to_string(), |n| format!("{n} Stars"));
+    TgError::InvalidInput(format!(
+        "{chat} charges {price} per message (ALLOW_PAYMENT_REQUIRED): this server never pays \
+         Stars, so nothing was sent; don't retry. The user can send it from Telegram, or \
+         save_draft the text there for them (Drafts cost nothing)"
+    ))
+}
+
+/// What a send to `chat` says when Telegram refused it because the recipient
+/// accepts messages only from Premium users or contacts
+/// (`PRIVACY_PREMIUM_REQUIRED`).
+pub fn premium_required(chat: ChatId) -> TgError {
+    TgError::InvalidInput(format!(
+        "{chat} accepts messages only from Telegram Premium users or contacts \
+         (PRIVACY_PREMIUM_REQUIRED): nothing was sent; don't retry, tell the user"
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -92,6 +92,8 @@ pub const FAKE_G: ChatId = ChatId::Chat(9003);
 pub const FAKE_WORK: i32 = 2;
 /// The Peer's message in G that mentions the Test account, unseen.
 pub const FAKE_G_MENTION: i32 = 12;
+/// [`fixtures::PUBLIC_CHANNEL`]: public, not joined.
+pub const FAKE_PUBLIC: ChatId = ChatId::Channel(9004);
 
 fn summary(id: ChatId, title: &str, kind: ChatKind) -> ChatSummary {
     ChatSummary {
@@ -241,6 +243,16 @@ pub fn test_account_with_fixtures() -> FakeData {
         // finds these, the Peer's mention and a reaction on G's third.
         .with_unread_mentions(FAKE_G, &[FAKE_G_MENTION])
         .with_unread_reactions(FAKE_G, &[5])
+        .with_public(vec![ChatSummary {
+            username: Some(fixtures::PUBLIC_CHANNEL.into()),
+            ..summary(FAKE_PUBLIC, "Telegram News", ChatKind::Channel)
+        }])
+        .with_messages(
+            FAKE_PUBLIC,
+            (1..=3)
+                .map(|n| message(n, &format!("Telegram news {n}"), None, None))
+                .collect(),
+        )
         .with_allowed_reactions(FAKE_G, &[fixtures::G_REACTION])
         .with_chat_folders(vec![FakeChatFolder {
             id: FAKE_WORK,
