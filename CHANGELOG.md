@@ -6,6 +6,10 @@
 
 - **Saved Messages as Topics** (#163). `get_chat_info` on Saved Messages lists its `saved_dialogs`, the chats its messages were saved from (`messages.getSavedDialogs`: chat id, title, last message date; at most 50, `saved_dialogs_truncated` beyond), and `get_messages` `saved_from: <chat_id>` reads only the messages saved from that chat (`messages.getSavedHistory`), paged by `before_id`. `saved_from` on any other chat is an error.
 
+### Changed
+
+- **send_message says so when a recipient charges Stars** (#98). Telegram refuses a send to a user, group or channel that charges Stars per message (`ALLOW_PAYMENT_REQUIRED`), since the server never offers to pay (ADR-0010's never-list); that refusal now comes back as an invalid-params error naming the chat and the price, saying nothing was sent, not to retry, and that the user can send it from Telegram or have it saved as a Draft. A recipient who takes messages only from Premium users or contacts (`PRIVACY_PREMIUM_REQUIRED`) is explained the same way. No extra Telegram call per send: nothing is asked in advance.
+
 ## 0.5.0
 
 ### Read this before upgrading
