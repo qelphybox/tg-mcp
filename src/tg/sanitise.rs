@@ -774,8 +774,13 @@ impl Telegram for Sanitised {
         self.0.search_messages(query).await.map(sanitised)
     }
 
-    async fn find_chats(&self, query: &str, limit: usize) -> Result<FoundChats, TgError> {
-        self.0.find_chats(query, limit).await.map(sanitised)
+    async fn find_chats(
+        &self,
+        query: &str,
+        limit: usize,
+        public: bool,
+    ) -> Result<FoundChats, TgError> {
+        self.0.find_chats(query, limit, public).await.map(sanitised)
     }
 
     async fn media_file(&self, chat: ChatRef, message_id: i32) -> Result<MediaFile, TgError> {
@@ -805,6 +810,10 @@ impl Telegram for Sanitised {
 
     async fn get_drafts(&self) -> Result<Drafts, TgError> {
         self.0.get_drafts().await.map(sanitised)
+    }
+
+    fn watch_messages(&self) -> Result<super::wait::Watch, TgError> {
+        self.0.watch_messages()
     }
 
     /// What the model writes goes to Telegram as it is: the sanitiser cleans
