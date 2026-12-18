@@ -3,8 +3,12 @@
 use crate::run::Scenario;
 
 mod audience;
+mod bot_commands;
+mod counts;
 mod login;
 mod login_peer;
+mod one_member;
+mod public_posts;
 mod public_search;
 mod resolve;
 mod s22;
@@ -16,6 +20,8 @@ mod s58;
 mod s59;
 mod s60;
 mod s63;
+mod saved;
+mod similar;
 mod smoke;
 mod stt;
 mod unread;
@@ -28,6 +34,9 @@ pub static ALL: &[Scenario] = &[
     login::SCENARIO,
     login_peer::SCENARIO,
     audience::SCENARIO,
+    bot_commands::SCENARIO,
+    one_member::SCENARIO,
+    counts::SCENARIO,
     s22::SCENARIO,
     s42::SCENARIO,
     s53::SCENARIO,
@@ -36,7 +45,10 @@ pub static ALL: &[Scenario] = &[
     s58::SCENARIO,
     s59::SCENARIO,
     s63::SCENARIO,
+    saved::SCENARIO,
     resolve::SCENARIO,
+    similar::SCENARIO,
+    public_posts::SCENARIO,
     public_search::SCENARIO,
     stt::SCENARIO,
     unread::SCENARIO,

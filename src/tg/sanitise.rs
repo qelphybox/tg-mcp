@@ -416,8 +416,10 @@ impl Untrusted for MessagePage {
                 target: _,
                 thread_root: _,
                 comments: _,
+                post_author,
             } = message;
             clean_text(text, sanitise, media.is_some());
+            clean_opt(post_author);
             if let Some(media) = media {
                 clean_media(media);
             }
@@ -451,10 +453,24 @@ impl Untrusted for ChatInfo {
             birthday: _,
             common_chats_count: _,
             common_chats,
+            similar,
             topics,
             topics_truncated: _,
+            saved_dialogs,
+            saved_dialogs_truncated: _,
+            commands,
+            commands_truncated: _,
+            // Numbers only.
+            counts: _,
         } = self;
         clean(title);
+        for command in commands.iter_mut().flatten() {
+            clean(&mut command.command);
+            clean(&mut command.description);
+        }
+        for dialog in saved_dialogs.iter_mut().flatten() {
+            clean(&mut dialog.title);
+        }
         clean_opt(username);
         for text in [description, bio, bot_description] {
             if let Some(value) = text {
@@ -466,7 +482,7 @@ impl Untrusted for ChatInfo {
             }
         }
         clean_opt_visible(phone);
-        for chat in common_chats.iter_mut().flatten() {
+        for chat in common_chats.iter_mut().chain(similar.iter_mut()).flatten() {
             clean_found_chat(chat);
         }
         for Topic {
@@ -502,6 +518,7 @@ impl Untrusted for SearchPage {
                         id: _,
                         title,
                         kind: _,
+                        joined: _,
                     },
                 id: _,
                 date: _,
@@ -573,6 +590,7 @@ impl Untrusted for MemberPage {
             total: _,
             members_hidden: _,
             next_cursor: _,
+            not_a_member: _,
         } = self;
         for member in members {
             let Member {
@@ -582,9 +600,15 @@ impl Untrusted for MemberPage {
                 role: _,
                 bot: _,
                 is_self: _,
+                rank,
+                // Dates and ids this server issues.
+                joined_at: _,
+                invited_by: _,
+                promoted_by: _,
             } = member;
             clean(name);
             clean_opt_visible(username);
+            clean_opt_visible(rank);
         }
     }
 }
@@ -762,8 +786,21 @@ impl Telegram for Sanitised {
         Ok(audience)
     }
 
+    async fn message_counts(
+        &self,
+        chat: ChatRef,
+        topic: Option<i32>,
+    ) -> Result<crate::tg::counts::MessageCounts, TgError> {
+        // Numbers only.
+        self.0.message_counts(chat, topic).await
+    }
+
     async fn common_chats(&self, user: ChatRef, limit: usize) -> Result<FoundChats, TgError> {
         self.0.common_chats(user, limit).await.map(sanitised)
+    }
+
+    async fn similar_chats(&self, chat: ChatRef, limit: usize) -> Result<FoundChats, TgError> {
+        self.0.similar_chats(chat, limit).await.map(sanitised)
     }
 
     async fn get_members(&self, query: MembersQuery) -> Result<MemberPage, TgError> {
@@ -1054,10 +1091,15 @@ mod tests {
                 role: Role::Admin,
                 bot: false,
                 is_self: false,
+                rank: None,
+                joined_at: None,
+                invited_by: None,
+                promoted_by: None,
             }],
             total: Some(1),
             members_hidden: false,
             next_cursor: None,
+            not_a_member: false,
         };
         page.sanitise();
         let member = &page.members[0];
@@ -1189,6 +1231,7 @@ mod tests {
             "user:1".into(),
             vec![ChatMessage {
                 comments: None,
+                post_author: None,
                 id: 1,
                 date: "2026-11-06T00:00:00Z".into(),
                 sender: Some(Sender {
@@ -1216,6 +1259,7 @@ mod tests {
         let mut found = SearchPage {
             hits: vec![SearchHit {
                 chat: HitChat {
+                    joined: true,
                     id: "channel:2~AAAAAAAAAAE".into(),
                     title: "T\u{202E}eam".into(),
                     kind: ChatKind::Supergroup,
@@ -1284,6 +1328,7 @@ mod tests {
     fn message(text: &str) -> ChatMessage {
         ChatMessage {
             comments: None,
+            post_author: None,
             id: 1,
             date: "2026-11-06T00:00:00Z".into(),
             sender: Some(Sender {
@@ -1308,6 +1353,7 @@ mod tests {
     fn hit(snippet: &str, media: Option<MediaKind>) -> SearchHit {
         SearchHit {
             chat: HitChat {
+                joined: true,
                 id: "channel:2".into(),
                 title: "Te\u{2029}am".into(),
                 kind: ChatKind::Supergroup,

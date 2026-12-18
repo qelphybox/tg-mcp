@@ -54,6 +54,7 @@ fn member(id: i64, name: &str, username: Option<&str>, role: Role) -> FakeMember
         username: username.map(str::to_string),
         bot: false,
         role,
+        detail: Default::default(),
     }
 }
 

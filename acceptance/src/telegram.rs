@@ -21,8 +21,8 @@ use crate::{
     blocked,
     config::{self, App},
     world::{
-        Clip, Driver, EntityKind, OutboxRead, Party, Peer, PeerFile, PeerPlace, ReadState,
-        SeenDraft, SeenEntity, SeenMessage, UnreadCounts,
+        Clip, Driver, EntityKind, OutboxRead, Party, Peer, PeerFile, PeerPlace, PublicBot,
+        ReadState, SeenDraft, SeenEntity, SeenMessage, UnreadCounts,
     },
 };
 
@@ -675,6 +675,165 @@ impl Driver for TgClient {
         }
     }
 
+    async fn save_to_saved(&self, chat: &str, text: &str) -> Result<Option<i32>> {
+        let from_peer = input_peer(chat)?;
+        let id = self
+            .history(from_peer.clone(), 30)
+            .await?
+            .iter()
+            .find_map(|m| match m {
+                tl::enums::Message::Message(m) if m.message == text => Some(m.id),
+                _ => None,
+            })
+            .with_context(|| format!("no message reading {text:?} in {chat}"))?;
+        let random_id = random_id();
+        let updates = self
+            .client
+            .invoke(&tl::functions::messages::ForwardMessages {
+                silent: true,
+                background: false,
+                with_my_score: false,
+                drop_author: false,
+                drop_media_captions: false,
+                noforwards: false,
+                allow_paid_floodskip: false,
+                from_ephemeral: false,
+                from_peer,
+                id: vec![id],
+                random_id: vec![random_id],
+                to_peer: tl::enums::InputPeer::PeerSelf,
+                top_msg_id: None,
+                reply_to: None,
+                schedule_date: None,
+                schedule_repeat_period: None,
+                send_as: None,
+                quick_reply_shortcut: None,
+                effect: None,
+                video_timestamp: None,
+                allow_paid_stars: None,
+                suggested_post: None,
+            })
+            .await
+            .map_err(|e| telegram(e, "messages.forwardMessages"))?;
+        if let Some(id) = sent_id(&updates, random_id) {
+            return Ok(Some(id));
+        }
+        // The answer named no id: find the copy, so the run can delete it.
+        let copy = self
+            .history(tl::enums::InputPeer::PeerSelf, 10)
+            .await?
+            .iter()
+            .find_map(|m| match m {
+                tl::enums::Message::Message(m) if m.message == text => Some(m.id),
+                _ => None,
+            })
+            .context("the forward to Saved Messages left no copy there")?;
+        Ok(Some(copy))
+    }
+
+    async fn saved_peer_of(&self, id: i32) -> Result<Option<i64>> {
+        let found = self.messages(tl::enums::InputPeer::PeerSelf, &[id]).await?;
+        Ok(found
+            .into_iter()
+            .find(|m| m.id == id)
+            .and_then(|m| match m.saved_peer_id {
+                Some(tl::enums::Peer::User(u)) => Some(u.user_id),
+                Some(tl::enums::Peer::Chat(c)) => Some(c.chat_id),
+                Some(tl::enums::Peer::Channel(c)) => Some(c.channel_id),
+                None => None,
+            }))
+    }
+
+    async fn public_bot(&self, username: &str) -> Result<PublicBot> {
+        let bot = crate::fixtures::resolve_user(self, username).await?;
+        anyhow::ensure!(bot.bot, "@{username} is no bot");
+        let tl::enums::users::UserFull::Full(full) = self
+            .client
+            .invoke(&tl::functions::users::GetFullUser {
+                id: tl::enums::InputUser::User(tl::types::InputUser {
+                    user_id: bot.id,
+                    access_hash: bot.access_hash.unwrap_or(0),
+                }),
+            })
+            .await
+            .map_err(|e| telegram(e, "users.getFullUser"))?;
+        let tl::enums::UserFull::Full(user) = full.full_user;
+        let commands = user
+            .bot_info
+            .and_then(|tl::enums::BotInfo::Info(info)| info.commands)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|tl::enums::BotCommand::Command(c)| c.command)
+            .collect();
+        Ok(PublicBot {
+            chat_id: tg_mcp::tg::chats::ChatRef::new(
+                tg_mcp::tg::chats::ChatId::User(bot.id),
+                bot.access_hash,
+            )
+            .to_string(),
+            commands: Some(commands),
+        })
+    }
+
+    async fn joined(&self, chat: &str, user: i64) -> Result<Option<i64>> {
+        let peer = input_peer(chat)?;
+        if let Some(channel) = input_channel(&peer) {
+            let them = self
+                .dialogs()
+                .await?
+                .users
+                .into_iter()
+                .find_map(|u| match u {
+                    tl::enums::User::User(u) if u.id == user => u.access_hash,
+                    _ => None,
+                })
+                .context("the user is not among the Test account's dialogs")?;
+            let tl::enums::channels::ChannelParticipant::Participant(p) = self
+                .client
+                .invoke(&tl::functions::channels::GetParticipant {
+                    channel,
+                    participant: tl::enums::InputPeer::User(tl::types::InputPeerUser {
+                        user_id: user,
+                        access_hash: them,
+                    }),
+                })
+                .await
+                .map_err(|e| telegram(e, "channels.getParticipant"))?;
+            use tl::enums::ChannelParticipant as P;
+            return Ok(match p.participant {
+                P::Participant(p) => Some(p.date),
+                P::ParticipantSelf(p) => Some(p.date),
+                P::Admin(p) => Some(p.date),
+                _ => None,
+            }
+            .map(i64::from));
+        }
+        let tl::enums::InputPeer::Chat(c) = peer else {
+            bail!("{chat} is no group");
+        };
+        let tl::enums::messages::ChatFull::Full(full) = self
+            .client
+            .invoke(&tl::functions::messages::GetFullChat { chat_id: c.chat_id })
+            .await
+            .map_err(|e| telegram(e, "messages.getFullChat"))?;
+        let tl::enums::ChatFull::Full(f) = full.full_chat else {
+            bail!("{chat} is no basic group");
+        };
+        let tl::enums::ChatParticipants::Participants(ps) = f.participants else {
+            return Ok(None);
+        };
+        use tl::enums::ChatParticipant as P;
+        Ok(ps
+            .participants
+            .into_iter()
+            .find_map(|p| match p {
+                P::Participant(p) if p.user_id == user => Some(p.date),
+                P::Admin(p) if p.user_id == user => Some(p.date),
+                _ => None,
+            })
+            .map(i64::from))
+    }
+
     async fn type_draft(&self, chat: &str, text: &str) -> Result<()> {
         self.save_draft(input_peer(chat)?, text).await
     }
@@ -920,7 +1079,16 @@ impl Peer for TgClient {
     }
 
     async fn send_file(&self, test_account: i64, file: &PeerFile) -> Result<Option<i32>> {
-        let (peer, _) = self.place(test_account, PeerPlace::A).await?;
+        self.send_file_to(test_account, PeerPlace::A, file).await
+    }
+
+    async fn send_file_to(
+        &self,
+        test_account: i64,
+        place: PeerPlace,
+        file: &PeerFile,
+    ) -> Result<Option<i32>> {
+        let (peer, _) = self.place(test_account, place).await?;
         let mut stream = std::io::Cursor::new(file.bytes.as_slice());
         let uploaded = self
             .client

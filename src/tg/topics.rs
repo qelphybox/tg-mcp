@@ -268,6 +268,7 @@ mod tests {
     fn message(id: i32, topic: Option<i32>) -> ChatMessage {
         ChatMessage {
             comments: None,
+            post_author: None,
             id,
             date: String::new(),
             sender: None,
@@ -351,6 +352,7 @@ mod tests {
     fn hit(chat: usize, id: i32, topic: Option<i32>) -> SearchHit {
         SearchHit {
             chat: HitChat {
+                joined: true,
                 id: format!("channel:{chat}"),
                 title: String::new(),
                 kind: ChatKind::Supergroup,

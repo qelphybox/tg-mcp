@@ -96,6 +96,16 @@ pub struct ReadState {
     pub unread: Option<i32>,
 }
 
+/// A public bot, read by the Driver.
+#[derive(Debug, Clone)]
+pub struct PublicBot {
+    /// As the server names it.
+    pub chat_id: String,
+    /// Its commands' names in its order (`bot_info.commands`), where the
+    /// world can tell.
+    pub commands: Option<Vec<String>>,
+}
+
 /// A dialog's unseen mentions and reactions.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct UnreadCounts {
@@ -149,11 +159,43 @@ pub trait Driver: Party {
     /// for a forum, as Telegram holds it on the Test account.
     async fn draft(&self, chat: &str, topic: Option<i32>) -> Result<Option<SeenDraft>>;
 
+    /// Saves the newest of the latest messages of `chat` reading exactly
+    /// `text` to Saved Messages, as the phone's "Forward → Saved Messages"
+    /// does; the copy's id in Saved Messages, or `None` where the world
+    /// takes no messages at run time.
+    async fn save_to_saved(&self, chat: &str, text: &str) -> Result<Option<i32>> {
+        let _ = (chat, text);
+        Ok(None)
+    }
+
+    /// The public bot `@username` as the server names it (`user:N~H`, the
+    /// Test account's access hash), found as the phone finds it
+    /// (`contacts.resolveUsername`), with its commands as Telegram holds
+    /// them.
+    async fn public_bot(&self, username: &str) -> Result<PublicBot> {
+        bail!("this world can't find @{username}")
+    }
+
+    /// When `user` joined `chat` as Telegram tells the Test account (its
+    /// participant's `date`), Unix seconds; `None` where it gives none or
+    /// the world can't tell.
+    async fn joined(&self, chat: &str, user: i64) -> Result<Option<i64>> {
+        let _ = (chat, user);
+        Ok(None)
+    }
+
     /// Writes plain `text` in `chat` as the Test account, from another app;
     /// the message's id, or `None` where the world takes no messages at run
     /// time.
     async fn say(&self, chat: &str, text: &str) -> Result<Option<i32>> {
         let _ = (chat, text);
+        Ok(None)
+    }
+
+    /// The id of the chat Telegram files message `id` of Saved Messages
+    /// under (`saved_peer_id`), or `None` where the world can't tell.
+    async fn saved_peer_of(&self, id: i32) -> Result<Option<i64>> {
+        let _ = id;
         Ok(None)
     }
 
@@ -257,6 +299,14 @@ pub trait Peer: Party {
     /// it opens the chat (`messages.readHistory`). False where the world
     /// can't.
     async fn read_place(&self, test_account: i64, place: PeerPlace) -> Result<bool>;
+    /// Sends `file` in `place`; the message's id as the Peer sees it, or
+    /// `None` where the world takes no messages at run time.
+    async fn send_file_to(
+        &self,
+        test_account: i64,
+        place: PeerPlace,
+        file: &PeerFile,
+    ) -> Result<Option<i32>>;
 
     /// Sends `file` to the Test account in A; the message's id as the Peer
     /// sees it, or `None` where the world takes no messages at run time.

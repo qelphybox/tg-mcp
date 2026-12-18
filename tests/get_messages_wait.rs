@@ -24,6 +24,7 @@ const DAY: i32 = 1_793_923_200;
 fn message(id: i32, out: bool) -> RawHistoryMessage {
     RawHistoryMessage {
         comments: None,
+        post_author: None,
         id,
         date: DAY + id,
         from: None,
