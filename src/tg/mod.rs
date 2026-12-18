@@ -36,6 +36,7 @@ pub mod session;
 pub mod topics;
 pub mod transcribe;
 pub mod view;
+pub mod wait;
 
 pub use fake::{FakeConnector, FakeLogin, FakePassword, FakeTelegram};
 
@@ -200,7 +201,14 @@ pub trait Telegram: Send + Sync + 'static {
     /// `@username` or a t.me link also resolves a public Chat the Account
     /// isn't in (`joined: false`), a message link adds the message's id, an
     /// invite link is previewed. Nothing is ever joined.
-    async fn find_chats(&self, query: &str, limit: usize) -> Result<find::FoundChats, TgError>;
+    /// With `public`, words also list Telegram's global matches after the
+    /// Account's own (#166).
+    async fn find_chats(
+        &self,
+        query: &str,
+        limit: usize,
+        public: bool,
+    ) -> Result<find::FoundChats, TgError>;
 
     /// The file of message `message_id`'s media in a Chat, fetched by id
     /// ([`download::locate`]): what it is (as get_messages describes it),
@@ -247,6 +255,12 @@ pub trait Telegram: Send + Sync + 'static {
     /// The Account's Drafts, newest first ([`drafts::assemble`]): one
     /// `messages.getAllDrafts` call.
     async fn get_drafts(&self) -> Result<drafts::Drafts, TgError>;
+
+    /// A place among the Grant's waiters for newer messages, subscribed to
+    /// the Live client's [`wait::MessageFeed`] from now on: a hint of where
+    /// each new message Telegram pushes is, and when the client goes away.
+    /// More than [`wait::MAX_WAITERS`] at once is [`TgError::InvalidInput`].
+    fn watch_messages(&self) -> Result<wait::Watch, TgError>;
 
     /// Put `draft` in its Chat's input field on all the Account's devices
     /// (`messages.saveDraft`, method class Writes, so it spends the Writes

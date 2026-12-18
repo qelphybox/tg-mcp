@@ -100,8 +100,12 @@ pub struct FindRequest {
 pub struct FoundAnswer {
     /// The Account's own Chats and contacts, in Telegram's order.
     pub my_results: Vec<ChatId>,
-    /// Global results: public Chats and users, joined or not. Never shown.
+    /// Global results: public Chats and users, joined or not. Shown only
+    /// when asked for (`public`, #166), after the Account's own.
     pub results: Vec<ChatId>,
+    /// The groups and channels of the answer the Account isn't in (their
+    /// `left` flag): shown with `joined: false`.
+    pub left: Vec<ChatId>,
     /// The answer's `users` and `chats`: they may not describe every peer,
     /// and min peers come without a usable access hash.
     pub peers: Vec<RawPeer>,
@@ -313,6 +317,7 @@ pub trait FindSource: Sync {
 pub async fn find<S: FindSource + ?Sized>(
     query: &str,
     limit: usize,
+    public: bool,
     known: KnownHashes<'_>,
     source: &S,
 ) -> Result<FoundChats, TgError> {
@@ -321,10 +326,11 @@ pub async fn find<S: FindSource + ?Sized>(
     }
     match parse(query)? {
         Wanted::Words(words) => {
-            find_chats(&words, limit, known, |r| source.contacts_search(r)).await
+            find_chats(&words, limit, public, known, |r| source.contacts_search(r)).await
         }
         Wanted::Username(name) => {
-            let mut found = find_chats(&name, limit, known, |r| source.contacts_search(r)).await?;
+            let mut found =
+                find_chats(&name, limit, public, known, |r| source.contacts_search(r)).await?;
             let exact = |c: &FoundChat| {
                 c.username
                     .as_deref()
@@ -413,6 +419,7 @@ fn found_chat(resolved: &Resolved, known: KnownHashes<'_>) -> FoundChat {
 pub async fn find_chats<F, Fut>(
     query: &str,
     limit: usize,
+    public: bool,
     known: KnownHashes<'_>,
     send: F,
 ) -> Result<FoundChats, TgError>
@@ -428,32 +435,40 @@ where
         limit: TELEGRAM_LIMIT,
     })
     .await?;
-    Ok(assemble(answer, known, limit))
+    Ok(assemble(answer, known, limit, public))
 }
 
-/// The Account's own matches, each once, at most `limit`, with issued ids.
-fn assemble(answer: FoundAnswer, known: KnownHashes<'_>, limit: usize) -> FoundChats {
+/// The Account's own matches, then with `public` the global ones, each
+/// once, at most `limit`, with issued ids; groups and channels the Account
+/// isn't in are marked `joined: false`.
+fn assemble(answer: FoundAnswer, known: KnownHashes<'_>, limit: usize, public: bool) -> FoundChats {
     let FoundAnswer {
         my_results,
-        // Public Chats the Account hasn't joined are out of bounds (#19), and
+        // Public Chats the Account hasn't joined only when asked for (#166);
         // its own public ones are in `my_results` already.
-        results: _,
+        results,
+        left,
         peers,
     } = answer;
+    let global = if public { results } else { Vec::new() };
     let issuer = Issuer::new(&peers, known);
     let mut seen = HashSet::new();
+    // Only a global result may be one the Account isn't in: its own matches
+    // read as they always did.
     let chats = my_results
         .into_iter()
-        .filter(|&chat| seen.insert(chat))
+        .map(|chat| (chat, true))
+        .chain(global.into_iter().map(|chat| (chat, false)))
+        .filter(|&(chat, _)| seen.insert(chat))
         .take(limit)
-        .map(|chat| {
+        .map(|(chat, own)| {
             let peer = issuer.peer(chat);
             FoundChat {
                 id: issuer.issue(chat, ChatRef::from(chat)).to_string(),
                 title: peer.map_or_else(|| "Unknown chat".into(), |p| p.title.clone()),
                 kind: peer.map_or_else(|| fallback_kind(chat), |p| p.kind),
                 username: peer.and_then(|p| p.username.clone()),
-                joined: true,
+                joined: own || !left.contains(&chat),
                 message_id: None,
                 topic: None,
             }
@@ -565,13 +580,14 @@ mod tests {
             my_results: vec![own, contact, own],
             // An own public chat again, and one the Account isn't in.
             results: vec![stranger, own],
+            left: vec![stranger],
             peers: vec![
                 peer(own, "Own", Some(10)),
                 peer(contact, "Contact", Some(20)),
                 peer(stranger, "Stranger", Some(30)),
             ],
         };
-        let found = assemble(answer, &unknown, 10);
+        let found = assemble(answer, &unknown, 10, false);
         assert_eq!(
             ids(&found),
             [
@@ -584,16 +600,69 @@ mod tests {
     }
 
     #[test]
+    fn public_adds_global_matches_after_own_ones_marked_when_not_joined() {
+        let own = ChatId::Channel(1);
+        let contact = ChatId::User(2);
+        let stranger = ChatId::Channel(3);
+        let bot = ChatId::User(4);
+        let answer = || FoundAnswer {
+            my_results: vec![own, contact],
+            results: vec![stranger, own, bot],
+            left: vec![stranger],
+            peers: vec![
+                peer(own, "Own", Some(10)),
+                peer(contact, "Contact", Some(20)),
+                peer(stranger, "Stranger", Some(30)),
+                peer(bot, "Bot", Some(40)),
+            ],
+        };
+        let found = assemble(answer(), &unknown, 10, true);
+        assert_eq!(
+            ids(&found),
+            [
+                ChatRef::new(own, Some(10)).to_string(),
+                ChatRef::new(contact, Some(20)).to_string(),
+                ChatRef::new(stranger, Some(30)).to_string(),
+                ChatRef::new(bot, Some(40)).to_string(),
+            ]
+        );
+        let joined: Vec<bool> = found.chats.iter().map(|c| c.joined).collect();
+        assert_eq!(joined, [true, true, false, true]);
+        // Own ones first, within the limit.
+        assert_eq!(ids(&assemble(answer(), &unknown, 2, true)).len(), 2);
+        assert!(
+            assemble(answer(), &unknown, 2, true)
+                .chats
+                .iter()
+                .all(|c| c.joined)
+        );
+        // Without it, unchanged: an own match Telegram describes as left
+        // (a channel the Account was banned from) reads as before.
+        assert_eq!(ids(&assemble(answer(), &unknown, 10, false)).len(), 2);
+        let banned = FoundAnswer {
+            left: vec![own, stranger],
+            ..answer()
+        };
+        assert!(
+            assemble(banned, &unknown, 10, false)
+                .chats
+                .iter()
+                .all(|c| c.joined)
+        );
+    }
+
+    #[test]
     fn ids_carry_the_hash_telegram_sent_and_never_an_invented_one() {
         let min = ChatId::User(5);
         let ghost = ChatId::Channel(6);
         let group = ChatId::Chat(7);
         let answer = FoundAnswer {
+            left: Vec::new(),
             my_results: vec![min, ghost, group],
             results: Vec::new(),
             peers: vec![peer(min, "Min", None), peer(group, "Group", None)],
         };
-        let found = assemble(answer, &unknown, 10);
+        let found = assemble(answer, &unknown, 10, false);
         assert_eq!(ids(&found), ["user:5", "channel:6", "chat:7"]);
         assert_eq!(
             (found.chats[1].title.as_str(), found.chats[1].kind),
@@ -606,6 +675,7 @@ mod tests {
     fn the_answer_is_cut_to_limit_after_repeats_are_dropped() {
         let chats: Vec<ChatId> = (1..=8).map(ChatId::User).collect();
         let answer = FoundAnswer {
+            left: Vec::new(),
             my_results: [chats[0], chats[0]]
                 .into_iter()
                 .chain(chats.iter().copied())
@@ -614,7 +684,7 @@ mod tests {
             peers: Vec::new(),
         };
         assert_eq!(
-            ids(&assemble(answer, &unknown, 3)),
+            ids(&assemble(answer, &unknown, 3, false)),
             ["user:1", "user:2", "user:3"]
         );
     }
@@ -622,9 +692,10 @@ mod tests {
     #[test]
     fn telegram_is_asked_for_more_than_the_caller_wants() {
         let mut sent = Vec::new();
-        let found = now(find_chats("alice", 2, &unknown, |request| {
+        let found = now(find_chats("alice", 2, false, &unknown, |request| {
             sent.push(request);
             std::future::ready(Ok(FoundAnswer {
+                left: Vec::new(),
                 my_results: (1..=5).map(ChatId::User).collect(),
                 ..FoundAnswer::default()
             }))
@@ -639,7 +710,7 @@ mod tests {
             }]
         );
         for limit in [0, 51] {
-            let result = now(find_chats("alice", limit, &unknown, |_| async {
+            let result = now(find_chats("alice", limit, false, &unknown, |_| async {
                 unreachable!("nothing is asked of Telegram")
             }));
             assert!(matches!(result, Err(TgError::InvalidInput(_))));
@@ -757,6 +828,7 @@ mod tests {
                 })
                 .collect();
             Ok(FoundAnswer {
+                left: Vec::new(),
                 my_results: mine.iter().map(|p| p.id).collect(),
                 results: Vec::new(),
                 peers: mine.into_iter().cloned().collect(),
@@ -823,7 +895,7 @@ mod tests {
             public: vec![named(news, "Daily News", "daily_news", 90)],
             ..Source::default()
         };
-        let found = now(find("@alice_s", 10, &unknown, &source)).unwrap();
+        let found = now(find("@alice_s", 10, false, &unknown, &source)).unwrap();
         assert_eq!(
             ids(&found),
             [ChatRef::new(ChatId::User(1), Some(10)).to_string()]
@@ -834,7 +906,7 @@ mod tests {
             "an own match: no resolve"
         );
 
-        let found = now(find("@daily_news", 10, &unknown, &source)).unwrap();
+        let found = now(find("@daily_news", 10, false, &unknown, &source)).unwrap();
         assert_eq!(ids(&found), [ChatRef::new(news, Some(90)).to_string()]);
         assert!(!found.chats[0].joined);
         assert_eq!(found.chats[0].username.as_deref(), Some("daily_news"));
@@ -844,10 +916,10 @@ mod tests {
         );
 
         // Nobody has it: the search's answer, empty.
-        let found = now(find("@nobody_here", 10, &unknown, &source)).unwrap();
+        let found = now(find("@nobody_here", 10, false, &unknown, &source)).unwrap();
         assert!(found.chats.is_empty());
         // Words never resolve.
-        now(find("daily_news", 10, &unknown, &source)).unwrap();
+        now(find("daily_news", 10, false, &unknown, &source)).unwrap();
         assert_eq!(calls(&source).last().unwrap(), "search daily_news");
     }
 
@@ -860,7 +932,7 @@ mod tests {
         };
         // An own exact @username needs no resolving.
         assert_eq!(
-            now(find("@alice_s", 10, &unknown, &source))
+            now(find("@alice_s", 10, false, &unknown, &source))
                 .unwrap()
                 .chats
                 .len(),
@@ -868,22 +940,22 @@ mod tests {
         );
         // `@alice` found something, but the flood still says how long.
         assert!(matches!(
-            now(find("@alice", 10, &unknown, &source)),
+            now(find("@alice", 10, false, &unknown, &source)),
             Err(TgError::FloodWait { seconds: 9000, .. })
         ));
         assert_eq!(
-            now(find("alice", 10, &unknown, &source))
+            now(find("alice", 10, false, &unknown, &source))
                 .unwrap()
                 .chats
                 .len(),
             1
         );
         assert!(matches!(
-            now(find("@nobody_here", 10, &unknown, &source)),
+            now(find("@nobody_here", 10, false, &unknown, &source)),
             Err(TgError::FloodWait { seconds: 9000, .. })
         ));
         assert!(matches!(
-            now(find("t.me/alice_s", 10, &unknown, &source)),
+            now(find("t.me/alice_s", 10, false, &unknown, &source)),
             Err(TgError::FloodWait { seconds: 9000, .. })
         ));
     }
@@ -897,7 +969,14 @@ mod tests {
             own_channels: vec![peer(forum, "Forum", Some(70))],
             ..Source::default()
         };
-        let found = now(find("https://t.me/daily_news/123", 10, &unknown, &source)).unwrap();
+        let found = now(find(
+            "https://t.me/daily_news/123",
+            10,
+            false,
+            &unknown,
+            &source,
+        ))
+        .unwrap();
         assert_eq!(found.chats.len(), 1);
         let chat = &found.chats[0];
         assert_eq!(chat.id, ChatRef::new(news, Some(90)).to_string());
@@ -907,7 +986,7 @@ mod tests {
         );
         assert_eq!(calls(&source), ["resolve daily_news"], "no search");
 
-        let found = now(find("t.me/c/77/5/12", 10, &unknown, &source)).unwrap();
+        let found = now(find("t.me/c/77/5/12", 10, false, &unknown, &source)).unwrap();
         let chat = &found.chats[0];
         assert_eq!(chat.id, ChatRef::new(forum, Some(70)).to_string());
         assert_eq!(
@@ -915,10 +994,10 @@ mod tests {
             (Some(12), Some(5), true)
         );
 
-        let err = now(find("t.me/nobody_here", 10, &unknown, &source)).unwrap_err();
+        let err = now(find("t.me/nobody_here", 10, false, &unknown, &source)).unwrap_err();
         assert!(err.to_string().contains("@nobody_here"), "{err}");
         assert!(matches!(
-            now(find("t.me/c/5/1", 10, &unknown, &source)),
+            now(find("t.me/c/5/1", 10, false, &unknown, &source)),
             Err(TgError::InvalidInput(_))
         ));
     }
@@ -936,7 +1015,7 @@ mod tests {
             invite: Some(RawInvite::Preview(preview.clone())),
             ..Source::default()
         };
-        let found = now(find("t.me/+AbCd", 10, &unknown, &source)).unwrap();
+        let found = now(find("t.me/+AbCd", 10, false, &unknown, &source)).unwrap();
         assert_eq!(found.chats, []);
         assert_eq!(found.invite, Some(preview));
         assert_eq!(calls(&source), ["invite AbCd"]);
@@ -949,7 +1028,7 @@ mod tests {
             })),
             ..Source::default()
         };
-        let found = now(find("t.me/joinchat/AbCd", 10, &unknown, &source)).unwrap();
+        let found = now(find("t.me/joinchat/AbCd", 10, false, &unknown, &source)).unwrap();
         assert_eq!(ids(&found), [ChatRef::new(club, Some(50)).to_string()]);
         let invite = found.invite.unwrap();
         assert!(invite.joined);
