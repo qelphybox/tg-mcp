@@ -5,6 +5,7 @@
 ### Added
 
 - **Saved Messages as Topics** (#163). `get_chat_info` on Saved Messages lists its `saved_dialogs`, the chats its messages were saved from (`messages.getSavedDialogs`: chat id, title, last message date; at most 50, `saved_dialogs_truncated` beyond), and `get_messages` `saved_from: <chat_id>` reads only the messages saved from that chat (`messages.getSavedHistory`), paged by `before_id`. `saved_from` on any other chat is an error.
+- **find_chats understands what you paste** (#165): a whole `@username` or a `t.me/name` link also finds a public chat, channel, user or bot the account hasn't joined, marked `joined: false`, and `get_messages`, `get_chat_info` and `get_media` read it without joining. A message link (`t.me/name/123`, `t.me/c/123/456`, with a Topic part in forums) answers the chat with `message_id` for `get_messages` `around_id`. An invite link (`t.me/+…`, `t.me/joinchat/…`) is previewed (`invite`: title, type, member count, `joined`, description) with `messages.checkChatInvite`, never imported. Resolving runs in a method class of its own: its `FLOOD_WAIT` (Telegram's limits on `contacts.resolveUsername` are tight) says how long and holds back nothing else. The server refuses to call any method that joins or leaves a chat, whatever asks for it.
 
 ### Changed
 

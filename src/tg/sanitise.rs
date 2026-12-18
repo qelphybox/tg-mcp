@@ -28,7 +28,7 @@ use super::{
     document::{self, Document},
     download::{FileError, FilePart, FileRequest, MediaFile},
     drafts::{Draft, DraftChat, Drafts, NewDraft, SavedDraft},
-    find::{FoundChat, FoundChats},
+    find::{FoundChat, FoundChats, InvitePreview},
     folders::ChatFolder,
     mark_read::{MarkRead, MarkedRead},
     members::{Member, MemberPage, MembersQuery},
@@ -530,9 +530,25 @@ impl Untrusted for SearchPage {
 
 impl Untrusted for FoundChats {
     fn sanitise(&mut self) {
-        let FoundChats { chats } = self;
+        let FoundChats { chats, invite } = self;
         for chat in chats {
             clean_found_chat(chat);
+        }
+        if let Some(InvitePreview {
+            title,
+            kind: _,
+            member_count: _,
+            joined: _,
+            about,
+        }) = invite
+        {
+            clean(title);
+            if let Some(value) = about {
+                *value = sanitise(value);
+            }
+            if about.as_deref().is_some_and(|d| d.trim().is_empty()) {
+                *about = None;
+            }
         }
     }
 }
@@ -543,6 +559,9 @@ fn clean_found_chat(chat: &mut FoundChat) {
         title,
         kind: _,
         username,
+        joined: _,
+        message_id: _,
+        topic: _,
     } = chat;
     clean(title);
     clean_opt(username);
@@ -1033,6 +1052,9 @@ mod tests {
                 title: "Fa\u{200F}mily".into(),
                 kind: ChatKind::Group,
                 username: Some("fa\u{FEFF}m".into()),
+                joined: true,
+                message_id: None,
+                topic: None,
             }]),
             ..blank_info()
         };
@@ -1206,7 +1228,17 @@ mod tests {
                 title: "Ca\u{200B}rol \u{202E}lorac".into(),
                 kind: ChatKind::Private,
                 username: Some("ca\u{2060}rol".into()),
+                joined: false,
+                message_id: None,
+                topic: None,
             }],
+            invite: Some(InvitePreview {
+                title: "Se\u{200B}cret".into(),
+                kind: ChatKind::Supergroup,
+                member_count: Some(3),
+                joined: false,
+                about: Some("\u{202E}join\u{2028}us".into()),
+            }),
         };
         chats.sanitise();
         let chat = &chats.chats[0];
@@ -1215,6 +1247,11 @@ mod tests {
             ("Carol lorac", Some("carol"))
         );
         assert_eq!(chat.id, "user:1~AAAAAAAAAAE");
+        let invite = chats.invite.as_ref().unwrap();
+        assert_eq!(
+            (invite.title.as_str(), invite.about.as_deref()),
+            ("Secret", Some("join\nus"))
+        );
     }
 
     fn message(text: &str) -> ChatMessage {
@@ -1310,7 +1347,11 @@ mod tests {
                 title: "Ca\u{2028}rol".into(),
                 kind: ChatKind::Private,
                 username: None,
+                joined: true,
+                message_id: None,
+                topic: None,
             }],
+            invite: None,
         };
         chats.sanitise();
         assert_eq!(chats.chats[0].title, "Ca rol");
