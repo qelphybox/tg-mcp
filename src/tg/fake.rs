@@ -95,6 +95,10 @@ pub struct FakeData {
     /// joining. The fake has no way to join one.
     #[serde(default)]
     pub public: Vec<ChatSummary>,
+    /// Telegram's recommended similar channels of a channel, or bots of a
+    /// bot (ids of `chats` or `public`).
+    #[serde(default)]
+    pub recommendations: std::collections::HashMap<ChatId, Vec<ChatId>>,
     /// What `channels.checkSearchPostsFlood` answers; `None`: free searches
     /// left.
     #[serde(default)]
@@ -1008,9 +1012,15 @@ impl FakeData {
             unread_reactions: Default::default(),
             invites: Vec::new(),
             resolve_flood_wait: None,
+            recommendations: Default::default(),
             posts_quota: None,
             requirements: Default::default(),
         }
+    }
+
+    pub fn with_recommendations(mut self, chat: ChatId, similar: Vec<ChatId>) -> Self {
+        self.recommendations.insert(chat, similar);
+        self
     }
 
     pub fn with_invites(mut self, invites: Vec<FakeInvite>) -> Self {
@@ -2405,6 +2415,46 @@ impl Telegram for FakeTelegram {
             (info.topics, info.topics_truncated) = (Some(listed), truncated);
         }
         Ok(info)
+    }
+
+    /// Like Telegram: a channel's or bot's recommendations, as
+    /// [`FakeData::recommendations`] lists them, cut to `limit`; public
+    /// channels the Account isn't in are not joined.
+    async fn similar_chats(&self, id: ChatRef, limit: usize) -> Result<FoundChats, TgError> {
+        self.flood()?;
+        self.check_hash(id)?;
+        let chat = id.chat();
+        let known: Vec<RawPeer> = self
+            .peers()
+            .into_iter()
+            .chain(Self::raw_peers(&self.data.public))
+            .collect();
+        let kind = known.iter().find(|p| p.id == chat).map(|p| p.kind);
+        if !matches!(kind, Some(ChatKind::Channel | ChatKind::Bot)) {
+            return Err(TgError::InvalidInput(format!(
+                "{chat} is neither a channel nor a bot: only they have similar ones"
+            )));
+        }
+        let peers: Vec<RawPeer> = self
+            .data
+            .recommendations
+            .get(&chat)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| known.iter().find(|p| p.id == *id).cloned())
+            .collect();
+        let left: Vec<ChatId> = peers
+            .iter()
+            .map(|p| p.id)
+            .filter(|id| !matches!(id, ChatId::User(_)) && self.is_public(*id))
+            .collect();
+        self.remember(&peers);
+        Ok(find::similar_chats(
+            &peers,
+            &left,
+            &|chat| self.known(chat),
+            limit,
+        ))
     }
 
     /// Like `messages.getSearchCounters`: each kind counted in the Chat's

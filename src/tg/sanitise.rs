@@ -451,6 +451,7 @@ impl Untrusted for ChatInfo {
             birthday: _,
             common_chats_count: _,
             common_chats,
+            similar,
             topics,
             topics_truncated: _,
             saved_dialogs,
@@ -479,7 +480,7 @@ impl Untrusted for ChatInfo {
             }
         }
         clean_opt_visible(phone);
-        for chat in common_chats.iter_mut().flatten() {
+        for chat in common_chats.iter_mut().chain(similar.iter_mut()).flatten() {
             clean_found_chat(chat);
         }
         for Topic {
@@ -770,6 +771,10 @@ impl Telegram for Sanitised {
 
     async fn common_chats(&self, user: ChatRef, limit: usize) -> Result<FoundChats, TgError> {
         self.0.common_chats(user, limit).await.map(sanitised)
+    }
+
+    async fn similar_chats(&self, chat: ChatRef, limit: usize) -> Result<FoundChats, TgError> {
+        self.0.similar_chats(chat, limit).await.map(sanitised)
     }
 
     async fn get_members(&self, query: MembersQuery) -> Result<MemberPage, TgError> {

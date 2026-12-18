@@ -187,6 +187,18 @@ pub trait Telegram: Send + Sync + 'static {
         limit: usize,
     ) -> Result<find::FoundChats, TgError>;
 
+    /// Telegram's recommended similar channels of a channel
+    /// (`channels.getChannelRecommendations`) or similar bots of a bot
+    /// (`bots.getBotRecommendations`), at most `limit`
+    /// ([`find::MAX_SIMILAR`]), groups and channels the Account isn't in
+    /// marked `joined: false`. Another kind of Chat is
+    /// [`TgError::InvalidInput`].
+    async fn similar_chats(
+        &self,
+        chat: chats::ChatRef,
+        limit: usize,
+    ) -> Result<find::FoundChats, TgError>;
+
     /// One page of a group's, supergroup's or channel's members
     /// ([`members::get_members`]): Telegram's listing for a supergroup or
     /// channel, ours over the whole list for a basic group and for admins. A
