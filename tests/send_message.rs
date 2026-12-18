@@ -18,7 +18,7 @@ use rmcp::{RoleClient, model::CallToolRequestParams, service::RunningService};
 use serde_json::{Value, json};
 use tg_mcp::tg::{
     chats::{ChatId, ChatKind, ChatSummary},
-    fake::{FIRST_SENT_ID, FakeData, FakeMember, FakeMembers, fake_issued_id},
+    fake::{FIRST_SENT_ID, FakeData, FakeMember, FakeMembers, FakeRequirement, fake_issued_id},
     members::Role,
 };
 
@@ -31,8 +31,8 @@ const CLUB: ChatId = ChatId::Chat(300);
 /// A member of the club the Account has no dialog with.
 const CAROL: ChatId = ChatId::User(103);
 
-fn data() -> FakeData {
-    let chat = |id: ChatId, title: &str, kind| ChatSummary {
+fn chat(id: ChatId, title: &str, kind: ChatKind) -> ChatSummary {
+    ChatSummary {
         id: id.to_string(),
         title: title.into(),
         kind,
@@ -43,7 +43,10 @@ fn data() -> FakeData {
         muted: false,
         marked_unread: false,
         last_message: None,
-    };
+    }
+}
+
+fn data() -> FakeData {
     FakeData::new(account(ME, "Me"))
         .with_chats(vec![
             chat(ALICE, "Alice", ChatKind::Private),
@@ -151,6 +154,43 @@ async fn it_sends_at_once_once_only_anywhere_it_can_name_and_logs_ids_only() {
     assert!(!logs.contains("tgm_"), "no Token or cookie in the logs");
     client.cancel().await.unwrap();
     other.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_recipient_who_charges_stars_or_wants_premium_gets_nothing_and_no_stars_are_spent() {
+    const DAVE: ChatId = ChatId::User(104);
+    const ERIN: ChatId = ChatId::User(105);
+    let mut data = data()
+        .with_requirement(DAVE, FakeRequirement::Stars(25))
+        .with_requirement(ERIN, FakeRequirement::Premium);
+    data.chats.extend([
+        chat(DAVE, "Dave", ChatKind::Private),
+        chat(ERIN, "Erin", ChatKind::Private),
+    ]);
+    let server = start_with(vec![data]).await;
+    let client = server.mcp(&grant(&server).await).await;
+
+    let err = send(&client, DAVE, "hi Dave").await.unwrap_err();
+    for says in [
+        "user:104",
+        "charges 25 Stars per message",
+        "never pays",
+        "nothing was sent",
+        "save_draft",
+    ] {
+        assert!(err.contains(says), "{says}: {err}");
+    }
+    let err = send(&client, ERIN, "hi Erin").await.unwrap_err();
+    for says in ["user:105", "Premium", "nothing was sent"] {
+        assert!(err.contains(says), "{says}: {err}");
+    }
+    assert!(server.connector.sent().of(ME).is_empty(), "nothing sent");
+    // A refusal is no send: asking again is refused by Telegram again, not
+    // by the duplicate guard as "already sent".
+    let again = send(&client, DAVE, "hi Dave").await.unwrap_err();
+    assert!(again.contains("charges 25 Stars"), "{again}");
+    assert!(server.connector.sent().of(ME).is_empty(), "nothing sent");
+    client.cancel().await.unwrap();
 }
 
 #[tokio::test]

@@ -95,6 +95,8 @@ pub const FAKE_G: ChatId = ChatId::Chat(9003);
 pub const FAKE_WORK: i32 = 2;
 /// The fake @BotFather (its real id).
 pub const FAKE_BOT: ChatId = ChatId::User(93_372_553);
+/// [`fixtures::PUBLIC_CHANNEL`]: public, not joined.
+pub const FAKE_PUBLIC: ChatId = ChatId::Channel(9004);
 
 fn summary(id: ChatId, title: &str, kind: ChatKind) -> ChatSummary {
     ChatSummary {
@@ -231,6 +233,16 @@ pub fn test_account_with_fixtures() -> FakeData {
             FAKE_G,
             (1..=3)
                 .map(|n| message(2 + n, &fixtures::g_message(n), None, None))
+                .collect(),
+        )
+        .with_public(vec![ChatSummary {
+            username: Some(fixtures::PUBLIC_CHANNEL.into()),
+            ..summary(FAKE_PUBLIC, "Telegram News", ChatKind::Channel)
+        }])
+        .with_messages(
+            FAKE_PUBLIC,
+            (1..=3)
+                .map(|n| message(n, &format!("Telegram news {n}"), None, None))
                 .collect(),
         )
         .with_allowed_reactions(FAKE_G, &[fixtures::G_REACTION])

@@ -6,6 +6,7 @@ mod bot_commands;
 mod login;
 mod login_peer;
 mod one_member;
+mod resolve;
 mod s22;
 mod s42;
 mod s53;
@@ -34,6 +35,7 @@ pub static ALL: &[Scenario] = &[
     s58::SCENARIO,
     s59::SCENARIO,
     s63::SCENARIO,
+    resolve::SCENARIO,
     stt::SCENARIO,
     write::SCENARIO,
     // Last: it deletes every connection of the Test account on the server.

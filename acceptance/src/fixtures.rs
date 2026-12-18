@@ -40,6 +40,10 @@ pub const GENERAL_HELLO: &str = "tgmcp-accept · fixture General";
 /// The message in the forum's Releases Topic.
 pub const RELEASE_NOTES: &str = "tgmcp-accept · release notes";
 
+/// A public channel the Test account has never joined (`resolve`, #165):
+/// Telegram's own news channel, which always exists and has posts.
+pub const PUBLIC_CHANNEL: &str = "telegram";
+
 /// G's `n`th message.
 pub fn g_message(n: i32) -> String {
     format!("tgmcp-accept · G message {n}")
