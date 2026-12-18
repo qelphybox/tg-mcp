@@ -2,9 +2,12 @@
 //! searches, we keep no index).
 //!
 //! [`search`] turns a [`SearchQuery`] and its cursor into one
-//! `messages.searchGlobal` (no Chat) or `messages.search` (one Chat) call, a
+//! `messages.searchGlobal` (no Chat), `messages.search` (one Chat) or
+//! `channels.searchPosts` (public channel posts, #167) call, a
 //! [`SearchRequest`]; the adapter sends it and turns the answer into a
-//! [`SearchAnswer`]. Which offsets the next page starts from, whether there is
+//! [`SearchAnswer`]. A public search first asks
+//! `channels.checkSearchPostsFlood` and goes on only within the free quota
+//! ([`check_posts_quota`]): Stars are never paid (ADR-0010). Which offsets the next page starts from, whether there is
 //! one, and the ids handed out are decided here. The fake answers the same
 //! requests with a model of Telegram's search paging.
 
@@ -73,6 +76,10 @@ pub enum SearchScope {
         from: Option<SearchFrom>,
         topic: Option<i32>,
     },
+    /// Posts of public channels across Telegram, joined or not
+    /// (`channels.searchPosts`): by words, or by a hashtag when the text is
+    /// one `#word`.
+    Public,
 }
 
 /// What to search for. The tool has checked the combination already.
@@ -101,6 +108,19 @@ pub struct HitChat {
     pub title: String,
     #[serde(rename = "type")]
     pub kind: ChatKind,
+    /// `false`: a public channel the account isn't in (a public search's
+    /// hit). It reads like any chat and is never joined. Absent: the account
+    /// is in it.
+    #[serde(default = "joined_by_default", skip_serializing_if = "is_joined")]
+    pub joined: bool,
+}
+
+fn joined_by_default() -> bool {
+    true
+}
+
+fn is_joined(joined: &bool) -> bool {
+    *joined
 }
 
 /// One Search hit: a get_messages message with its Chat, and a snippet
@@ -185,6 +205,15 @@ pub enum RequestScope {
         topic: Option<i32>,
         offset_id: i32,
     },
+    /// `channels.searchPosts`: public channel posts, paged like
+    /// `messages.searchGlobal`; `hashtag`: `q` is a hashtag without its `#`.
+    /// `allow_paid_stars` is never set.
+    Public {
+        hashtag: bool,
+        offset_rate: i32,
+        offset_peer: Option<ChatRef>,
+        offset_id: i32,
+    },
 }
 
 /// One search call, as its TL parameters.
@@ -224,6 +253,46 @@ pub struct SearchAnswer {
     pub peers: Vec<RawPeer>,
     /// Which of the answer's Chats are forums, and the Topics it describes.
     pub forums: RawForums,
+    /// The answer's groups and channels the Account isn't in (their `left`
+    /// flag): their hits are marked `joined: false`.
+    pub left: Vec<ChatId>,
+}
+
+/// What `channels.checkSearchPostsFlood` answered (`searchPostsFlood`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PostsQuota {
+    /// This query costs nothing (e.g. the next page of a paid one).
+    pub query_is_free: bool,
+    pub total_daily: i32,
+    pub remains: i32,
+    /// Unix seconds: when the free quota resets, once it is used up.
+    pub wait_till: Option<i32>,
+}
+
+/// Go on with a public search only within Telegram's free quota: a spent
+/// quota is the caller's to know, with when it resets, and nothing is paid
+/// (`allow_paid_stars` never set, ADR-0010).
+pub fn check_posts_quota(quota: &PostsQuota, now: i64) -> Result<(), TgError> {
+    if quota.query_is_free || quota.remains > 0 {
+        return Ok(());
+    }
+    let resets = match quota.wait_till {
+        Some(at) => {
+            let left = (i64::from(at) - now).max(0);
+            format!(
+                "; it resets at {} (in {} min)",
+                super::chats::rfc3339(at),
+                (left + 59) / 60
+            )
+        }
+        None => String::new(),
+    };
+    Err(TgError::InvalidInput(format!(
+        "Telegram's free public post searches for today ({} a day) are used up{resets}. \
+         More would cost Telegram Stars, which this server never pays. Until then, search the \
+         account's own chats (search_messages without public).",
+        quota.total_daily
+    )))
 }
 
 /// Telegram's error for a search without a query where it needs one
@@ -271,6 +340,11 @@ where
         .map(str::parse::<ChatRef>)
         .transpose()
         .map_err(|_| Cursor::invalid())?;
+    // A public search's hashtag, without its `#`; every other search sends its words.
+    let tag = match query.scope {
+        SearchScope::Public => hashtag(&query.text),
+        _ => None,
+    };
     let scope = match query.scope {
         SearchScope::Global {
             chat_type,
@@ -288,7 +362,14 @@ where
             topic,
             offset_id: cursor.offset_id,
         },
+        SearchScope::Public => RequestScope::Public {
+            hashtag: tag.is_some(),
+            offset_rate: cursor.offset_rate.unwrap_or(0),
+            offset_peer,
+            offset_id: cursor.offset_id,
+        },
     };
+    let q = tag.unwrap_or(query.text.trim()).to_string();
     // Telegram's bounds are exclusive, ours inclusive.
     let date = |bound: Option<i64>, step: i64| {
         bound.map_or(0, |b| {
@@ -296,7 +377,7 @@ where
         })
     };
     let answer = send(SearchRequest {
-        q: query.text.trim().to_string(),
+        q,
         filter: query.media,
         min_date: date(query.since, -1),
         max_date: date(query.until, 1),
@@ -322,6 +403,7 @@ fn assemble(
         next_rate,
         peers,
         forums,
+        left,
     } = answer;
     let issuer = Issuer::new(&peers, known).in_forums(&forums);
     // Only the chat that was asked keeps the hash it was asked with.
@@ -334,7 +416,10 @@ fn assemble(
     messages.truncate(limit);
     let more = !complete && (cut || returned >= limit);
     let next_cursor = messages.last().filter(|_| more).map(|last| {
-        let global = matches!(query.scope, SearchScope::Global { .. });
+        let global = matches!(
+            query.scope,
+            SearchScope::Global { .. } | SearchScope::Public
+        );
         Cursor {
             fingerprint,
             // next_rate belongs to the last message Telegram sent; without it
@@ -361,6 +446,7 @@ fn assemble(
                     id: issuer.issue(found.chat, chat).to_string(),
                     title: peer.map_or_else(|| "Unknown chat".into(), |p| p.title.clone()),
                     kind: peer.map_or_else(|| fallback_kind(found.chat), |p| p.kind),
+                    joined: !left.contains(&found.chat),
                 },
                 id: message.id,
                 date: message.date,
@@ -400,6 +486,12 @@ fn search_titles(hits: &[SearchHit], known: &[RawTopic]) -> Option<SearchTopics>
     (!topics.0.is_empty()).then_some(topics)
 }
 
+/// The hashtag a public search's text is, without its `#`: one `#word`.
+pub fn hashtag(text: &str) -> Option<&str> {
+    let tag = text.trim().strip_prefix('#')?;
+    (!tag.is_empty() && !tag.contains(char::is_whitespace) && !tag.contains('#')).then_some(tag)
+}
+
 impl SearchQuery {
     /// What a cursor must have been issued for: the scope, the words and every
     /// filter. Stable across releases (FNV-1a), so cursors survive a deploy.
@@ -419,6 +511,7 @@ impl SearchQuery {
                 let topic = topic.map_or_else(String::new, |t| format!(" topic {t}"));
                 format!("chat {} {from}{topic}", chat.chat())
             }
+            SearchScope::Public => "public".into(),
         };
         let canonical = format!(
             "{scope}\0{}\0{:?}\0{:?}\0{:?}",
@@ -698,6 +791,8 @@ mod tests {
         chats
             .iter()
             .map(|(id, messages)| FakeSearchChat {
+                joined: true,
+                public: false,
                 id: *id,
                 kind: fallback_kind(*id),
                 archived: false,
@@ -765,6 +860,8 @@ mod tests {
     fn the_next_global_page_starts_at_telegrams_next_rate_and_the_last_hit() {
         let messages: Vec<RawHistoryMessage> = (1..=5).map(|i| msg(i, DAY + i, "deploy")).collect();
         let chats = [FakeSearchChat {
+            joined: true,
+            public: false,
             id: ChatId::Channel(7),
             kind: ChatKind::Channel,
             archived: false,
@@ -803,6 +900,7 @@ mod tests {
     #[test]
     fn without_next_rate_or_after_a_cut_the_rate_is_the_last_hits_date() {
         let answer = |n: i32, next_rate| SearchAnswer {
+            left: Vec::new(),
             messages: (1..=n)
                 .rev()
                 .map(|i| found(ChatId::User(i.into()), i, i * 10))
@@ -844,6 +942,7 @@ mod tests {
     fn a_short_or_complete_answer_is_the_last_page() {
         let query = in_chat(ChatId::Channel(7), "x", 3);
         let answer = |n: usize, returned, complete| SearchAnswer {
+            left: Vec::new(),
             messages: (1..=n as i32)
                 .rev()
                 .map(|i| found(ChatId::Channel(7), i, i))
@@ -878,6 +977,8 @@ mod tests {
         let messages: Vec<RawHistoryMessage> =
             (1..=5).map(|i| msg(i, DAY + i, "deploy now")).collect();
         let chats = [FakeSearchChat {
+            joined: true,
+            public: false,
             id: ChatId::Channel(7),
             kind: ChatKind::Channel,
             archived: false,
@@ -984,6 +1085,8 @@ mod tests {
             })
             .collect();
         let chats = [FakeSearchChat {
+            joined: true,
+            public: false,
             id: ChatId::Channel(5),
             kind: ChatKind::Supergroup,
             archived: false,
@@ -1019,6 +1122,8 @@ mod tests {
     fn date_bounds_are_inclusive_and_sent_as_telegrams_exclusive_ones() {
         let messages: Vec<RawHistoryMessage> = (1..=9).map(|i| msg(i, DAY + i, "deploy")).collect();
         let chats = [FakeSearchChat {
+            joined: true,
+            public: false,
             id: ChatId::User(5),
             kind: ChatKind::Private,
             archived: false,
@@ -1058,6 +1163,7 @@ mod tests {
             },
         };
         let answer = SearchAnswer {
+            left: Vec::new(),
             messages: vec![
                 from(group, 3, alice),
                 // A min sender: described, but without a hash we may hand out.
@@ -1081,6 +1187,7 @@ mod tests {
         assert_eq!(
             page.hits[0].chat,
             HitChat {
+                joined: true,
                 id: team.clone(),
                 title: "Team".into(),
                 kind: ChatKind::Supergroup
@@ -1095,6 +1202,7 @@ mod tests {
         assert_eq!(
             page.hits[2].chat,
             HitChat {
+                joined: true,
                 id: "channel:10".into(),
                 title: "Unknown chat".into(),
                 kind: ChatKind::Channel
@@ -1172,5 +1280,123 @@ mod tests {
         assert!(!text_matches("redeploy", "deploy"));
         assert!(!text_matches("deploy", "deploy green"));
         assert!(text_matches("anything", "  "));
+    }
+
+    #[test]
+    fn a_spent_free_quota_is_refused_with_its_reset_and_never_paid() {
+        let free = PostsQuota {
+            total_daily: 10,
+            remains: 3,
+            ..PostsQuota::default()
+        };
+        assert!(check_posts_quota(&free, 0).is_ok());
+        let paging = PostsQuota {
+            query_is_free: true,
+            ..PostsQuota::default()
+        };
+        assert!(
+            check_posts_quota(&paging, 0).is_ok(),
+            "a free query goes on"
+        );
+        let spent = PostsQuota {
+            total_daily: 10,
+            remains: 0,
+            wait_till: Some(1_800_000_000),
+            ..PostsQuota::default()
+        };
+        match check_posts_quota(&spent, 1_800_000_000 - 3_600) {
+            Err(TgError::InvalidInput(message)) => {
+                for needle in [
+                    "10 a day",
+                    "2027-01-15T08:00:00Z",
+                    "in 60 min",
+                    "never pays",
+                ] {
+                    assert!(message.contains(needle), "{needle}: {message}");
+                }
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_public_search_is_words_or_one_hashtag_paged_like_a_global_one() {
+        assert_eq!(hashtag("#rust"), Some("rust"));
+        assert_eq!(hashtag(" #rust_lang "), Some("rust_lang"));
+        for words in ["rust", "#rust lang", "#", "##rust", "rust #lang"] {
+            assert_eq!(hashtag(words), None, "{words}");
+        }
+        let query = |text: &str, cursor: Option<String>| SearchQuery {
+            scope: SearchScope::Public,
+            text: text.into(),
+            media: None,
+            since: None,
+            until: None,
+            limit: 2,
+            cursor,
+        };
+        let mut sent = Vec::new();
+        let chat = ChatId::Channel(9);
+        let page = now(search(&query("#rust", None), &|_| None, |request| {
+            sent.push(request);
+            std::future::ready(Ok(SearchAnswer {
+                messages: [5, 4]
+                    .into_iter()
+                    .map(|id| RawFoundMessage {
+                        chat,
+                        message: msg(id, 1_700_000_000 + id, "#rust news"),
+                    })
+                    .collect(),
+                returned: 2,
+                next_rate: Some(77),
+                left: vec![chat],
+                ..SearchAnswer::default()
+            }))
+        }))
+        .unwrap();
+        assert_eq!(sent[0].q, "rust");
+        assert!(matches!(
+            sent[0].scope,
+            RequestScope::Public {
+                hashtag: true,
+                offset_rate: 0,
+                offset_peer: None,
+                offset_id: 0
+            }
+        ));
+        assert!(page.hits.iter().all(|h| !h.chat.joined));
+        let cursor = page.next_cursor.expect("a full page has a next one");
+        let mut sent = Vec::new();
+        now(search(
+            &query("#rust", Some(cursor.clone())),
+            &|_| None,
+            |request| {
+                sent.push(request);
+                std::future::ready(Ok(SearchAnswer::default()))
+            },
+        ))
+        .unwrap();
+        assert!(matches!(
+            sent[0].scope,
+            RequestScope::Public {
+                offset_rate: 77,
+                offset_id: 4,
+                ..
+            }
+        ));
+        // A public cursor is no global one's.
+        let global = SearchQuery {
+            scope: SearchScope::Global {
+                chat_type: None,
+                archived: None,
+            },
+            ..query("#rust", Some(cursor))
+        };
+        assert!(matches!(
+            now(search(&global, &|_| None, |_| async {
+                unreachable!("nothing is asked of Telegram")
+            })),
+            Err(TgError::InvalidInput(_))
+        ));
     }
 }

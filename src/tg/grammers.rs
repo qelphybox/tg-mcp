@@ -39,7 +39,7 @@ use super::{
     messages::{
         HistoryAnswer, HistoryQuery, HistoryRequest, MessageAnswer, MessageAt, MessageLink,
         MessagePage, MessageRequest, RawHistoryMessage, RawReaction, Reaction, SERVICE_TEXT,
-        comments_off, read_history,
+        Unread, comments_off, read_history,
     },
     pool::{Evicted, Live, Pool},
     reactions::{self, NewReaction, Reacted},
@@ -885,6 +885,10 @@ impl Telegram for LiveClient {
     }
 
     async fn search_messages(&self, query: SearchQuery) -> Result<SearchPage, TgError> {
+        if query.scope == SearchScope::Public {
+            let quota = self.posts_quota(&query.text).await?;
+            search::check_posts_quota(&quota, unix_now())?;
+        }
         if let SearchScope::Chat {
             chat,
             topic: Some(_),
@@ -1521,7 +1525,10 @@ const RESOLVE_MAX_PAGES: usize = 5;
 
 impl LiveClient {
     /// One `messages.getHistory` call; for pinned messages one
-    /// `messages.search` call with the pinned filter (method class Search).
+    /// `messages.search` call with the pinned filter (method class Search);
+    /// for unseen mentions or reactions one `messages.getUnreadMentions` /
+    /// `messages.getUnreadReactions`, which read them without marking them
+    /// read (that is `messages.readMentions` / `readReactions`, never sent).
     async fn get_history(
         &self,
         peer: &tl::enums::InputPeer,
@@ -1537,10 +1544,48 @@ impl LiveClient {
             min_id,
             pinned,
             topic,
+            unread,
         } = request;
         let unknown_topic =
             |err: &InvocationError| topic_refusal((topic != 0).then_some(topic), err);
-        let answer = if pinned {
+        let top_msg_id = (topic != 0).then_some(topic);
+        let answer = if let Some(unread) = unread {
+            match unread {
+                Unread::Mentions => {
+                    self.call_refusing(
+                        &tl::functions::messages::GetUnreadMentions {
+                            peer: peer.clone(),
+                            top_msg_id,
+                            offset_id,
+                            add_offset,
+                            limit,
+                            max_id,
+                            min_id,
+                        },
+                        Some(chat),
+                        unknown_topic,
+                    )
+                    .await?
+                }
+                Unread::Reactions => {
+                    self.call_refusing(
+                        &tl::functions::messages::GetUnreadReactions {
+                            peer: peer.clone(),
+                            top_msg_id,
+                            saved_peer_id: None,
+                            offset_id,
+                            add_offset,
+                            limit,
+                            max_id,
+                            min_id,
+                        },
+                        Some(chat),
+                        unknown_topic,
+                    )
+                    .await?
+                }
+            }
+        } else if pinned {
             self.call_refusing(
                 &tl::functions::messages::Search {
                     peer: peer.clone(),
@@ -1814,6 +1859,40 @@ impl LiveClient {
                 )
                 .await?
             }
+            RequestScope::Public {
+                hashtag,
+                offset_rate,
+                offset_peer,
+                offset_id,
+            } => {
+                let offset_peer = offset_peer
+                    .and_then(|peer| {
+                        direct_input_peer(peer).or_else(|| {
+                            self.cached(peer.chat())
+                                .map(|hash| input_peer(peer.chat(), Some(hash)))
+                        })
+                    })
+                    .unwrap_or(tl::enums::InputPeer::Empty);
+                let (hashtag, query) = if hashtag {
+                    (Some(q), None)
+                } else {
+                    (None, Some(q))
+                };
+                self.call(
+                    &tl::functions::channels::SearchPosts {
+                        hashtag,
+                        query,
+                        offset_rate,
+                        offset_peer,
+                        offset_id,
+                        limit,
+                        // Never: ADR-0010, no payments.
+                        allow_paid_stars: None,
+                    },
+                    None,
+                )
+                .await?
+            }
         };
         let (messages, topics, chats, users, complete, next_rate) = match answer {
             tl::enums::messages::Messages::Messages(m) => {
@@ -1831,14 +1910,39 @@ impl LiveClient {
         };
         let returned = messages.len();
         let forums = raw_forums(&chats, topics);
+        let left = chats
+            .iter()
+            .filter(|c| !chat_joined(c))
+            .map(tl_chat_id)
+            .collect();
         let peers = self.described(users, chats);
         Ok(SearchAnswer {
+            left,
             messages: messages.into_iter().filter_map(raw_found_message).collect(),
             returned,
             complete,
             next_rate,
             peers,
             forums,
+        })
+    }
+
+    /// One `channels.checkSearchPostsFlood` (method class Search): whether
+    /// a public post search for `query` is within the free quota.
+    async fn posts_quota(&self, query: &str) -> Result<search::PostsQuota, TgError> {
+        let tl::enums::SearchPostsFlood::Flood(flood) = self
+            .call(
+                &tl::functions::channels::CheckSearchPostsFlood {
+                    query: Some(query.trim().to_string()),
+                },
+                None,
+            )
+            .await?;
+        Ok(search::PostsQuota {
+            query_is_free: flood.query_is_free,
+            total_daily: flood.total_daily,
+            remains: flood.remains,
+            wait_till: flood.wait_till,
         })
     }
 
@@ -3130,6 +3234,8 @@ fn raw_dialog(dialog: tl::enums::Dialog, now: i64) -> Option<RawDialog> {
             chat: chat_id(&d.peer),
             top_message: d.top_message,
             unread_count: d.unread_count,
+            unread_mentions: u32::try_from(d.unread_mentions_count).unwrap_or(0),
+            unread_reactions: u32::try_from(d.unread_reactions_count).unwrap_or(0),
             pinned: d.pinned,
             folder_id: d.folder_id.unwrap_or(0),
             unread_mark: d.unread_mark,
@@ -3546,6 +3652,8 @@ mod tests {
                 chat: ChatId::Channel(7),
                 top_message: 55,
                 unread_count: 3,
+                unread_mentions: 0,
+                unread_reactions: 0,
                 pinned: true,
                 folder_id: 1,
                 unread_mark: false,
@@ -4945,6 +5053,69 @@ mod resolve_tests {
     }
 
     #[tokio::test]
+    async fn unread_mentions_and_reactions_are_read_without_marking_them_read() {
+        let (live, _dir) = cold_client().await;
+        let chat = ChatRef::new(ChatId::Channel(5), Some(7));
+        let peer = || {
+            tl::enums::InputPeer::Channel(tl::types::InputPeerChannel {
+                channel_id: 5,
+                access_hash: 7,
+            })
+        };
+        let unread = |unread, before_id| HistoryQuery {
+            unread: Some(unread),
+            before_id,
+            ..query()
+        };
+        assert!(
+            live.get_messages(chat, unread(Unread::Mentions, None))
+                .await
+                .is_err()
+        );
+        assert!(
+            live.get_messages(chat, unread(Unread::Reactions, Some(40)))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            sent(&live),
+            [
+                tl::functions::messages::GetUnreadMentions {
+                    peer: peer(),
+                    top_msg_id: None,
+                    offset_id: 0,
+                    add_offset: 0,
+                    limit: 30,
+                    max_id: 0,
+                    min_id: 0,
+                }
+                .to_bytes(),
+                tl::functions::messages::GetUnreadReactions {
+                    peer: peer(),
+                    top_msg_id: None,
+                    saved_peer_id: None,
+                    offset_id: 40,
+                    add_offset: 0,
+                    limit: 30,
+                    max_id: 0,
+                    min_id: 0,
+                }
+                .to_bytes(),
+            ]
+        );
+        // Reading them is a write (#94): never sent from here.
+        let read = [
+            tl::functions::messages::ReadMentions::CONSTRUCTOR_ID,
+            tl::functions::messages::ReadReactions::CONSTRUCTOR_ID,
+        ];
+        assert!(
+            sent(&live)
+                .iter()
+                .all(|request| !read.contains(&constructor(request)))
+        );
+    }
+
+    #[tokio::test]
     async fn pinned_messages_are_telegrams_search_with_the_pinned_filter() {
         let (live, _dir) = cold_client().await;
         let chat = ChatRef::new(ChatId::Channel(5), Some(7));
@@ -5734,6 +5905,37 @@ mod resolve_tests {
             Err(TgError::InvalidInput(message)) => assert!(message.contains("expired")),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn a_public_search_asks_for_its_free_quota_first() {
+        let (live, _dir) = cold_client().await;
+        let query = SearchQuery {
+            scope: SearchScope::Public,
+            text: "#rust".into(),
+            media: None,
+            since: None,
+            until: None,
+            limit: 20,
+            cursor: None,
+        };
+        assert!(live.search_messages(query).await.is_err(), "offline");
+        // The quota check failed: no search went out after it.
+        assert_eq!(
+            sent(&live),
+            [tl::functions::channels::CheckSearchPostsFlood {
+                query: Some("#rust".into()),
+            }
+            .to_bytes()]
+        );
+        assert_eq!(
+            method_class::<tl::functions::channels::SearchPosts>(),
+            MethodClass::Search
+        );
+        assert_eq!(
+            method_class::<tl::functions::channels::CheckSearchPostsFlood>(),
+            MethodClass::Search
+        );
     }
 
     #[tokio::test]

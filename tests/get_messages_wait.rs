@@ -60,6 +60,8 @@ async fn world() -> World {
             username: None,
             is_self: false,
             unread_count: 0,
+            unread_mentions: 0,
+            unread_reactions: 0,
             pinned: false,
             muted: false,
             marked_unread: false,
