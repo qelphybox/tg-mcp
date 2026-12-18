@@ -455,6 +455,8 @@ impl Untrusted for ChatInfo {
             topics_truncated: _,
             commands,
             commands_truncated: _,
+            // Numbers only.
+            counts: _,
         } = self;
         clean(title);
         for command in commands.iter_mut().flatten() {
@@ -750,6 +752,15 @@ impl Telegram for Sanitised {
 
     async fn get_chat_info(&self, chat: ChatRef) -> Result<ChatInfo, TgError> {
         self.0.get_chat_info(chat).await.map(sanitised)
+    }
+
+    async fn message_counts(
+        &self,
+        chat: ChatRef,
+        topic: Option<i32>,
+    ) -> Result<crate::tg::counts::MessageCounts, TgError> {
+        // Numbers only.
+        self.0.message_counts(chat, topic).await
     }
 
     async fn common_chats(&self, user: ChatRef, limit: usize) -> Result<FoundChats, TgError> {

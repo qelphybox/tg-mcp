@@ -309,6 +309,10 @@ pub struct ChatInfo {
     /// The forum has more Topics than `topics` lists.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub topics_truncated: bool,
+    /// Only when asked for (`counts: true`): how many messages of each kind
+    /// the Chat (or the `topic`) has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counts: Option<super::counts::MessageCounts>,
     /// Bots only: the commands the bot offers, in its order, at most 100.
     /// Absent when it lists none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -458,6 +462,7 @@ pub fn chat_info(
         topics_truncated: false,
         commands: None,
         commands_truncated: false,
+        counts: None,
     }
 }
 

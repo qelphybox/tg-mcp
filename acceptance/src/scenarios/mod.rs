@@ -3,6 +3,7 @@
 use crate::run::Scenario;
 
 mod bot_commands;
+mod counts;
 mod login;
 mod login_peer;
 mod public_posts;
@@ -29,6 +30,7 @@ pub static ALL: &[Scenario] = &[
     login::SCENARIO,
     login_peer::SCENARIO,
     bot_commands::SCENARIO,
+    counts::SCENARIO,
     s22::SCENARIO,
     s42::SCENARIO,
     s53::SCENARIO,

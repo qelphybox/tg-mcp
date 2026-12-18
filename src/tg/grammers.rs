@@ -21,6 +21,7 @@ use super::{
         DialogsRequest, RawDialog, RawMessage, RawPeer, RawProfile, RawUserStatus,
     },
     compose::{self, Placement},
+    counts::{self, Counted, MessageCounts, RawCounter},
     download::{self, FileError, FilePart, FileRequest, MediaFile, RawMediaMessage},
     drafts::{self, Drafts, DraftsAnswer, NewDraft, RawDraft, SavedDraft},
     find::{
@@ -852,6 +853,43 @@ impl Telegram for LiveClient {
             (info.topics, info.topics_truncated) = self.list_topics(id).await?;
         }
         Ok(info)
+    }
+
+    async fn message_counts(
+        &self,
+        id: ChatRef,
+        topic: Option<i32>,
+    ) -> Result<MessageCounts, TgError> {
+        let peer = self.resolve(id).await?;
+        if topic.is_some() {
+            self.require_forum(id).await?;
+        }
+        let answer = self
+            .call_refusing(
+                &tl::functions::messages::GetSearchCounters {
+                    peer,
+                    saved_peer_id: None,
+                    top_msg_id: topic,
+                    filters: Counted::ALL.into_iter().map(counted_filter).collect(),
+                },
+                Some(id.chat()),
+                |err| topic_refusal(topic, err),
+            )
+            .await?;
+        let counters: Vec<RawCounter> = answer
+            .into_iter()
+            .filter_map(|tl::enums::messages::SearchCounter::Counter(c)| {
+                let kind = Counted::ALL
+                    .into_iter()
+                    .find(|k| counted_filter(*k) == c.filter)?;
+                Some(RawCounter {
+                    kind,
+                    count: c.count,
+                    inexact: c.inexact,
+                })
+            })
+            .collect();
+        Ok(counts::assemble(&counters))
     }
 
     async fn common_chats(&self, id: ChatRef, limit: usize) -> Result<FoundChats, TgError> {
@@ -2498,6 +2536,23 @@ impl LiveClient {
                 id.chat()
             ))),
         }
+    }
+}
+
+/// The search filter Telegram counts `kind` with.
+fn counted_filter(kind: Counted) -> tl::enums::MessagesFilter {
+    use tl::enums::MessagesFilter as F;
+    match kind {
+        Counted::Photos => F::InputMessagesFilterPhotos,
+        Counted::Videos => F::InputMessagesFilterVideo,
+        Counted::Files => F::InputMessagesFilterDocument,
+        Counted::Links => F::InputMessagesFilterUrl,
+        Counted::Voice => F::InputMessagesFilterVoice,
+        Counted::VideoNotes => F::InputMessagesFilterRoundVideo,
+        Counted::Gifs => F::InputMessagesFilterGif,
+        Counted::Music => F::InputMessagesFilterMusic,
+        Counted::Polls => F::InputMessagesFilterPoll,
+        Counted::Pinned => F::InputMessagesFilterPinned,
     }
 }
 
