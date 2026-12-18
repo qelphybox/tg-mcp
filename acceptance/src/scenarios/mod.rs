@@ -4,6 +4,7 @@ use crate::run::Scenario;
 
 mod login;
 mod login_peer;
+mod resolve;
 mod s22;
 mod s42;
 mod s53;
@@ -31,6 +32,7 @@ pub static ALL: &[Scenario] = &[
     s58::SCENARIO,
     s59::SCENARIO,
     s63::SCENARIO,
+    resolve::SCENARIO,
     stt::SCENARIO,
     wait::SCENARIO,
     write::SCENARIO,
