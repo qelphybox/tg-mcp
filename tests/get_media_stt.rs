@@ -123,6 +123,8 @@ fn data(access: FakeTranscribeAccess) -> FakeData {
         username: None,
         is_self: true,
         unread_count: 0,
+        unread_mentions: 0,
+        unread_reactions: 0,
         pinned: false,
         muted: false,
         marked_unread: false,

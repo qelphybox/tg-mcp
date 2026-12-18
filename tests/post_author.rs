@@ -48,6 +48,8 @@ async fn a_signed_post_names_its_author_and_an_unsigned_one_nobody() {
             username: None,
             is_self: false,
             unread_count: 0,
+            unread_mentions: 0,
+            unread_reactions: 0,
             pinned: false,
             muted: false,
             marked_unread: false,

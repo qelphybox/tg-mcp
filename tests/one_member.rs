@@ -32,6 +32,8 @@ const DAY: i32 = 1_793_923_200;
 
 fn chat(id: ChatId, title: &str, kind: ChatKind) -> ChatSummary {
     ChatSummary {
+        unread_reactions: 0,
+        unread_mentions: 0,
         id: id.to_string(),
         title: title.into(),
         kind,

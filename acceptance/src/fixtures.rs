@@ -44,6 +44,9 @@ pub const RELEASE_NOTES: &str = "tgmcp-accept · release notes";
 /// Telegram's own news channel, which always exists and has posts.
 pub const PUBLIC_CHANNEL: &str = "telegram";
 
+/// A hashtag public channels post under every day (`public-posts`, #167).
+pub const PUBLIC_HASHTAG: &str = "#news";
+
 /// G's `n`th message.
 pub fn g_message(n: i32) -> String {
     format!("tgmcp-accept · G message {n}")

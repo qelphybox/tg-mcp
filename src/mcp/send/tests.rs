@@ -77,6 +77,8 @@ fn data() -> FakeData {
         username: None,
         is_self: false,
         unread_count: 3,
+        unread_mentions: 0,
+        unread_reactions: 0,
         pinned: false,
         muted: false,
         marked_unread: false,

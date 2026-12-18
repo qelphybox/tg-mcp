@@ -40,7 +40,8 @@ use crate::tg::{TgError, chats::ChatId};
 pub enum MethodClass {
     /// Everything that isn't search or files: reading chats, history, details.
     Default,
-    /// `messages.searchGlobal`, `messages.search`, `contacts.search`.
+    /// `messages.searchGlobal`, `messages.search`, `contacts.search`,
+    /// `channels.searchPosts` and its `channels.checkSearchPostsFlood`.
     Search,
     /// `upload.*`: file downloads (`upload.getFile`, `upload.getCdnFile`, ...).
     Files,
@@ -73,7 +74,11 @@ impl MethodClass {
     /// The class of a Telegram method, by its TL name (e.g. `messages.searchGlobal`).
     pub fn of(method: &str) -> Self {
         match method {
-            "messages.searchGlobal" | "messages.search" | "contacts.search" => Self::Search,
+            "messages.searchGlobal"
+            | "messages.search"
+            | "contacts.search"
+            | "channels.searchPosts"
+            | "channels.checkSearchPostsFlood" => Self::Search,
             "contacts.resolveUsername" | "messages.checkChatInvite" => Self::Resolve,
             "messages.transcribeAudio" => Self::Transcribe,
             "messages.saveDraft"
@@ -1122,6 +1127,8 @@ mod tests {
             "messages.searchGlobal",
             "messages.search",
             "contacts.search",
+            "channels.searchPosts",
+            "channels.checkSearchPostsFlood",
         ] {
             assert_eq!(MethodClass::of(search), MethodClass::Search, "{search}");
         }

@@ -11,6 +11,7 @@
 
 pub mod chats;
 pub mod compose;
+pub mod counts;
 pub mod document;
 pub mod download;
 pub mod drafts;
@@ -27,6 +28,7 @@ mod pool;
 pub mod reactions;
 pub mod rich;
 pub mod sanitise;
+pub mod saved;
 pub mod search;
 pub mod send;
 /// Public for the acceptance harness, whose Driver and Peer keep their logins in
@@ -167,12 +169,33 @@ pub trait Telegram: Send + Sync + 'static {
     /// ([`chats::user_info`]), without `common_chats`.
     async fn get_chat_info(&self, chat: chats::ChatRef) -> Result<chats::ChatInfo, TgError>;
 
+    /// How many messages of each kind `chat` has, or with `topic` that Topic
+    /// of a forum ([`counts::assemble`]: one `messages.getSearchCounters`).
+    /// `topic` on a Chat that is no forum is [`TgError::InvalidInput`].
+    async fn message_counts(
+        &self,
+        chat: chats::ChatRef,
+        topic: Option<i32>,
+    ) -> Result<counts::MessageCounts, TgError>;
+
     /// The groups and channels the Account shares with a user
     /// (`messages.getCommonChats`), at most `limit`
     /// ([`find::MAX_COMMON_CHATS`]). Not a user is [`TgError::InvalidInput`].
     async fn common_chats(
         &self,
         user: chats::ChatRef,
+        limit: usize,
+    ) -> Result<find::FoundChats, TgError>;
+
+    /// Telegram's recommended similar channels of a channel
+    /// (`channels.getChannelRecommendations`) or similar bots of a bot
+    /// (`bots.getBotRecommendations`), at most `limit`
+    /// ([`find::MAX_SIMILAR`]), groups and channels the Account isn't in
+    /// marked `joined: false`. Another kind of Chat is
+    /// [`TgError::InvalidInput`].
+    async fn similar_chats(
+        &self,
+        chat: chats::ChatRef,
         limit: usize,
     ) -> Result<find::FoundChats, TgError>;
 
