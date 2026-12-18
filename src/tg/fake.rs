@@ -175,6 +175,22 @@ pub struct FakeData {
     /// off there); any other Chat allows every standard one.
     #[serde(default)]
     pub allowed_reactions: std::collections::HashMap<ChatId, Vec<String>>,
+    /// Recipients who want something before they take the Account's
+    /// messages: Telegram refuses a send to them.
+    #[serde(default)]
+    pub requirements: std::collections::HashMap<ChatId, FakeRequirement>,
+}
+
+/// What a recipient wants before taking the Account's messages, which
+/// Telegram enforces by refusing the send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FakeRequirement {
+    /// Stars per message: `ALLOW_PAYMENT_REQUIRED_N`, since the Account never
+    /// offers to pay.
+    Stars(u32),
+    /// Telegram Premium: `PRIVACY_PREMIUM_REQUIRED`.
+    Premium,
 }
 
 /// Some of Telegram's standard reactions, as its list names them (no
@@ -928,11 +944,18 @@ impl FakeData {
             allowed_reactions: Default::default(),
             invites: Vec::new(),
             resolve_flood_wait: None,
+            requirements: Default::default(),
         }
     }
 
     pub fn with_invites(mut self, invites: Vec<FakeInvite>) -> Self {
         self.invites = invites;
+        self
+    }
+
+    /// `chat` wants `requirement` before it takes the Account's messages.
+    pub fn with_requirement(mut self, chat: ChatId, requirement: FakeRequirement) -> Self {
+        self.requirements.insert(chat, requirement);
         self
     }
 
@@ -2498,6 +2521,14 @@ impl Telegram for FakeTelegram {
             return Err(TgError::InvalidInput(
                 "a message needs text (MESSAGE_EMPTY)".into(),
             ));
+        }
+        // Telegram's own refusal: the Account never offers Stars.
+        match self.data.requirements.get(&chat) {
+            Some(FakeRequirement::Stars(stars)) => {
+                return Err(send::charges_stars(chat, Some(*stars)));
+            }
+            Some(FakeRequirement::Premium) => return Err(send::premium_required(chat)),
+            None => {}
         }
         let top = placement.reply_header().and_then(|(_, top)| top);
         let id = self.sent.send(
