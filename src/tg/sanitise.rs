@@ -791,6 +791,10 @@ impl Telegram for Sanitised {
         self.0.get_drafts().await.map(sanitised)
     }
 
+    fn watch_messages(&self) -> Result<super::wait::Watch, TgError> {
+        self.0.watch_messages()
+    }
+
     /// What the model writes goes to Telegram as it is: the sanitiser cleans
     /// what comes back from Telegram, never the Account's own words.
     async fn save_draft(&self, draft: NewDraft) -> Result<SavedDraft, TgError> {

@@ -18,6 +18,7 @@ mod s63;
 mod smoke;
 mod stt;
 mod util;
+mod wait;
 mod write;
 
 /// Every scenario, in the order a full run takes them.
@@ -35,6 +36,7 @@ pub static ALL: &[Scenario] = &[
     resolve::SCENARIO,
     public_search::SCENARIO,
     stt::SCENARIO,
+    wait::SCENARIO,
     write::SCENARIO,
     // Last: it deletes every connection of the Test account on the server.
     s60::SCENARIO,

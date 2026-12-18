@@ -35,6 +35,7 @@ pub mod session;
 pub mod topics;
 pub mod transcribe;
 pub mod view;
+pub mod wait;
 
 pub use fake::{FakeConnector, FakeLogin, FakePassword, FakeTelegram};
 
@@ -253,6 +254,12 @@ pub trait Telegram: Send + Sync + 'static {
     /// The Account's Drafts, newest first ([`drafts::assemble`]): one
     /// `messages.getAllDrafts` call.
     async fn get_drafts(&self) -> Result<drafts::Drafts, TgError>;
+
+    /// A place among the Grant's waiters for newer messages, subscribed to
+    /// the Live client's [`wait::MessageFeed`] from now on: a hint of where
+    /// each new message Telegram pushes is, and when the client goes away.
+    /// More than [`wait::MAX_WAITERS`] at once is [`TgError::InvalidInput`].
+    fn watch_messages(&self) -> Result<wait::Watch, TgError>;
 
     /// Put `draft` in its Chat's input field on all the Account's devices
     /// (`messages.saveDraft`, method class Writes, so it spends the Writes

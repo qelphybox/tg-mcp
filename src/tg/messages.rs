@@ -56,6 +56,10 @@ pub struct Sender {
     pub name: String,
 }
 
+/// The text a service message (someone joined, a message was pinned, …)
+/// has: Telegram gives it none of its own.
+pub const SERVICE_TEXT: &str = "[service message]";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ChatMessage {
     pub id: i32,
