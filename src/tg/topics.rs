@@ -351,6 +351,7 @@ mod tests {
     fn hit(chat: usize, id: i32, topic: Option<i32>) -> SearchHit {
         SearchHit {
             chat: HitChat {
+                joined: true,
                 id: format!("channel:{chat}"),
                 title: String::new(),
                 kind: ChatKind::Supergroup,

@@ -250,7 +250,14 @@ pub fn test_account_with_fixtures() -> FakeData {
         .with_messages(
             FAKE_PUBLIC,
             (1..=3)
-                .map(|n| message(n, &format!("Telegram news {n}"), None, None))
+                .map(|n| {
+                    message(
+                        n,
+                        &format!("Telegram news {n} {}", fixtures::PUBLIC_HASHTAG),
+                        None,
+                        None,
+                    )
+                })
                 .collect(),
         )
         .with_allowed_reactions(FAKE_G, &[fixtures::G_REACTION])

@@ -500,6 +500,7 @@ impl Untrusted for SearchPage {
                         id: _,
                         title,
                         kind: _,
+                        joined: _,
                     },
                 id: _,
                 date: _,
@@ -1197,6 +1198,7 @@ mod tests {
         let mut found = SearchPage {
             hits: vec![SearchHit {
                 chat: HitChat {
+                    joined: true,
                     id: "channel:2~AAAAAAAAAAE".into(),
                     title: "T\u{202E}eam".into(),
                     kind: ChatKind::Supergroup,
@@ -1289,6 +1291,7 @@ mod tests {
     fn hit(snippet: &str, media: Option<MediaKind>) -> SearchHit {
         SearchHit {
             chat: HitChat {
+                joined: true,
                 id: "channel:2".into(),
                 title: "Te\u{2029}am".into(),
                 kind: ChatKind::Supergroup,
