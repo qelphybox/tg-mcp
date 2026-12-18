@@ -245,7 +245,9 @@ Needs an account with a few hundred messages in several chats and at least one a
 
 `kamal app logs | grep -F 'спасибо'` (and `деплой`) finds nothing: query text is never logged.
 
-## 15. find_chats finds the account's own chats and contacts, never a stranger's, each once
+## 15. find_chats finds the account's own chats and contacts by words, a public chat by its whole @username or link, each once
+
+Resolving (#165) is automated (ADR-0009): `cargo accept resolve` on the Test account, `cargo accept --fake resolve` without Telegram. It finds the Peer by its whole `@username` and its `t.me/` link, answers a `t.me/c/` message link into the forum's Releases Topic with the forum, the Topic and the message (read with `get_messages` `around_id`), finds `@telegram` (a public channel the Test account never joined) marked `joined: false`, reads it with `get_chat_info` and `get_messages`, answers a message link into it, and checks it is still not in `list_chats`. Invite links are covered by the whole-server tests (`cargo test --test find_chats`). The steps below stay by hand: what Telegram's chat search covers on a real account (#23).
 
 Needs an account with an archived chat, a group, a chat whose other side (a person, bot, group or channel) has a public @username, a contact you have never written to (no chat in the list), and a public channel the account is **not** subscribed to (below: `@durov`; pick another if you are subscribed). Write down beforehand, from the Telegram app: a word from the archived chat's title, a word from the group's title, the @username, the contact's first name. In Claude Code, with the server added as in §1 (a fresh session, so it loads the current tool list), replace the `<…>` and run:
 
@@ -266,7 +268,7 @@ Needs an account with an archived chat, a group, a chat whose other side (a pers
 2. Step 2: the group is found by a word of its title, type `group` or `supergroup`.
 3. Step 3: the contact is found as `user:N~H`; `get_chat_info` shows the profile (type `private`), `get_messages` an empty history, not an error.
 4. Step 4: `name` and `@name` give the same answer, and the beginning of the @username finds the chat.
-5. Step 5: Durov's channel is not in either answer: global `results` (public chats the account isn't in) are dropped.
+5. Step 5: `durov` (words) doesn't find Durov's channel: global `results` (public chats the account isn't in) are dropped; `@durov` (a whole @username) resolves it, marked `joined: false`.
 6. Step 6: at most 30 chats, every id once, every `user:`/`channel:` id has its `~` part, no `unread_count`/`last_message`.
 7. Step 7: `query is empty …` (twice), `query must be at most 64 characters …`, `limit must be between 1 and 30`, all `invalid_params`.
 8. Step 8: an id from find_chats works with get_messages.
@@ -740,6 +742,7 @@ Still by hand:
 
 - **claude.ai** (step 3): add the connector (Settings → Connectors → Add custom connector → `https://connector.tgmcp.dev/mcp`), turn on "Allow it to write", and ask "Send '§56 claude.ai HH:MM' to A on Telegram": `sent`, A shows it, no confirmation page. Within the minute, the same text from a Claude Code connector allowed to write is "already sent".
 - **The Send cap** (step 8) at production's defaults: functional runs raise it. Within one minute send 5 messages with different texts to A, then a 6th: "Too many messages to this chat right now; retry in N s …", A shows exactly 5. `cargo test --lib limits::` covers it on the fake. Optionally, slow mode in a group where you are not an admin: the second message is refused with "This group is in slow mode …".
+- **A recipient who charges Stars** (#98). No scenario yet: it would have the Peer turn on, in its global privacy settings, a price (or "Premium users and contacts") for the Test account's messages. A run that died before turning it off would leave every send to the Peer in every other run refused, and whether Telegram lets an account without Premium turn these on is unconfirmed. By hand: from a connector allowed to write, send to a user or group that charges Stars per message (Telegram shows the price above the message field): the error names the chat and "N Stars per message", says nothing was sent and offers a Draft; the chat shows nothing new and no Stars were spent. `tests/send_message.rs` covers it, and the Premium-only refusal, on the fake.
 - **Production's log lines**: `logs | grep -E 'message sent|not sent again'` shows ids only (grant_id, chat, message_id), and `logs | grep -c 'tgm_'` is 0.
 
 ## 57. react and mark_read write in any chat they can name, never ask, and show on the phone at once

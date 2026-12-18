@@ -5,6 +5,11 @@
 ### Added
 
 - **Unread mentions and reactions** (#162). `list_chats` shows each chat's `unread_mentions` and `unread_reactions` (from the dialog Telegram already sends; absent when 0), and `get_messages` `unread: "mentions"` / `"reactions"` reads only those messages, newest first, paged by `before_id`, in a forum with `topic` (`messages.getUnreadMentions` / `getUnreadReactions`). Reading never marks them read. The `catch_up` prompt reads them too.
+- **find_chats understands what you paste** (#165): a whole `@username` or a `t.me/name` link also finds a public chat, channel, user or bot the account hasn't joined, marked `joined: false`, and `get_messages`, `get_chat_info` and `get_media` read it without joining. A message link (`t.me/name/123`, `t.me/c/123/456`, with a Topic part in forums) answers the chat with `message_id` for `get_messages` `around_id`. An invite link (`t.me/+…`, `t.me/joinchat/…`) is previewed (`invite`: title, type, member count, `joined`, description) with `messages.checkChatInvite`, never imported. Resolving runs in a method class of its own: its `FLOOD_WAIT` (Telegram's limits on `contacts.resolveUsername` are tight) says how long and holds back nothing else. The server refuses to call any method that joins or leaves a chat, whatever asks for it.
+
+### Changed
+
+- **send_message says so when a recipient charges Stars** (#98). Telegram refuses a send to a user, group or channel that charges Stars per message (`ALLOW_PAYMENT_REQUIRED`), since the server never offers to pay (ADR-0010's never-list); that refusal now comes back as an invalid-params error naming the chat and the price, saying nothing was sent, not to retry, and that the user can send it from Telegram or have it saved as a Draft. A recipient who takes messages only from Premium users or contacts (`PRIVACY_PREMIUM_REQUIRED`) is explained the same way. No extra Telegram call per send: nothing is asked in advance.
 
 ## 0.5.0
 
