@@ -753,8 +753,13 @@ impl Telegram for Sanitised {
         self.0.search_messages(query).await.map(sanitised)
     }
 
-    async fn find_chats(&self, query: &str, limit: usize) -> Result<FoundChats, TgError> {
-        self.0.find_chats(query, limit).await.map(sanitised)
+    async fn find_chats(
+        &self,
+        query: &str,
+        limit: usize,
+        public: bool,
+    ) -> Result<FoundChats, TgError> {
+        self.0.find_chats(query, limit, public).await.map(sanitised)
     }
 
     async fn media_file(&self, chat: ChatRef, message_id: i32) -> Result<MediaFile, TgError> {
