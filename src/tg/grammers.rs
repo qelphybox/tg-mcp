@@ -1085,7 +1085,10 @@ impl Telegram for LiveClient {
                     rich_message: None,
                 },
                 Some(chat),
-                |err| write_refusal(err, chat, placement, "the message"),
+                |err| {
+                    recipient_refusal(err, chat)
+                        .or_else(|| write_refusal(err, chat, placement, "the message"))
+                },
             )
             .await?;
         let now = i32::try_from(time::OffsetDateTime::now_utc().unix_timestamp()).unwrap_or(0);
@@ -1437,6 +1440,22 @@ fn write_refusal(
                 .map(|t| format!(" (Topic {t})"))
                 .unwrap_or_default()
         )),
+        _ => None,
+    }
+}
+
+/// Telegram's refusals of a `messages.sendMessage` to a recipient who wants
+/// something the Account doesn't give: Stars per message (never paid:
+/// `allow_paid_stars` is never set, so Telegram refuses instead of charging),
+/// or Telegram Premium. Asked for nothing in advance: the refusal is free and
+/// always current.
+fn recipient_refusal(err: &InvocationError, chat: ChatId) -> Option<TgError> {
+    let InvocationError::Rpc(rpc) = err else {
+        return None;
+    };
+    match rpc.name.as_str() {
+        "ALLOW_PAYMENT_REQUIRED" => Some(send::charges_stars(chat, rpc.value)),
+        "PRIVACY_PREMIUM_REQUIRED" => Some(send::premium_required(chat)),
         _ => None,
     }
 }
@@ -7096,6 +7115,50 @@ mod send_tests {
                 class: MethodClass::Writes
             })
         ));
+    }
+
+    #[tokio::test]
+    async fn a_recipient_who_charges_stars_or_wants_premium_is_refused_by_telegram_never_paid() {
+        let (live, _dir) = cold_client().await;
+        type Send = tl::functions::messages::SendMessage;
+        live.answers.lock().unwrap().extend([
+            rpc::<Send>(400, "ALLOW_PAYMENT_REQUIRED_25"),
+            rpc::<Send>(403, "PRIVACY_PREMIUM_REQUIRED"),
+        ]);
+        match live.send_message(message(USER, "a", None, 1)).await {
+            Err(TgError::InvalidInput(msg)) => {
+                for says in ["user:7", "25 Stars", "nothing was sent", "save_draft"] {
+                    assert!(msg.contains(says), "{says}: {msg}");
+                }
+            }
+            other => panic!("expected the price, got {other:?}"),
+        }
+        match live.send_message(message(USER, "b", None, 2)).await {
+            Err(TgError::InvalidInput(msg)) => {
+                for says in ["user:7", "Premium", "nothing was sent"] {
+                    assert!(msg.contains(says), "{says}: {msg}");
+                }
+            }
+            other => panic!("expected Premium only, got {other:?}"),
+        }
+        // No pre-check: each send is one sendMessage, never offering to pay.
+        assert_eq!(
+            sent(&live),
+            [
+                send_request(user_peer(), "a", None, None, 1),
+                send_request(user_peer(), "b", None, None, 2),
+            ]
+        );
+        for request in sent(&live) {
+            // After the constructor id.
+            let tl::functions::messages::SendMessage {
+                allow_paid_stars,
+                allow_paid_floodskip,
+                ..
+            } = tl::Deserializable::from_bytes(&request[4..]).unwrap();
+            assert_eq!(allow_paid_stars, None);
+            assert!(!allow_paid_floodskip);
+        }
     }
 
     #[tokio::test]
