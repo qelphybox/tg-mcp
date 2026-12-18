@@ -51,6 +51,21 @@ pub struct HistoryQuery {
     /// (`messages.getSavedHistory`), paged with `before_id`. The adapter has
     /// checked the Chat is the Account's Saved Messages.
     pub saved_from: Option<ChatRef>,
+    /// Only the messages that mention the Account, or got reactions, it
+    /// hasn't seen (`messages.getUnreadMentions` / `getUnreadReactions`,
+    /// with `topic` as `top_msg_id`), paged with `before_id`. Reading them
+    /// never marks them read.
+    pub unread: Option<Unread>,
+}
+
+/// Which unseen messages get_messages `unread` reads (#162).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Unread {
+    /// Messages that mention the Account (or reply to it) it hasn't seen.
+    Mentions,
+    /// The Account's messages with reactions it hasn't seen.
+    Reactions,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -114,7 +129,15 @@ pub struct ChatMessage {
     /// `comments_of`). Absent on any other message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comments: Option<u32>,
+    /// A post of a channel that signs its posts: its author's signature (a
+    /// name, cut to 64 characters). Absent on any other message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = MAX_POST_AUTHOR_CHARS))]
+    pub post_author: Option<String>,
 }
+
+/// The longest `post_author` get_messages returns: a name's length.
+pub const MAX_POST_AUTHOR_CHARS: usize = 64;
 
 /// A message in some Chat, as the tools name it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -454,6 +477,9 @@ pub struct RawHistoryMessage {
     /// (`replies` with `comments`). `None` for any other message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comments: Option<u32>,
+    /// A signed channel post: its author's signature (`post_author`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_author: Option<String>,
 }
 
 /// What reading the comments of `chat`'s post `post` is when the post has
@@ -502,6 +528,10 @@ pub struct HistoryRequest {
     /// Only the messages of Saved Messages saved from this Chat:
     /// `messages.getSavedHistory` with the same offsets.
     pub saved_from: Option<ChatRef>,
+    /// Only unseen mentions or reactions: `messages.getUnreadMentions` /
+    /// `messages.getUnreadReactions` with the same offsets (no
+    /// `offset_date`), the Topic as `top_msg_id`.
+    pub unread: Option<Unread>,
 }
 
 /// What Telegram answered to one [`HistoryRequest`].
@@ -573,6 +603,13 @@ where
                 .into(),
         ));
     }
+    if query.unread.is_some() && (anchored || dated || query.pinned_only) {
+        return Err(TgError::InvalidInput(
+            "unread doesn't combine with around_id, after_id, thread_of, since, until or \
+             pinned_only: page it with before_id"
+                .into(),
+        ));
+    }
     if query.pinned_only && (anchored || dated) {
         return Err(TgError::InvalidInput(
             "pinned_only doesn't combine with around_id, after_id, thread_of, since or until"
@@ -602,6 +639,7 @@ where
             let answer = get_history(HistoryRequest {
                 pinned: query.pinned_only,
                 saved_from: query.saved_from,
+                unread: query.unread,
                 topic,
                 offset_id: query.before_id.unwrap_or(0),
                 // getHistory returns messages strictly before offset_date.
@@ -990,6 +1028,7 @@ impl<'a> Issuer<'a> {
             target: false,
             thread_root: false,
             comments: m.comments,
+            post_author: m.post_author.clone(),
         }
     }
 }
@@ -1070,6 +1109,7 @@ mod tests {
     fn msg(id: i32, date: i32) -> RawHistoryMessage {
         RawHistoryMessage {
             comments: None,
+            post_author: None,
             id,
             date,
             from: None,

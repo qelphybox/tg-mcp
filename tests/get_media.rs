@@ -31,6 +31,7 @@ const VIDEO_NOTE_SIZE: u64 = 3 * PART_SIZE as u64 + 17;
 fn message(id: i32, media: Option<Media>) -> RawHistoryMessage {
     RawHistoryMessage {
         comments: None,
+        post_author: None,
         id,
         date: 1_793_923_200 + id * 60,
         from: None,
@@ -136,6 +137,8 @@ fn chat(id: ChatId, title: &str) -> ChatSummary {
         username: None,
         is_self: false,
         unread_count: 0,
+        unread_mentions: 0,
+        unread_reactions: 0,
         pinned: false,
         muted: false,
         marked_unread: false,

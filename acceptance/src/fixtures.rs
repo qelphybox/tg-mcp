@@ -26,6 +26,11 @@ const _: () = assert!(
 pub const RELEASES: &str = "Releases";
 /// The one reaction G allows.
 pub const G_REACTION: &str = "👍";
+/// A well-known public bot with commands, never deleted: `bot-commands`
+/// reads them (#170).
+pub const PUBLIC_BOT: &str = "BotFather";
+/// One of its commands.
+pub const PUBLIC_BOT_COMMAND: &str = "newbot";
 /// What the Peer first writes in A.
 pub const A_HELLO: &str = "tgmcp-accept · fixture A";
 /// What keeps Saved Messages in the chat list.
@@ -38,6 +43,9 @@ pub const RELEASE_NOTES: &str = "tgmcp-accept · release notes";
 /// A public channel the Test account has never joined (`resolve`, #165):
 /// Telegram's own news channel, which always exists and has posts.
 pub const PUBLIC_CHANNEL: &str = "telegram";
+
+/// A hashtag public channels post under every day (`public-posts`, #167).
+pub const PUBLIC_HASHTAG: &str = "#news";
 
 /// G's `n`th message.
 pub fn g_message(n: i32) -> String {
@@ -213,7 +221,7 @@ pub async fn ensure(driver: &TgClient, peer: &TgClient) -> Result<Vec<String>> {
     Ok(done)
 }
 
-async fn resolve_user(client: &TgClient, username: &str) -> Result<tl::types::User> {
+pub(crate) async fn resolve_user(client: &TgClient, username: &str) -> Result<tl::types::User> {
     let tl::enums::contacts::ResolvedPeer::Peer(found) = client
         .client
         .invoke(&tl::functions::contacts::ResolveUsername {

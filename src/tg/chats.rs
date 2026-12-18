@@ -206,6 +206,14 @@ pub struct ChatSummary {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_self: bool,
     pub unread_count: i32,
+    /// Messages mentioning the account (or replying to it) it hasn't seen;
+    /// absent when none. get_messages `unread: "mentions"` reads them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unread_mentions: u32,
+    /// The account's messages with reactions it hasn't seen; absent when
+    /// none. get_messages `unread: "reactions"` reads them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unread_reactions: u32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
     /// The user muted this chat's notifications, for a while or for good (its
@@ -217,6 +225,10 @@ pub struct ChatSummary {
     pub marked_unread: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_message: Option<MessagePreview>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -305,6 +317,35 @@ pub struct ChatInfo {
     /// Saved Messages came from more Chats than `saved_dialogs` lists.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub saved_dialogs_truncated: bool,
+    /// Only when asked for (`counts: true`): how many messages of each kind
+    /// the Chat (or the `topic`) has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counts: Option<super::counts::MessageCounts>,
+    /// Bots only: the commands the bot offers, in its order, at most 100.
+    /// Absent when it lists none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = MAX_BOT_COMMANDS))]
+    pub commands: Option<Vec<BotCommand>>,
+    /// The bot has more commands than `commands` lists.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub commands_truncated: bool,
+}
+
+/// The most commands get_chat_info lists for a bot: Telegram's own limit.
+pub const MAX_BOT_COMMANDS: usize = 100;
+/// Telegram's longest command (without the `/`).
+pub const MAX_BOT_COMMAND_CHARS: usize = 32;
+/// Telegram's longest command description.
+pub const MAX_BOT_COMMAND_DESCRIPTION_CHARS: usize = 256;
+
+/// One command of a bot (`botCommand`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BotCommand {
+    /// Without the leading `/`.
+    #[schemars(length(max = MAX_BOT_COMMAND_CHARS))]
+    pub command: String,
+    #[schemars(length(max = MAX_BOT_COMMAND_DESCRIPTION_CHARS))]
+    pub description: String,
 }
 
 /// A user's last-seen status as Telegram shows it to this account: exact
@@ -389,6 +430,8 @@ pub struct RawProfile {
     pub phone: Option<String>,
     pub birthday: Option<Birthday>,
     pub common_chats_count: i32,
+    /// A bot's commands (`bot_info.commands`), in its order.
+    pub bot_commands: Vec<BotCommand>,
 }
 
 /// Normalise what Telegram returns: empty descriptions are none, counts are
@@ -427,6 +470,9 @@ pub fn chat_info(
         topics_truncated: false,
         saved_dialogs: None,
         saved_dialogs_truncated: false,
+        commands: None,
+        commands_truncated: false,
+        counts: None,
     }
 }
 
@@ -445,6 +491,7 @@ pub fn user_info(peer: &RawPeer, profile: RawProfile, now: i64) -> ChatInfo {
         phone,
         birthday,
         common_chats_count,
+        bot_commands,
     } = profile;
     // The Account's own status is always "online now" while it is being used:
     // noise, not information.
@@ -479,6 +526,9 @@ pub fn user_info(peer: &RawPeer, profile: RawProfile, now: i64) -> ChatInfo {
                 ..b
             }),
         common_chats_count: Some(common_chats_count.max(0)),
+        commands_truncated: bot_commands.len() > MAX_BOT_COMMANDS,
+        commands: (!bot_commands.is_empty())
+            .then(|| bot_commands.into_iter().take(MAX_BOT_COMMANDS).collect()),
         ..chat_info(peer, None, None)
     }
 }
@@ -525,6 +575,9 @@ pub struct RawDialog {
     pub chat: ChatId,
     pub top_message: i32,
     pub unread_count: i32,
+    /// `unread_mentions_count` / `unread_reactions_count`.
+    pub unread_mentions: u32,
+    pub unread_reactions: u32,
     pub pinned: bool,
     /// Telegram's peer folder: 0 (absent in TL) is the main list, 1 the Archive.
     pub folder_id: i32,
@@ -532,6 +585,17 @@ pub struct RawDialog {
     pub unread_mark: bool,
     /// Notifications muted at the time of the answer ([`is_muted`]).
     pub muted: bool,
+}
+
+impl RawDialog {
+    /// What `unread_only` keeps: unread messages, marked as unread, or
+    /// unseen mentions or reactions (reactions raise no unread count).
+    pub fn has_news(&self) -> bool {
+        self.unread_count > 0
+            || self.unread_mark
+            || self.unread_mentions > 0
+            || self.unread_reactions > 0
+    }
 }
 
 /// Telegram mutes "forever" by muting until the end of `i32` time.
@@ -546,7 +610,7 @@ pub fn is_muted(mute_until: Option<i32>, now: i64) -> bool {
 pub struct Listing {
     pub archived: bool,
     pub first_page: bool,
-    /// Keep only Chats with unread messages or marked as unread.
+    /// Keep only Chats with news ([`RawDialog::has_news`]).
     pub unread_only: bool,
 }
 
@@ -657,7 +721,7 @@ fn assemble(
         .into_iter()
         .filter(|(d, _)| !(d.pinned && listing.exclude_pinned()))
         .filter(|(_, at)| at.is_none_or(|at| at >= pinned_from))
-        .filter(|(d, _)| !listing.unread_only || d.unread_count > 0 || d.unread_mark)
+        .filter(|(d, _)| !listing.unread_only || d.has_news())
         .filter(|(d, _)| seen.insert(d.chat))
         .collect();
     // A first page brings the pinned dialogs on top of `limit` unpinned ones.
@@ -733,6 +797,8 @@ pub(super) fn summary(
         username: peer.and_then(|p| p.username.clone()),
         is_self: peer.is_some_and(|p| p.is_self),
         unread_count: dialog.unread_count,
+        unread_mentions: dialog.unread_mentions,
+        unread_reactions: dialog.unread_reactions,
         pinned: dialog.pinned,
         muted: dialog.muted,
         marked_unread: dialog.unread_mark,
@@ -760,7 +826,7 @@ pub struct ChatsQuery {
     pub cursor: Option<String>,
     /// The Archive instead of the main list.
     pub archived: bool,
-    /// Only Chats with unread messages or marked as unread.
+    /// Only Chats with news ([`RawDialog::has_news`]).
     pub unread_only: bool,
     /// Only the Chats of this Chat folder ([`super::folders`]); not with
     /// `archived`. A cursor must come from a listing of the same folder.
@@ -914,6 +980,8 @@ mod tests {
             chat: ChatId::User(n),
             top_message: n as i32,
             unread_count: 0,
+            unread_mentions: 0,
+            unread_reactions: 0,
             pinned,
             folder_id: 0,
             unread_mark: false,
@@ -961,6 +1029,8 @@ mod tests {
                 chat: ChatId::User(42),
                 top_message: 1,
                 unread_count: 0,
+                unread_mentions: 0,
+                unread_reactions: 0,
                 pinned: false,
                 folder_id: 0,
                 unread_mark: false,
@@ -970,6 +1040,8 @@ mod tests {
                 chat: ChatId::User(7),
                 top_message: 2,
                 unread_count: 0,
+                unread_mentions: 0,
+                unread_reactions: 0,
                 pinned: false,
                 folder_id: 0,
                 unread_mark: false,
@@ -1283,6 +1355,8 @@ mod tests {
                 chat: team,
                 top_message: 900,
                 unread_count: 3,
+                unread_mentions: 0,
+                unread_reactions: 0,
                 pinned: true,
                 folder_id: 0,
                 unread_mark: false,
@@ -1292,6 +1366,8 @@ mod tests {
                 chat: alice,
                 top_message: 55,
                 unread_count: 0,
+                unread_mentions: 0,
+                unread_reactions: 0,
                 pinned: false,
                 folder_id: 0,
                 unread_mark: false,
@@ -1369,6 +1445,8 @@ mod tests {
             chat: bob,
             top_message: 77,
             unread_count: 0,
+            unread_mentions: 0,
+            unread_reactions: 0,
             pinned: false,
             folder_id: 1,
             unread_mark: false,
@@ -1408,6 +1486,8 @@ mod tests {
             chat: alice,
             top_message: 55,
             unread_count: 0,
+            unread_mentions: 0,
+            unread_reactions: 0,
             pinned: false,
             folder_id: 0,
             unread_mark: false,
@@ -1431,6 +1511,8 @@ mod tests {
             chat: ghost,
             top_message: 1,
             unread_count: 0,
+            unread_mentions: 0,
+            unread_reactions: 0,
             pinned: false,
             folder_id: 0,
             unread_mark: false,
@@ -1605,6 +1687,8 @@ mod tests {
                 .map(|d| RawDialog {
                     folder_id: listing.folder_id(),
                     unread_count: i32::from(self.unread.contains(&(d.top_message as i64))),
+                    unread_mentions: 0,
+                    unread_reactions: 0,
                     unread_mark: self.marked.contains(&(d.top_message as i64)),
                     ..d
                 })
@@ -1707,6 +1791,8 @@ mod tests {
     fn an_unread_listing_keeps_unread_and_marked_chats_and_says_which_are_muted() {
         let unread = |d: RawDialog| RawDialog {
             unread_count: 4,
+            unread_mentions: 0,
+            unread_reactions: 0,
             ..d
         };
         let dialogs = [

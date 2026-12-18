@@ -11,6 +11,7 @@
 
 pub mod chats;
 pub mod compose;
+pub mod counts;
 pub mod document;
 pub mod download;
 pub mod drafts;
@@ -167,6 +168,15 @@ pub trait Telegram: Send + Sync + 'static {
     /// for a user, the profile Telegram shows the Account
     /// ([`chats::user_info`]), without `common_chats`.
     async fn get_chat_info(&self, chat: chats::ChatRef) -> Result<chats::ChatInfo, TgError>;
+
+    /// How many messages of each kind `chat` has, or with `topic` that Topic
+    /// of a forum ([`counts::assemble`]: one `messages.getSearchCounters`).
+    /// `topic` on a Chat that is no forum is [`TgError::InvalidInput`].
+    async fn message_counts(
+        &self,
+        chat: chats::ChatRef,
+        topic: Option<i32>,
+    ) -> Result<counts::MessageCounts, TgError>;
 
     /// The groups and channels the Account shares with a user
     /// (`messages.getCommonChats`), at most `limit`

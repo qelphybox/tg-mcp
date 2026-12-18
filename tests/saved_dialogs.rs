@@ -24,6 +24,8 @@ const DAY: i32 = 1_793_923_200;
 
 fn chat(id: ChatId, title: &str, kind: ChatKind) -> ChatSummary {
     ChatSummary {
+        unread_reactions: 0,
+        unread_mentions: 0,
         id: id.to_string(),
         title: title.into(),
         kind,
@@ -41,6 +43,7 @@ fn chat(id: ChatId, title: &str, kind: ChatKind) -> ChatSummary {
 /// account's own), as Telegram sends it there.
 fn saved(id: i32, from: Option<ChatId>) -> RawHistoryMessage {
     RawHistoryMessage {
+        post_author: None,
         id,
         date: DAY + id * 60,
         from: Some(SAVED),
@@ -213,6 +216,7 @@ async fn saved_from_on_another_chat_or_with_other_filters_is_an_error() {
         ("pinned_only", json!(true)),
         ("topic", json!(1)),
         ("comments_of", json!(2)),
+        ("unread", json!("mentions")),
     ] {
         let mut args =
             json!({ "chat_id": fake_issued_id(SAVED), "saved_from": fake_issued_id(ALICE) });

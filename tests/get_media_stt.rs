@@ -82,6 +82,7 @@ impl Recogniser for StandIn {
 fn message(id: i32, kind: MediaKind, duration_s: u32, size: u64) -> RawHistoryMessage {
     RawHistoryMessage {
         comments: None,
+        post_author: None,
         id,
         date: 1_793_923_200 + id * 60,
         from: None,
@@ -122,6 +123,8 @@ fn data(access: FakeTranscribeAccess) -> FakeData {
         username: None,
         is_self: true,
         unread_count: 0,
+        unread_mentions: 0,
+        unread_reactions: 0,
         pinned: false,
         muted: false,
         marked_unread: false,

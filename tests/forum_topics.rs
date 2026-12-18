@@ -35,6 +35,8 @@ fn chat(id: ChatId, title: &str, kind: ChatKind) -> ChatSummary {
         username: None,
         is_self: false,
         unread_count: 0,
+        unread_mentions: 0,
+        unread_reactions: 0,
         pinned: false,
         muted: false,
         marked_unread: false,
@@ -46,6 +48,7 @@ fn chat(id: ChatId, title: &str, kind: ChatKind) -> ChatSummary {
 fn message(id: i32, text: &str, topic: Option<i32>) -> RawHistoryMessage {
     RawHistoryMessage {
         comments: None,
+        post_author: None,
         id,
         date: DAY + id * 60,
         from: None,

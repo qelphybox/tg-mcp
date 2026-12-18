@@ -34,6 +34,7 @@ const SECRET: &str = "пароль от банка 4711-0815";
 fn message(id: i32, kind: MediaKind, duration_s: u32) -> RawHistoryMessage {
     RawHistoryMessage {
         comments: None,
+        post_author: None,
         id,
         date: 1_793_923_200 + id * 60,
         from: None,
@@ -64,6 +65,8 @@ fn chat(id: ChatId, title: &str) -> ChatSummary {
         username: None,
         is_self: false,
         unread_count: 0,
+        unread_mentions: 0,
+        unread_reactions: 0,
         pinned: false,
         muted: false,
         marked_unread: false,

@@ -51,6 +51,7 @@ const QUIET: ChatId = ChatId::Chat(507);
 fn raw(id: i32, topic: Option<i32>) -> RawHistoryMessage {
     RawHistoryMessage {
         comments: None,
+        post_author: None,
         id,
         date: 1_793_923_200 + id,
         from: None,
@@ -76,6 +77,8 @@ fn data() -> FakeData {
         username: None,
         is_self: false,
         unread_count: 3,
+        unread_mentions: 0,
+        unread_reactions: 0,
         pinned: false,
         muted: false,
         marked_unread: false,
