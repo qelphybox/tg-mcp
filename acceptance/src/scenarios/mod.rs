@@ -17,6 +17,7 @@ mod s60;
 mod s63;
 mod smoke;
 mod stt;
+mod unread;
 mod util;
 mod wait;
 mod write;
@@ -36,6 +37,7 @@ pub static ALL: &[Scenario] = &[
     resolve::SCENARIO,
     public_search::SCENARIO,
     stt::SCENARIO,
+    unread::SCENARIO,
     wait::SCENARIO,
     write::SCENARIO,
     // Last: it deletes every connection of the Test account on the server.
