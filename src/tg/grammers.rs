@@ -38,8 +38,8 @@ use super::{
     },
     messages::{
         HistoryAnswer, HistoryQuery, HistoryRequest, MessageAnswer, MessageAt, MessageLink,
-        MessagePage, MessageRequest, RawHistoryMessage, RawReaction, Reaction, comments_off,
-        read_history,
+        MessagePage, MessageRequest, RawHistoryMessage, RawReaction, Reaction, SERVICE_TEXT,
+        comments_off, read_history,
     },
     pool::{Evicted, Live, Pool},
     reactions::{self, NewReaction, Reacted},
@@ -56,6 +56,7 @@ use super::{
         Trial,
     },
     view::{self, Album, RawViewMessage},
+    wait::{MessageFeed, Pushed},
 };
 use crate::sessions::{GrantId, OpenedGrant, Vault};
 
@@ -467,8 +468,12 @@ pub struct LiveClient {
     /// The Account's budget and FLOOD_WAIT state, shared with its other Grants.
     limiter: Arc<AccountLimiter>,
     /// This session's `updateTranscribedAudio` updates, for transcriptions
-    /// waiting for their final text ([`forward_transcriptions`]).
+    /// waiting for their final text ([`forward_updates`]).
     transcriptions: TranscriptionFeed,
+    /// Where each new message Telegram pushes is, for get_messages waiting
+    /// for newer ones ([`forward_updates`]); closed when this client is
+    /// removed.
+    messages: MessageFeed,
     /// Telegram's active standard reactions (`messages.getAvailableReactions`),
     /// fetched by the first `react` and kept as long as this Live client
     /// lives: Telegram changes them rarely.
@@ -489,6 +494,8 @@ impl Live for LiveClient {
     }
 
     fn shutdown(&self) {
+        // Waiters stop now, not at their next read.
+        self.messages.close();
         self.client.disconnect();
     }
 }
@@ -906,8 +913,13 @@ impl Telegram for LiveClient {
         Ok(page)
     }
 
-    async fn find_chats(&self, query: &str, limit: usize) -> Result<FoundChats, TgError> {
-        find::find(query, limit, &|chat| self.cached(chat), self).await
+    async fn find_chats(
+        &self,
+        query: &str,
+        limit: usize,
+        public: bool,
+    ) -> Result<FoundChats, TgError> {
+        find::find(query, limit, public, &|chat| self.cached(chat), self).await
     }
 
     async fn media_file(&self, id: ChatRef, message_id: i32) -> Result<MediaFile, TgError> {
@@ -1049,6 +1061,10 @@ impl Telegram for LiveClient {
             reply_to: placement.reply_to,
             cleared,
         })
+    }
+
+    fn watch_messages(&self) -> Result<crate::tg::wait::Watch, TgError> {
+        self.messages.watch()
     }
 
     async fn send_message(&self, message: NewMessage) -> Result<SentMessage, TgError> {
@@ -2541,7 +2557,7 @@ fn raw_history_message(message: tl::enums::Message) -> Option<RawHistoryMessage>
             date: m.date,
             from: m.from_id.as_ref().map(chat_id),
             out: m.out,
-            text: "[service message]".into(),
+            text: SERVICE_TEXT.into(),
             media: None,
             reply_to: None,
             reply_elsewhere: None,
@@ -2648,6 +2664,12 @@ fn found_answer(found: tl::types::contacts::Found) -> FoundAnswer {
     FoundAnswer {
         my_results: found.my_results.iter().map(chat_id).collect(),
         results: found.results.iter().map(chat_id).collect(),
+        left: found
+            .chats
+            .iter()
+            .filter(|c| !chat_joined(c))
+            .map(tl_chat_id)
+            .collect(),
         peers: found
             .users
             .into_iter()
@@ -2783,11 +2805,77 @@ fn transcription_updates(updates: UpdatesLike) -> Vec<TranscriptionUpdate> {
         .collect()
 }
 
-/// Pass a Live client's transcription updates on to its feed, dropping
-/// every other update (nothing else listens for them), until the client
-/// is gone. Nothing is kept.
-async fn forward_transcriptions(mut updates: mpsc::Receiver<UpdatesLike>, feed: TranscriptionFeed) {
+/// Where each new message in what Telegram pushed is, and whether the
+/// Account sent it: ids only, for waiters in get_messages ([`wait`]).
+/// Service messages are left out: they never end a wait. A
+/// push that may have hidden others (the connection closed, too many
+/// updates, an undecodable one) is a [`Pushed::Gap`].
+fn message_hints(updates: &UpdatesLike) -> Vec<Pushed> {
+    let updates = match updates {
+        UpdatesLike::Updates(updates) => updates,
+        UpdatesLike::ConnectionClosed | UpdatesLike::MalformedUpdates => {
+            return vec![Pushed::Gap];
+        }
+        _ => return Vec::new(),
+    };
+    let all = match updates {
+        tl::enums::Updates::TooLong => return vec![Pushed::Gap],
+        tl::enums::Updates::UpdateShortMessage(m) => {
+            return vec![Pushed::Message {
+                chat: ChatId::User(m.user_id),
+                id: m.id,
+                outgoing: m.out,
+            }];
+        }
+        tl::enums::Updates::UpdateShortChatMessage(m) => {
+            return vec![Pushed::Message {
+                chat: ChatId::Chat(m.chat_id),
+                id: m.id,
+                outgoing: m.out,
+            }];
+        }
+        tl::enums::Updates::UpdateShort(short) => std::slice::from_ref(&short.update),
+        tl::enums::Updates::Updates(full) => &full.updates[..],
+        tl::enums::Updates::Combined(combined) => &combined.updates[..],
+        _ => &[],
+    };
+    all.iter()
+        .filter_map(|update| match update {
+            tl::enums::Update::NewMessage(tl::types::UpdateNewMessage { message, .. })
+            | tl::enums::Update::NewChannelMessage(tl::types::UpdateNewChannelMessage {
+                message,
+                ..
+            }) => {
+                // A service message (a join, a pin) is no answer to wait
+                // for: no hint, no read.
+                let tl::enums::Message::Message(m) = message else {
+                    return None;
+                };
+                let (peer, id, outgoing) = (&m.peer_id, m.id, m.out);
+                Some(Pushed::Message {
+                    chat: chat_id(peer),
+                    id,
+                    outgoing,
+                })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Pass a Live client's updates on: transcription updates to `transcriptions`,
+/// where each new message is to `messages` ([`message_hints`]), dropping
+/// everything else, until the client is gone. Nothing is kept, and only
+/// ids and sizes are logged.
+async fn forward_updates(
+    mut updates: mpsc::Receiver<UpdatesLike>,
+    transcriptions: TranscriptionFeed,
+    messages: MessageFeed,
+) {
     while let Some(pushed) = updates.recv().await {
+        for hint in message_hints(&pushed) {
+            messages.publish(hint);
+        }
         for update in transcription_updates(pushed) {
             tracing::debug!(
                 transcription_id = update.transcription_id,
@@ -2796,7 +2884,7 @@ async fn forward_transcriptions(mut updates: mpsc::Receiver<UpdatesLike>, feed: 
                 "transcription update"
             );
             // Nobody waiting is fine: the update is for no one now.
-            let _ = feed.send(update);
+            let _ = transcriptions.send(update);
         }
     }
 }
@@ -3168,7 +3256,7 @@ fn raw_message(message: tl::enums::Message) -> Option<RawMessage> {
             chat: chat_id(&m.peer_id),
             id: m.id,
             date: m.date,
-            text: "[service message]".into(),
+            text: SERVICE_TEXT.into(),
             media: None,
         }),
         tl::enums::Message::Empty(_) => None,
@@ -3237,7 +3325,12 @@ impl GrammersConnector {
             updates,
         } = connect(&self.credentials, store, Purpose::Live);
         let transcriptions = transcribe::feed();
-        tokio::spawn(forward_transcriptions(updates, transcriptions.clone()));
+        let messages = MessageFeed::default();
+        tokio::spawn(forward_updates(
+            updates,
+            transcriptions.clone(),
+            messages.clone(),
+        ));
         // Prove the session still works before handing it out.
         let live = LiveClient {
             client,
@@ -3250,6 +3343,7 @@ impl GrammersConnector {
             dead: Default::default(),
             limiter: self.limits.for_account(account_id),
             transcriptions,
+            messages,
             reactions: Default::default(),
             #[cfg(test)]
             sent: Default::default(),
@@ -4285,12 +4379,132 @@ mod tests {
         }
     }
 
+    #[test]
+    fn new_messages_are_hinted_by_chat_id_and_direction_and_gaps_are_marked() {
+        let user = tl::enums::Peer::User(tl::types::PeerUser { user_id: 7 });
+        let channel = tl::enums::Peer::Channel(tl::types::PeerChannel { channel_id: 5 });
+        let full = tl::enums::Updates::Updates(tl::types::Updates {
+            updates: vec![
+                tl::enums::Update::NewMessage(tl::types::UpdateNewMessage {
+                    message: tl_message(11, user.clone(), None),
+                    pts: 1,
+                    pts_count: 1,
+                }),
+                tl::enums::Update::LoginToken,
+                // Someone pinned a message: no answer, so no hint.
+                tl::enums::Update::NewMessage(tl::types::UpdateNewMessage {
+                    message: tl::enums::Message::Service(tl::types::MessageService {
+                        out: false,
+                        mentioned: false,
+                        media_unread: false,
+                        reactions_are_possible: false,
+                        silent: false,
+                        post: false,
+                        legacy: false,
+                        id: 13,
+                        from_id: None,
+                        peer_id: user.clone(),
+                        saved_peer_id: None,
+                        reply_to: None,
+                        date: 0,
+                        action: tl::enums::MessageAction::PinMessage,
+                        reactions: None,
+                        ttl_period: None,
+                    }),
+                    pts: 1,
+                    pts_count: 1,
+                }),
+                tl::enums::Update::NewChannelMessage(tl::types::UpdateNewChannelMessage {
+                    message: tl_message(12, channel, None),
+                    pts: 1,
+                    pts_count: 1,
+                }),
+            ],
+            users: vec![],
+            chats: vec![],
+            date: 0,
+            seq: 0,
+        });
+        assert_eq!(
+            message_hints(&UpdatesLike::Updates(full)),
+            [
+                Pushed::Message {
+                    chat: ChatId::User(7),
+                    id: 11,
+                    outgoing: false
+                },
+                Pushed::Message {
+                    chat: ChatId::Channel(5),
+                    id: 12,
+                    outgoing: false
+                },
+            ]
+        );
+        let short = tl::enums::Updates::UpdateShortMessage(tl::types::UpdateShortMessage {
+            out: true,
+            mentioned: false,
+            media_unread: false,
+            silent: false,
+            id: 13,
+            user_id: 7,
+            message: "text".into(),
+            pts: 1,
+            pts_count: 1,
+            date: 0,
+            fwd_from: None,
+            via_bot_id: None,
+            reply_to: None,
+            entities: None,
+            ttl_period: None,
+        });
+        assert_eq!(
+            message_hints(&UpdatesLike::Updates(short)),
+            [Pushed::Message {
+                chat: ChatId::User(7),
+                id: 13,
+                outgoing: true
+            }]
+        );
+        for gap in [
+            UpdatesLike::ConnectionClosed,
+            UpdatesLike::MalformedUpdates,
+            UpdatesLike::Updates(tl::enums::Updates::TooLong),
+        ] {
+            assert_eq!(message_hints(&gap), [Pushed::Gap]);
+        }
+        assert!(
+            message_hints(&UpdatesLike::Updates(tl::enums::Updates::UpdateShort(
+                tl::types::UpdateShort {
+                    update: transcribed("x", false, None),
+                    date: 0,
+                }
+            )))
+            .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn pushed_messages_reach_the_message_feed() {
+        let (tx, rx) = mpsc::channel(8);
+        let messages = MessageFeed::default();
+        let mut listening = messages.subscribe();
+        let forwarding = tokio::spawn(forward_updates(rx, transcribe::feed(), messages));
+        tx.send(UpdatesLike::ConnectionClosed).await.unwrap();
+        let got = tokio::time::timeout(Duration::from_secs(5), listening.recv())
+            .await
+            .expect("the hint was passed on")
+            .unwrap();
+        assert_eq!(got, Pushed::Gap);
+        drop(tx);
+        forwarding.await.unwrap();
+    }
+
     #[tokio::test]
     async fn pushed_transcriptions_reach_the_feed_until_the_session_ends() {
         let (tx, rx) = mpsc::channel(8);
         let feed = transcribe::feed();
         let mut listening = feed.subscribe();
-        let forwarding = tokio::spawn(forward_transcriptions(rx, feed));
+        let forwarding = tokio::spawn(forward_updates(rx, feed, MessageFeed::default()));
         let short = |update| {
             UpdatesLike::Updates(tl::enums::Updates::UpdateShort(tl::types::UpdateShort {
                 update,
@@ -4544,6 +4758,7 @@ fn offline_live(grant: OpenedGrant, store: Arc<SessionStore>) -> LiveClient {
         dead: Default::default(),
         limiter: Arc::new(AccountLimiter::new(crate::limits::LimitsConfig::default())),
         transcriptions: transcribe::feed(),
+        messages: Default::default(),
         reactions: Default::default(),
         sent: Default::default(),
         answers: Default::default(),
@@ -5443,7 +5658,7 @@ mod resolve_tests {
     #[tokio::test]
     async fn find_chats_asks_contacts_search_for_more_than_the_caller_wants() {
         let (live, _dir) = cold_client().await;
-        assert!(live.find_chats("acc", 10).await.is_err(), "offline");
+        assert!(live.find_chats("acc", 10, false).await.is_err(), "offline");
         assert_eq!(
             sent(&live),
             [tl::functions::contacts::Search {
@@ -5460,10 +5675,13 @@ mod resolve_tests {
     async fn links_and_whole_usernames_resolve_and_invites_are_only_checked() {
         let (live, _dir) = cold_client().await;
         assert!(
-            live.find_chats("t.me/durov/5", 10).await.is_err(),
+            live.find_chats("t.me/durov/5", 10, false).await.is_err(),
             "offline"
         );
-        assert!(live.find_chats("t.me/+AbCd", 10).await.is_err(), "offline");
+        assert!(
+            live.find_chats("t.me/+AbCd", 10, false).await.is_err(),
+            "offline"
+        );
         assert_eq!(
             sent(&live),
             [
@@ -5575,7 +5793,7 @@ mod resolve_tests {
         let (live, _dir) = cold_client().await;
         flood_once::<tl::functions::contacts::ResolveUsername>(&live).await;
         for query in ["t.me/durov", "t.me/+AbCd"] {
-            match live.find_chats(query, 10).await {
+            match live.find_chats(query, 10, false).await {
                 Err(TgError::FloodWait {
                     class: MethodClass::Resolve,
                     ..
@@ -5589,7 +5807,7 @@ mod resolve_tests {
         );
         // Searching by words and reading still go out (and fail offline).
         assert!(!matches!(
-            live.find_chats("alice", 10).await,
+            live.find_chats("alice", 10, false).await,
             Err(TgError::FloodWait { .. })
         ));
         let channel = ChatRef::new(ChatId::Channel(5), Some(7));
@@ -5629,7 +5847,7 @@ mod resolve_tests {
                 other => panic!("expected {scope:?} to fail fast, got {other:?}"),
             }
         }
-        match live.find_chats("alice", 10).await {
+        match live.find_chats("alice", 10, false).await {
             Err(TgError::FloodWait {
                 class: MethodClass::Search,
                 ..
@@ -7185,6 +7403,14 @@ mod send_tests {
             channel_id: 5,
             access_hash: 99,
         })
+    }
+
+    #[tokio::test]
+    async fn removing_the_live_client_tells_its_waiters() {
+        let (live, _dir) = cold_client().await;
+        let mut listening = live.messages.subscribe();
+        Live::shutdown(&live);
+        assert_eq!(listening.recv().await.unwrap(), Pushed::Gone);
     }
 
     #[tokio::test]
