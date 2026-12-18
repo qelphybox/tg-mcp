@@ -27,7 +27,11 @@ use std::{
 
 use tokio::{sync::broadcast, time::Instant};
 
-use super::{TgError, chats::ChatId, messages::MessagePage};
+use super::{
+    TgError,
+    chats::ChatId,
+    messages::{MessagePage, SERVICE_TEXT},
+};
 
 /// The longest `wait`, in seconds: below kamal-proxy's 30 s response-header
 /// timeout, which a stateless request that sends nothing would hit.
@@ -177,9 +181,14 @@ pub struct Waited {
     pub waited: Duration,
 }
 
-/// Whether a page answers a wait: it has a message the Account didn't send.
+/// Whether a page answers a wait: it has a message the other side wrote.
+/// The Account's own messages don't count, nor service messages (someone
+/// joined, a message was pinned); they come with the page once a real
+/// reply ends the wait.
 fn answered(page: &MessagePage) -> bool {
-    page.messages.iter().any(|m| !m.outgoing)
+    page.messages
+        .iter()
+        .any(|m| !m.outgoing && m.text != SERVICE_TEXT)
 }
 
 /// What a wait ended by the Live client's removal says.
@@ -248,10 +257,14 @@ mod tests {
     const CHAT: ChatId = ChatId::User(7);
 
     fn message(id: i32, outgoing: bool) -> ChatMessage {
+        with_text(id, outgoing, "")
+    }
+
+    fn with_text(id: i32, outgoing: bool, text: &str) -> ChatMessage {
         serde_json::from_value(serde_json::json!({
             "id": id,
             "date": "2026-12-17T00:00:00Z",
-            "text": "",
+            "text": text,
             "outgoing": outgoing,
         }))
         .unwrap()
@@ -343,6 +356,20 @@ mod tests {
         );
         assert_eq!(waited.waited, Duration::from_secs(4));
         assert_eq!(history.reads(), 2, "the first read and one for the hint");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_service_message_from_the_other_side_is_no_answer() {
+        let (feed, history) = (MessageFeed::default(), History::default());
+        history
+            .0
+            .lock()
+            .unwrap()
+            .0
+            .push(with_text(11, false, SERVICE_TEXT));
+        let waited = wait(&feed, &history, 25).await.unwrap();
+        assert_eq!(waited.waited, Duration::from_secs(25), "waited to the end");
+        assert_eq!(waited.page.messages.len(), 1, "then returned it");
     }
 
     #[tokio::test(start_paused = true)]

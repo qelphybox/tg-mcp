@@ -35,8 +35,8 @@ use super::{
     },
     messages::{
         HistoryAnswer, HistoryQuery, HistoryRequest, MessageAnswer, MessageAt, MessageLink,
-        MessagePage, MessageRequest, RawHistoryMessage, RawReaction, Reaction, comments_off,
-        read_history,
+        MessagePage, MessageRequest, RawHistoryMessage, RawReaction, Reaction, SERVICE_TEXT,
+        comments_off, read_history,
     },
     pool::{Evicted, Live, Pool},
     reactions::{self, NewReaction, Reacted},
@@ -2355,7 +2355,7 @@ fn raw_history_message(message: tl::enums::Message) -> Option<RawHistoryMessage>
             date: m.date,
             from: m.from_id.as_ref().map(chat_id),
             out: m.out,
-            text: "[service message]".into(),
+            text: SERVICE_TEXT.into(),
             media: None,
             reply_to: None,
             reply_elsewhere: None,
@@ -2598,7 +2598,8 @@ fn transcription_updates(updates: UpdatesLike) -> Vec<TranscriptionUpdate> {
 }
 
 /// Where each new message in what Telegram pushed is, and whether the
-/// Account sent it: ids only, for waiters in get_messages ([`wait`]). A
+/// Account sent it: ids only, for waiters in get_messages ([`wait`]).
+/// Service messages are left out: they never end a wait. A
 /// push that may have hidden others (the connection closed, too many
 /// updates, an undecodable one) is a [`Pushed::Gap`].
 fn message_hints(updates: &UpdatesLike) -> Vec<Pushed> {
@@ -2637,11 +2638,12 @@ fn message_hints(updates: &UpdatesLike) -> Vec<Pushed> {
                 message,
                 ..
             }) => {
-                let (peer, id, outgoing) = match message {
-                    tl::enums::Message::Message(m) => (&m.peer_id, m.id, m.out),
-                    tl::enums::Message::Service(m) => (&m.peer_id, m.id, m.out),
-                    tl::enums::Message::Empty(_) => return None,
+                // A service message (a join, a pin) is no answer to wait
+                // for: no hint, no read.
+                let tl::enums::Message::Message(m) = message else {
+                    return None;
                 };
+                let (peer, id, outgoing) = (&m.peer_id, m.id, m.out);
                 Some(Pushed::Message {
                     chat: chat_id(peer),
                     id,
@@ -3046,7 +3048,7 @@ fn raw_message(message: tl::enums::Message) -> Option<RawMessage> {
             chat: chat_id(&m.peer_id),
             id: m.id,
             date: m.date,
-            text: "[service message]".into(),
+            text: SERVICE_TEXT.into(),
             media: None,
         }),
         tl::enums::Message::Empty(_) => None,
@@ -4160,11 +4162,34 @@ mod tests {
         let full = tl::enums::Updates::Updates(tl::types::Updates {
             updates: vec![
                 tl::enums::Update::NewMessage(tl::types::UpdateNewMessage {
-                    message: tl_message(11, user, None),
+                    message: tl_message(11, user.clone(), None),
                     pts: 1,
                     pts_count: 1,
                 }),
                 tl::enums::Update::LoginToken,
+                // Someone pinned a message: no answer, so no hint.
+                tl::enums::Update::NewMessage(tl::types::UpdateNewMessage {
+                    message: tl::enums::Message::Service(tl::types::MessageService {
+                        out: false,
+                        mentioned: false,
+                        media_unread: false,
+                        reactions_are_possible: false,
+                        silent: false,
+                        post: false,
+                        legacy: false,
+                        id: 13,
+                        from_id: None,
+                        peer_id: user.clone(),
+                        saved_peer_id: None,
+                        reply_to: None,
+                        date: 0,
+                        action: tl::enums::MessageAction::PinMessage,
+                        reactions: None,
+                        ttl_period: None,
+                    }),
+                    pts: 1,
+                    pts_count: 1,
+                }),
                 tl::enums::Update::NewChannelMessage(tl::types::UpdateNewChannelMessage {
                     message: tl_message(12, channel, None),
                     pts: 1,

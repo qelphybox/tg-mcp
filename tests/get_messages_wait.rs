@@ -189,6 +189,27 @@ async fn the_accounts_own_message_alone_doesnt_end_the_wait() {
 }
 
 #[tokio::test]
+async fn a_service_message_alone_doesnt_end_the_wait_a_reply_after_it_does() {
+    let w = world().await;
+    let (page, ()) = tokio::join!(wait(&w.client, 20), async {
+        w.read_times(1).await;
+        // Someone joins, a message is pinned: pushed, but no answer.
+        let mut joined = message(11, false);
+        joined.text = "[service message]".into();
+        w.server.connector.arrive(ME, ALICE, joined, true);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        w.arrive(12, false, true);
+    });
+    let page = page.unwrap();
+    assert_eq!(
+        ids(&page),
+        [12, 11],
+        "the reply ends it, the service message with it"
+    );
+    assert_eq!(page["waited"], 0);
+}
+
+#[tokio::test]
 async fn a_missed_push_is_caught_by_the_recheck() {
     let w = world().await;
     let (page, ()) = tokio::join!(wait(&w.client, 15), async {
