@@ -484,16 +484,39 @@ fn assemble(answer: FoundAnswer, known: KnownHashes<'_>, limit: usize, public: b
 /// shows at most this many.
 pub const MAX_COMMON_CHATS: usize = 20;
 
+/// How many similar channels or bots get_chat_info `similar` shows at most.
+pub const MAX_SIMILAR: usize = 20;
+
+/// Telegram's recommendations for a channel or a bot, from an answer's
+/// peers: in Telegram's order, each once, at most `limit`, with issued ids;
+/// those in `left` (groups and channels the Account isn't in) marked
+/// `joined: false`.
+pub fn similar_chats(
+    peers: &[RawPeer],
+    left: &[ChatId],
+    known: KnownHashes<'_>,
+    limit: usize,
+) -> FoundChats {
+    let mut found = common_chats(peers, known, limit);
+    for (chat, peer) in found.chats.iter_mut().zip(unique(peers)) {
+        chat.joined = !left.contains(&peer.id);
+    }
+    found
+}
+
+/// `peers` in order, each once.
+fn unique(peers: &[RawPeer]) -> impl Iterator<Item = &RawPeer> {
+    let mut seen = HashSet::new();
+    peers.iter().filter(move |p| seen.insert(p.id))
+}
+
 /// The groups and channels the Account shares with a user, from a
 /// `messages.getCommonChats` answer's chats: in Telegram's order, each once,
 /// at most `limit`, with issued ids (a hash seen before when the answer gives
 /// none).
 pub fn common_chats(peers: &[RawPeer], known: KnownHashes<'_>, limit: usize) -> FoundChats {
     let issuer = Issuer::new(peers, known);
-    let mut seen = HashSet::new();
-    let chats = peers
-        .iter()
-        .filter(|p| seen.insert(p.id))
+    let chats = unique(peers)
         .take(limit)
         .map(|p| FoundChat {
             id: issuer.issue(p.id, ChatRef::from(p.id)).to_string(),
@@ -514,6 +537,28 @@ pub fn common_chats(peers: &[RawPeer], known: KnownHashes<'_>, limit: usize) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn similar_chats_are_each_shown_once_marked_when_not_joined() {
+        let own = ChatId::Channel(1);
+        let stranger = ChatId::Channel(2);
+        let peers = [
+            peer(stranger, "Stranger", Some(20)),
+            peer(own, "Own", Some(10)),
+            peer(stranger, "Stranger", Some(20)),
+        ];
+        let found = similar_chats(&peers, &[stranger], &unknown, 20);
+        let joined: Vec<(&str, bool)> = found
+            .chats
+            .iter()
+            .map(|c| (c.title.as_str(), c.joined))
+            .collect();
+        assert_eq!(joined, [("Stranger", false), ("Own", true)]);
+        assert_eq!(
+            similar_chats(&peers, &[stranger], &unknown, 1).chats.len(),
+            1
+        );
+    }
 
     #[test]
     fn common_chats_are_each_shown_once_with_issued_ids() {

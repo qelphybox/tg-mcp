@@ -97,6 +97,8 @@ pub const FAKE_BOT: ChatId = ChatId::User(93_372_553);
 pub const FAKE_G_MENTION: i32 = 12;
 /// [`fixtures::PUBLIC_CHANNEL`]: public, not joined.
 pub const FAKE_PUBLIC: ChatId = ChatId::Channel(9004);
+/// A public channel Telegram recommends for [`FAKE_PUBLIC`] (`similar`).
+pub const FAKE_SIMILAR: ChatId = ChatId::Channel(9005);
 
 fn summary(id: ChatId, title: &str, kind: ChatKind) -> ChatSummary {
     ChatSummary {
@@ -247,10 +249,17 @@ pub fn test_account_with_fixtures() -> FakeData {
         // finds these, the Peer's mention and a reaction on G's third.
         .with_unread_mentions(FAKE_G, &[FAKE_G_MENTION])
         .with_unread_reactions(FAKE_G, &[5])
-        .with_public(vec![ChatSummary {
-            username: Some(fixtures::PUBLIC_CHANNEL.into()),
-            ..summary(FAKE_PUBLIC, "Telegram News", ChatKind::Channel)
-        }])
+        .with_public(vec![
+            ChatSummary {
+                username: Some(fixtures::PUBLIC_CHANNEL.into()),
+                ..summary(FAKE_PUBLIC, "Telegram News", ChatKind::Channel)
+            },
+            ChatSummary {
+                username: Some("telegram_tips".into()),
+                ..summary(FAKE_SIMILAR, "Telegram Tips", ChatKind::Channel)
+            },
+        ])
+        .with_recommendations(FAKE_PUBLIC, vec![FAKE_SIMILAR])
         .with_messages(
             FAKE_PUBLIC,
             (1..=3)

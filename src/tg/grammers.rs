@@ -855,6 +855,67 @@ impl Telegram for LiveClient {
         Ok(info)
     }
 
+    async fn similar_chats(&self, id: ChatRef, limit: usize) -> Result<FoundChats, TgError> {
+        let chat = id.chat();
+        let neither = || {
+            TgError::InvalidInput(format!(
+                "{chat} is neither a channel nor a bot: only they have similar ones"
+            ))
+        };
+        let (users, chats) = match self.resolve(id).await? {
+            tl::enums::InputPeer::Channel(c) => {
+                let answer = self
+                    .call(
+                        &tl::functions::channels::GetChannelRecommendations {
+                            channel: Some(tl::enums::InputChannel::Channel(
+                                tl::types::InputChannel {
+                                    channel_id: c.channel_id,
+                                    access_hash: c.access_hash,
+                                },
+                            )),
+                        },
+                        Some(chat),
+                    )
+                    .await?;
+                match answer {
+                    tl::enums::messages::Chats::Chats(c) => (Vec::new(), c.chats),
+                    tl::enums::messages::Chats::Slice(c) => (Vec::new(), c.chats),
+                }
+            }
+            tl::enums::InputPeer::User(u) => {
+                let answer = self
+                    .call_refusing(
+                        &tl::functions::bots::GetBotRecommendations {
+                            bot: tl::enums::InputUser::User(tl::types::InputUser {
+                                user_id: u.user_id,
+                                access_hash: u.access_hash,
+                            }),
+                        },
+                        Some(chat),
+                        |err| err.is("BOT_INVALID").then(neither),
+                    )
+                    .await?;
+                match answer {
+                    tl::enums::users::Users::Users(u) => (u.users, Vec::new()),
+                    tl::enums::users::Users::Slice(u) => (u.users, Vec::new()),
+                }
+            }
+            _ => return Err(neither()),
+        };
+        let left: Vec<ChatId> = chats
+            .iter()
+            .filter(|c| !chat_joined(c))
+            .map(tl_chat_id)
+            .collect();
+        let peers = self.described(users, chats);
+        Ok(find::similar_chats(
+            &peers,
+            &left,
+            &|chat| self.cached(chat),
+            limit,
+        ))
+    }
+
     async fn message_counts(
         &self,
         id: ChatRef,
@@ -5960,6 +6021,40 @@ mod resolve_tests {
             Err(TgError::InvalidInput(message)) => assert!(message.contains("expired")),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn similar_asks_for_a_channels_or_a_bots_recommendations() {
+        let (live, _dir) = cold_client().await;
+        let channel = ChatRef::new(ChatId::Channel(5), Some(7));
+        let bot = ChatRef::new(ChatId::User(6), Some(8));
+        assert!(live.similar_chats(channel, 20).await.is_err(), "offline");
+        assert!(live.similar_chats(bot, 20).await.is_err(), "offline");
+        assert_eq!(
+            sent(&live),
+            [
+                tl::functions::channels::GetChannelRecommendations {
+                    channel: Some(tl::enums::InputChannel::Channel(tl::types::InputChannel {
+                        channel_id: 5,
+                        access_hash: 7,
+                    })),
+                }
+                .to_bytes(),
+                tl::functions::bots::GetBotRecommendations {
+                    bot: tl::enums::InputUser::User(tl::types::InputUser {
+                        user_id: 6,
+                        access_hash: 8,
+                    }),
+                }
+                .to_bytes(),
+            ]
+        );
+        // A basic group has none, and Telegram isn't asked.
+        match live.similar_chats(ChatRef::from(ChatId::Chat(9)), 20).await {
+            Err(TgError::InvalidInput(message)) => assert!(message.contains("neither")),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(sent(&live).len(), 2);
     }
 
     #[tokio::test]
