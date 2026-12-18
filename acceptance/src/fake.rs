@@ -96,6 +96,8 @@ pub const FAKE_AUDIENCE_A: i32 = 6;
 pub const FAKE_AUDIENCE_G: i32 = 5;
 /// The Peer's message in G that mentions the Test account, unseen.
 pub const FAKE_G_MENTION: i32 = 12;
+/// [`fixtures::PUBLIC_CHANNEL`]: public, not joined.
+pub const FAKE_PUBLIC: ChatId = ChatId::Channel(9004);
 
 fn summary(id: ChatId, title: &str, kind: ChatKind) -> ChatSummary {
     ChatSummary {
@@ -270,6 +272,16 @@ pub fn test_account_with_fixtures() -> FakeData {
                     1_793_923_200 + 3660,
                 )]),
             },
+        )
+        .with_public(vec![ChatSummary {
+            username: Some(fixtures::PUBLIC_CHANNEL.into()),
+            ..summary(FAKE_PUBLIC, "Telegram News", ChatKind::Channel)
+        }])
+        .with_messages(
+            FAKE_PUBLIC,
+            (1..=3)
+                .map(|n| message(n, &format!("Telegram news {n}"), None, None))
+                .collect(),
         )
         .with_allowed_reactions(FAKE_G, &[fixtures::G_REACTION])
         .with_chat_folders(vec![FakeChatFolder {

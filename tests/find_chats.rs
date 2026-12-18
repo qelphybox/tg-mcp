@@ -10,7 +10,8 @@ use rmcp::model::{CallToolRequestParams, ErrorCode};
 use serde_json::{Value, json};
 use tg_mcp::tg::{
     chats::{ChatId, ChatKind, ChatSummary},
-    fake::{FakeData, fake_issued_id},
+    fake::{FakeData, FakeInvite, fake_issued_id},
+    find::InvitePreview,
     messages::RawHistoryMessage,
 };
 
@@ -77,26 +78,66 @@ fn data() -> FakeData {
             chat(PUBLIC_BOT, "Books Bot", ChatKind::Bot, Some("books_bot")),
         ])
         .with_min_peers(vec![DAVE])
+        .with_messages(ALICE, vec![message(1, "hi")])
         .with_messages(
-            ALICE,
-            vec![RawHistoryMessage {
-                comments: None,
-                id: 1,
-                date: 1_793_923_200,
-                from: None,
-                out: false,
-                text: "hi".into(),
-                media: None,
-                reply_to: None,
-                reply_elsewhere: None,
-                forwarded: false,
-                forwarded_from: None,
-                edited: false,
-                reactions: Vec::new(),
-                pinned: false,
-                topic: None,
-            }],
+            PUBLIC,
+            (1..=5)
+                .map(|id| message(id, &format!("news {id}")))
+                .collect(),
         )
+        .with_invites(vec![
+            FakeInvite {
+                hash: "SecretClub".into(),
+                chat: None,
+                preview: InvitePreview {
+                    title: "Secret Club".into(),
+                    kind: ChatKind::Supergroup,
+                    member_count: Some(12),
+                    joined: false,
+                    about: Some("members only".into()),
+                },
+            },
+            FakeInvite {
+                hash: "Books".into(),
+                chat: Some(ACCOUNTING.to_string()),
+                preview: preview("Accounting"),
+            },
+            FakeInvite {
+                hash: "News".into(),
+                chat: Some(PUBLIC.to_string()),
+                preview: preview("Accounting News"),
+            },
+        ])
+}
+
+fn preview(title: &str) -> InvitePreview {
+    InvitePreview {
+        title: title.into(),
+        kind: ChatKind::Channel,
+        member_count: None,
+        joined: false,
+        about: None,
+    }
+}
+
+fn message(id: i32, text: &str) -> RawHistoryMessage {
+    RawHistoryMessage {
+        comments: None,
+        id,
+        date: 1_793_923_200 + id,
+        from: None,
+        out: false,
+        text: text.into(),
+        media: None,
+        reply_to: None,
+        reply_elsewhere: None,
+        forwarded: false,
+        forwarded_from: None,
+        edited: false,
+        reactions: Vec::new(),
+        pinned: false,
+        topic: None,
+    }
 }
 
 async fn client_for(data: FakeData) -> (common::TestServer, Client) {
@@ -294,6 +335,19 @@ async fn empty_overlong_or_unbounded_parameters_are_invalid_params() {
         (json!({ "query": "@" }), "query is empty"),
         (json!({ "query": " @ " }), "query is empty"),
         (json!({ "query": "x".repeat(65) }), "at most 64"),
+        (
+            json!({ "query": format!("t.me/{}", "x".repeat(124)) }),
+            "at most 128",
+        ),
+        (
+            json!({ "query": "t.me/addstickers/Animals" }),
+            "names no chat",
+        ),
+        (json!({ "query": "t.me/+79001234567" }), "phone number"),
+        (json!({ "query": "t.me/durov/0" }), "message id"),
+        (json!({ "query": "t.me/nobody_here" }), "@nobody_here"),
+        (json!({ "query": "t.me/c/909/1" }), "the account is in"),
+        (json!({ "query": "t.me/+Expired" }), "expired"),
         (json!({ "query": "acc", "limit": 0 }), "between 1 and 30"),
         (json!({ "query": "acc", "limit": 31 }), "between 1 and 30"),
     ] {
@@ -350,11 +404,14 @@ async fn the_tool_is_read_only_closed_world_and_bounded() {
     assert!(
         output.contains("\"chats\"")
             && !output.contains("unread_count")
-            && !output.contains("last_message"),
+            && !output.contains("last_message")
+            && output.contains("\"joined\"")
+            && output.contains("\"message_id\"")
+            && output.contains("\"invite\""),
         "{output}"
     );
     let input = &tool.input_schema["properties"];
-    assert_eq!(input["query"]["maxLength"], 64);
+    assert_eq!(input["query"]["maxLength"], 128);
     assert_eq!(input["limit"]["maximum"], 30);
     assert_eq!(tool.input_schema["required"], json!(["query"]));
     let description = tool.description.as_deref().unwrap();
@@ -364,7 +421,196 @@ async fn the_tool_is_read_only_closed_world_and_bounded() {
         "hasn't joined",
         "page through list_chats",
         "untrusted content",
+        "joined: false",
+        "around_id",
+        "never joined",
     ] {
         assert!(description.contains(needle), "{needle}: {description}");
     }
+}
+
+#[tokio::test]
+async fn a_whole_username_or_a_link_finds_a_public_channel_not_joined_and_it_reads() {
+    let (_server, client) = client().await;
+    let news = fake_issued_id(PUBLIC);
+    for query in [
+        "@acc_news",
+        "@ACC_NEWS",
+        "t.me/acc_news",
+        "https://t.me/acc_news/",
+        "telegram.me/s/acc_news",
+    ] {
+        let found = find(&client, json!({ "query": query })).await.unwrap();
+        assert_eq!(
+            found,
+            json!({ "chats": [{
+                "id": news,
+                "title": "Accounting News",
+                "type": "channel",
+                "username": "acc_news",
+                "joined": false,
+            }] }),
+            "{query}"
+        );
+    }
+    // An own Chat's whole @username is found by the search, joined.
+    let found = find(&client, json!({ "query": "@books_dept" }))
+        .await
+        .unwrap();
+    assert_eq!(ids(&found), [fake_issued_id(ACCOUNTING)]);
+    assert!(found["chats"][0].get("joined").is_none());
+    // A public bot by @username: users are never "not joined".
+    let found = find(&client, json!({ "query": "@books_bot" }))
+        .await
+        .unwrap();
+    assert_eq!(ids(&found), [fake_issued_id(PUBLIC_BOT)]);
+    assert_eq!(found["chats"][0]["type"], "bot");
+
+    // Read it without joining.
+    let info = call_tool(&client, "get_chat_info", json!({ "chat_id": news }))
+        .await
+        .unwrap();
+    assert_eq!(info["title"], "Accounting News");
+    let history = call_tool(
+        &client,
+        "get_messages",
+        json!({ "chat_id": news, "limit": 2 }),
+    )
+    .await
+    .unwrap();
+    let texts: Vec<&str> = history["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(texts, ["news 5", "news 4"]);
+    // get_media reaches its message: no media there, not "not your chat".
+    let media = call_tool(
+        &client,
+        "get_media",
+        json!({ "chat_id": news, "message_id": 5, "mode": "download" }),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(!media.contains("not one of your chats"), "{media}");
+    assert!(media.contains("media"), "{media}");
+    // Still not one of the account's chats.
+    let listed = call_tool(&client, "list_chats", json!({})).await.unwrap();
+    assert!(!listed.to_string().contains("channel:909"));
+}
+
+#[tokio::test]
+async fn a_message_link_answers_the_chat_and_message_for_around_id() {
+    let (_server, client) = client().await;
+    let found = find(
+        &client,
+        json!({ "query": "https://t.me/acc_news/3?single" }),
+    )
+    .await
+    .unwrap();
+    let chat = &found["chats"][0];
+    assert_eq!(chat["id"], fake_issued_id(PUBLIC));
+    assert_eq!(chat["message_id"], 3);
+    assert!(chat.get("topic").is_none());
+    let around = call_tool(
+        &client,
+        "get_messages",
+        json!({ "chat_id": chat["id"], "around_id": chat["message_id"], "limit": 3 }),
+    )
+    .await
+    .unwrap();
+    let target = around["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["target"] == true)
+        .unwrap();
+    assert_eq!(target["text"], "news 3");
+
+    // A private link into an own supergroup's Topic.
+    let found = find(&client, json!({ "query": "t.me/c/303/5/7" }))
+        .await
+        .unwrap();
+    assert_eq!(
+        found["chats"][0],
+        json!({
+            "id": fake_issued_id(ACCOUNTING),
+            "title": "Accounting",
+            "type": "supergroup",
+            "username": "books_dept",
+            "message_id": 7,
+            "topic": 5,
+        })
+    );
+}
+
+#[tokio::test]
+async fn an_invite_link_is_previewed_and_never_joined() {
+    let (_server, client) = client().await;
+    let found = find(&client, json!({ "query": "https://t.me/+SecretClub" }))
+        .await
+        .unwrap();
+    assert_eq!(
+        found,
+        json!({
+            "chats": [],
+            "invite": {
+                "title": "Secret Club",
+                "type": "supergroup",
+                "member_count": 12,
+                "joined": false,
+                "about": "members only",
+            },
+        })
+    );
+    // Already in it: the chat, with its id.
+    let found = find(&client, json!({ "query": "t.me/joinchat/Books" }))
+        .await
+        .unwrap();
+    assert_eq!(ids(&found), [fake_issued_id(ACCOUNTING)]);
+    assert_eq!(found["invite"]["joined"], true);
+    // Readable without joining (a peek): the chat, not joined.
+    let found = find(&client, json!({ "query": "t.me/+News" }))
+        .await
+        .unwrap();
+    assert_eq!(ids(&found), [fake_issued_id(PUBLIC)]);
+    assert_eq!(found["chats"][0]["joined"], false);
+    assert_eq!(found["invite"]["joined"], false);
+    // Nothing was joined.
+    let listed = call_tool(&client, "list_chats", json!({})).await.unwrap();
+    assert!(!listed.to_string().contains("Secret Club"));
+    assert!(!listed.to_string().contains("channel:909"));
+}
+
+#[tokio::test]
+async fn a_resolve_flood_says_how_long_and_leaves_word_search_alone() {
+    let mut flooded = data();
+    flooded.resolve_flood_wait = Some(7200);
+    let (_server, client) = client_for(flooded).await;
+    for query in ["t.me/acc_news", "@acc_news", "t.me/+SecretClub"] {
+        let message = find(&client, json!({ "query": query }))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            message.contains("wait 7200 s") && message.contains("@usernames"),
+            "{query}: {message}"
+        );
+    }
+    // Words, and an own whole @username, need no resolving.
+    assert_eq!(
+        ids(&find(&client, json!({ "query": "acc" })).await.unwrap()).len(),
+        3
+    );
+    assert_eq!(
+        ids(&find(&client, json!({ "query": "@books_dept" }))
+            .await
+            .unwrap()),
+        [fake_issued_id(ACCOUNTING)]
+    );
+    // A prefix of an own @username that isn't one: the flood says how long.
+    assert!(find(&client, json!({ "query": "@books" })).await.is_err());
+    call_tool(&client, "list_chats", json!({})).await.unwrap();
 }
