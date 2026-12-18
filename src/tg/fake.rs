@@ -23,7 +23,9 @@ use super::{
     compose,
     download::{self, FileError, FilePart, FileRequest, MediaFile, RawMediaMessage},
     drafts::{self, Drafts, DraftsAnswer, NewDraft, RawDraft, SavedDraft},
-    find::{self, FindRequest, FoundAnswer, FoundChats},
+    find::{
+        self, FindRequest, FindSource, FoundAnswer, FoundChats, InvitePreview, RawInvite, Resolved,
+    },
     folders::{self, ChatFolder, FolderCache, RawChatFolder},
     mark_read::{MarkRead, MarkedRead},
     markdown::FormattedText,
@@ -86,10 +88,20 @@ pub struct FakeData {
     /// find_chats, with a profile (get_chat_info) and an empty history.
     #[serde(default)]
     pub contacts: Vec<ChatSummary>,
-    /// Public Chats and bots the Account isn't in: only the global part of
-    /// `contacts.search` knows them.
+    /// Public Chats and bots the Account isn't in: the global part of
+    /// `contacts.search` and `contacts.resolveUsername` know them, and the
+    /// Account can read them (with their history in `messages`) without
+    /// joining. The fake has no way to join one.
     #[serde(default)]
     pub public: Vec<ChatSummary>,
+    /// Invite links `messages.checkChatInvite` knows, by hash.
+    #[serde(default)]
+    pub invites: Vec<FakeInvite>,
+    /// When set, every `contacts.resolveUsername` and
+    /// `messages.checkChatInvite` (method class Resolve) answers like
+    /// FLOOD_WAIT_<seconds>, and nothing else does.
+    #[serde(default)]
+    pub resolve_flood_wait: Option<u32>,
     /// Peers `contacts.search` describes as "min": their access hash only
     /// works within that answer.
     #[serde(default)]
@@ -814,6 +826,18 @@ pub fn get_message(
         .collect()
 }
 
+/// One invite link as `messages.checkChatInvite` answers it: `chatInviteAlready`
+/// when `chat` is one of the Account's Chats, `chatInvitePeek` when it is a
+/// public one it isn't in, else `chatInvite` with `preview`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FakeInvite {
+    pub hash: String,
+    /// A Chat id, as in `chats` or `public`.
+    #[serde(default)]
+    pub chat: Option<String>,
+    pub preview: InvitePreview,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FakeDetails {
     pub description: Option<String>,
@@ -918,8 +942,15 @@ impl FakeData {
             writes_flood_wait: None,
             available_reactions: fake_standard_reactions(),
             allowed_reactions: Default::default(),
+            invites: Vec::new(),
+            resolve_flood_wait: None,
             requirements: Default::default(),
         }
+    }
+
+    pub fn with_invites(mut self, invites: Vec<FakeInvite>) -> Self {
+        self.invites = invites;
+        self
     }
 
     /// `chat` wants `requirement` before it takes the Account's messages.
@@ -2096,6 +2127,7 @@ impl Telegram for FakeTelegram {
         let peer = self
             .peers()
             .into_iter()
+            .chain(Self::raw_peers(&self.data.public))
             .find(|p| p.id == chat)
             .ok_or_else(|| {
                 TgError::InvalidInput(format!(
@@ -2230,25 +2262,7 @@ impl Telegram for FakeTelegram {
     /// The same `contacts.search` call as the Live client, answered by
     /// [`contacts_search`].
     async fn find_chats(&self, query: &str, limit: usize) -> Result<FoundChats, TgError> {
-        if let Some(seconds) = self.data.search_flood_wait {
-            return Err(TgError::FloodWait {
-                seconds,
-                class: MethodClass::Search,
-            });
-        }
-        let me = self.data.account.id;
-        let own: Vec<RawPeer> = self
-            .peers()
-            .into_iter()
-            .filter(|p| p.id != ChatId::User(me))
-            .collect();
-        let public = Self::raw_peers(&self.data.public);
-        find::find_chats(query, limit, &|chat| self.known(chat), |request| {
-            let answer = contacts_search(&own, &public, &self.data.min_peers, &request);
-            self.remember(&answer.peers);
-            std::future::ready(Ok(answer))
-        })
-        .await
+        find::find(query, limit, &|chat| self.known(chat), self).await
     }
 
     /// The same getMessages call as the Live client (and a reply chain),
@@ -2605,6 +2619,127 @@ impl Telegram for FakeTelegram {
 
 /// `channels.getFullChannel`, `channels.getParticipants` and
 /// `messages.getFullChat` as Telegram answers them, on [`FakeMembers`].
+/// Telegram's lookups behind find_chats, as the fake models them.
+#[async_trait::async_trait]
+impl FindSource for FakeTelegram {
+    /// The same `contacts.search` call as the Live client, answered by
+    /// [`contacts_search`].
+    async fn contacts_search(&self, request: FindRequest) -> Result<FoundAnswer, TgError> {
+        if let Some(seconds) = self.data.search_flood_wait {
+            return Err(TgError::FloodWait {
+                seconds,
+                class: MethodClass::Search,
+            });
+        }
+        let me = self.data.account.id;
+        let own: Vec<RawPeer> = self
+            .peers()
+            .into_iter()
+            .filter(|p| p.id != ChatId::User(me))
+            .collect();
+        let public = Self::raw_peers(&self.data.public);
+        let answer = contacts_search(&own, &public, &self.data.min_peers, &request);
+        self.remember(&answer.peers);
+        Ok(answer)
+    }
+
+    /// `contacts.resolveUsername`: any peer with that username, ignoring
+    /// case; the Account's own Chats and contacts are joined, public ones not.
+    async fn resolve_username(&self, name: &str) -> Result<Option<Resolved>, TgError> {
+        self.resolve_flood()?;
+        let named = |p: &RawPeer| {
+            p.username
+                .as_deref()
+                .is_some_and(|u| u.eq_ignore_ascii_case(name))
+        };
+        let found = self
+            .peers()
+            .into_iter()
+            .find(named)
+            .map(|peer| (peer, true))
+            .or_else(|| {
+                Self::raw_peers(&self.data.public)
+                    .into_iter()
+                    .find(named)
+                    .map(|peer| (peer, false))
+            });
+        Ok(found.map(|(peer, own)| {
+            self.remember(std::slice::from_ref(&peer));
+            Resolved {
+                joined: own || matches!(peer.id, ChatId::User(_)),
+                peer,
+            }
+        }))
+    }
+
+    /// Like the Live client: a channel of the Account's list, by id.
+    async fn own_channel(&self, id: i64) -> Result<Resolved, TgError> {
+        self.flood()?;
+        let chat = ChatId::Channel(id);
+        let peer = Self::raw_peers(&self.data.chats)
+            .into_iter()
+            .find(|p| p.id == chat)
+            .ok_or_else(|| {
+                TgError::InvalidInput(format!(
+                    "t.me/c/ links work only for chats the account is in, and {chat} isn't one"
+                ))
+            })?;
+        self.remember(std::slice::from_ref(&peer));
+        Ok(Resolved { peer, joined: true })
+    }
+
+    /// `messages.checkChatInvite`, as [`FakeInvite`] says; an unknown hash
+    /// is `INVITE_HASH_INVALID`.
+    async fn check_invite(&self, hash: &str) -> Result<RawInvite, TgError> {
+        self.resolve_flood()?;
+        let invite = self
+            .data
+            .invites
+            .iter()
+            .find(|i| i.hash == hash)
+            .ok_or_else(|| {
+                TgError::InvalidInput("this invite link has expired or was never valid".into())
+            })?;
+        let chat = invite
+            .chat
+            .as_deref()
+            .and_then(|id| id.parse::<ChatRef>().ok())
+            .map(|id| id.chat());
+        let own = Self::raw_peers(&self.data.chats)
+            .into_iter()
+            .find(|p| Some(p.id) == chat);
+        let public = Self::raw_peers(&self.data.public)
+            .into_iter()
+            .find(|p| Some(p.id) == chat);
+        Ok(match (own, public) {
+            (Some(peer), _) => {
+                self.remember(std::slice::from_ref(&peer));
+                RawInvite::Already(Resolved { peer, joined: true })
+            }
+            (None, Some(peer)) => {
+                self.remember(std::slice::from_ref(&peer));
+                RawInvite::Peek(Resolved {
+                    peer,
+                    joined: false,
+                })
+            }
+            (None, None) => RawInvite::Preview(invite.preview.clone()),
+        })
+    }
+}
+
+impl FakeTelegram {
+    fn resolve_flood(&self) -> Result<(), TgError> {
+        match self.data.resolve_flood_wait {
+            Some(seconds) => Err(TgError::FloodWait {
+                seconds,
+                class: MethodClass::Resolve,
+            }),
+            None => Ok(()),
+        }
+    }
+}
+
 #[async_trait::async_trait]
 impl MemberSource for FakeTelegram {
     async fn channel_access(&self, channel: ChatRef) -> Result<ChannelAccess, TgError> {
@@ -2732,6 +2867,7 @@ impl FakeTelegram {
                 .chats
                 .iter()
                 .chain(&self.data.contacts)
+                .chain(&self.data.public)
                 .any(|c| c.id.parse::<ChatRef>().is_ok_and(|id| id.chat() == chat))
             || self.data.members.values().any(|group| {
                 group
