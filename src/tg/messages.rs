@@ -47,6 +47,10 @@ pub struct HistoryQuery {
     /// `messages.getHistory` (the same offsets), or the pinned search with
     /// its `top_msg_id`. The adapter has checked the Chat is a forum.
     pub topic: Option<i32>,
+    /// Saved Messages only: the messages saved from this Chat
+    /// (`messages.getSavedHistory`), paged with `before_id`. The adapter has
+    /// checked the Chat is the Account's Saved Messages.
+    pub saved_from: Option<ChatRef>,
     /// Only the messages that mention the Account, or got reactions, it
     /// hasn't seen (`messages.getUnreadMentions` / `getUnreadReactions`,
     /// with `topic` as `top_msg_id`), paged with `before_id`. Reading them
@@ -521,6 +525,9 @@ pub struct HistoryRequest {
     /// `msg_id` and the same offsets, or the pinned search with it as
     /// `top_msg_id`.
     pub topic: i32,
+    /// Only the messages of Saved Messages saved from this Chat:
+    /// `messages.getSavedHistory` with the same offsets.
+    pub saved_from: Option<ChatRef>,
     /// Only unseen mentions or reactions: `messages.getUnreadMentions` /
     /// `messages.getUnreadReactions` with the same offsets (no
     /// `offset_date`), the Topic as `top_msg_id`.
@@ -587,6 +594,15 @@ where
     let dated = query.since.is_some() || query.until.is_some();
     let anchored =
         query.around_id.is_some() || query.after_id.is_some() || query.thread_of.is_some();
+    if query.saved_from.is_some()
+        && (anchored || dated || query.pinned_only || query.topic.is_some())
+    {
+        return Err(TgError::InvalidInput(
+            "saved_from doesn't combine with around_id, after_id, thread_of, since, until, \
+             pinned_only or topic: page it with before_id"
+                .into(),
+        ));
+    }
     if query.unread.is_some() && (anchored || dated || query.pinned_only) {
         return Err(TgError::InvalidInput(
             "unread doesn't combine with around_id, after_id, thread_of, since, until or \
@@ -622,6 +638,7 @@ where
         (_, None, None) => {
             let answer = get_history(HistoryRequest {
                 pinned: query.pinned_only,
+                saved_from: query.saved_from,
                 unread: query.unread,
                 topic,
                 offset_id: query.before_id.unwrap_or(0),

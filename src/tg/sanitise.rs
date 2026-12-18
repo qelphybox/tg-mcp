@@ -454,6 +454,8 @@ impl Untrusted for ChatInfo {
             similar,
             topics,
             topics_truncated: _,
+            saved_dialogs,
+            saved_dialogs_truncated: _,
             commands,
             commands_truncated: _,
             // Numbers only.
@@ -463,6 +465,9 @@ impl Untrusted for ChatInfo {
         for command in commands.iter_mut().flatten() {
             clean(&mut command.command);
             clean(&mut command.description);
+        }
+        for dialog in saved_dialogs.iter_mut().flatten() {
+            clean(&mut dialog.title);
         }
         clean_opt(username);
         for text in [description, bio, bot_description] {

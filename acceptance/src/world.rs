@@ -159,6 +159,15 @@ pub trait Driver: Party {
     /// for a forum, as Telegram holds it on the Test account.
     async fn draft(&self, chat: &str, topic: Option<i32>) -> Result<Option<SeenDraft>>;
 
+    /// Saves the newest of the latest messages of `chat` reading exactly
+    /// `text` to Saved Messages, as the phone's "Forward → Saved Messages"
+    /// does; the copy's id in Saved Messages, or `None` where the world
+    /// takes no messages at run time.
+    async fn save_to_saved(&self, chat: &str, text: &str) -> Result<Option<i32>> {
+        let _ = (chat, text);
+        Ok(None)
+    }
+
     /// The public bot `@username` as the server names it (`user:N~H`, the
     /// Test account's access hash), found as the phone finds it
     /// (`contacts.resolveUsername`), with its commands as Telegram holds
@@ -172,6 +181,13 @@ pub trait Driver: Party {
     /// time.
     async fn say(&self, chat: &str, text: &str) -> Result<Option<i32>> {
         let _ = (chat, text);
+        Ok(None)
+    }
+
+    /// The id of the chat Telegram files message `id` of Saved Messages
+    /// under (`saved_peer_id`), or `None` where the world can't tell.
+    async fn saved_peer_of(&self, id: i32) -> Result<Option<i64>> {
+        let _ = id;
         Ok(None)
     }
 

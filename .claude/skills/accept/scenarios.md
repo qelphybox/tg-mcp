@@ -14,7 +14,7 @@ A scenario is a plain async function in `acceptance/src/scenarios/<id>.rs`, regi
 ## Rules
 
 - Assert on what Telegram holds through the Driver, not only on what the server answers.
-- Leave Saved Messages alone: it holds the run's lease.
+- Leave Saved Messages' Draft alone: it is the run's lease. Only a scenario of a Saved Messages feature writes a message there, and deletes it.
 - Clean up what the run wrote, except what a Human check still needs.
 - A scenario runs on both worlds. When the fake Telegram can't show something (it takes no incoming messages at run time), the fake side says so in a comment and the scenario still passes on it.
 - Once the scenario passes, shrink its `docs/acceptance.md` section to: how to run it, what it checks, its Human checks, and what stays by hand.

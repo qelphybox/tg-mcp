@@ -91,6 +91,8 @@ pub const FAKE_FORUM: ChatId = ChatId::Channel(9002);
 pub const FAKE_RELEASES: i32 = 10;
 pub const FAKE_G: ChatId = ChatId::Chat(9003);
 pub const FAKE_WORK: i32 = 2;
+/// The Peer's message saved from A to Saved Messages.
+pub const FAKE_SAVED_FROM_A: i32 = 13;
 /// The fake @BotFather (its real id).
 pub const FAKE_BOT: ChatId = ChatId::User(93_372_553);
 /// The Peer's message in G that mentions the Test account, unseen.
@@ -181,7 +183,8 @@ fn s22_files(first_id: i32) -> Vec<(RawHistoryMessage, Option<Vec<u8>>)> {
 
 /// Message ids of private chats and basic groups are one sequence per
 /// account, as on Telegram: A has 1 and `s22`'s files 6 to 11, B 2, G 3 to
-/// 5 and 12; the forum (a channel) counts on its own.
+/// 5, 12 (G's unread mention, #162); Saved Messages 13; the forum (a
+/// channel) counts on its own.
 /// The Test account with the fixtures `cargo accept fixtures` makes on real
 /// Telegram: A (the Peer's chat), B, the forum with Releases, G with 👍 only,
 /// the Chat folder Work, and Saved Messages.
@@ -207,6 +210,16 @@ pub fn test_account_with_fixtures() -> FakeData {
             summary(FAKE_G, fixtures::G, ChatKind::Group),
         ])
         .with_messages(peer, a)
+        // The fake takes no forwards at run time: `saved` finds this one,
+        // the Peer's fixture message saved from A.
+        .with_messages(
+            saved,
+            vec![RawHistoryMessage {
+                forwarded: true,
+                forwarded_from: Some(peer),
+                ..message(FAKE_SAVED_FROM_A, fixtures::A_HELLO, None, Some(saved))
+            }],
+        )
         .with_messages(FAKE_B, vec![message(2, "hello B", None, None)])
         .with_messages(
             FAKE_FORUM,

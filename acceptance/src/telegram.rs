@@ -675,6 +675,75 @@ impl Driver for TgClient {
         }
     }
 
+    async fn save_to_saved(&self, chat: &str, text: &str) -> Result<Option<i32>> {
+        let from_peer = input_peer(chat)?;
+        let id = self
+            .history(from_peer.clone(), 30)
+            .await?
+            .iter()
+            .find_map(|m| match m {
+                tl::enums::Message::Message(m) if m.message == text => Some(m.id),
+                _ => None,
+            })
+            .with_context(|| format!("no message reading {text:?} in {chat}"))?;
+        let random_id = random_id();
+        let updates = self
+            .client
+            .invoke(&tl::functions::messages::ForwardMessages {
+                silent: true,
+                background: false,
+                with_my_score: false,
+                drop_author: false,
+                drop_media_captions: false,
+                noforwards: false,
+                allow_paid_floodskip: false,
+                from_ephemeral: false,
+                from_peer,
+                id: vec![id],
+                random_id: vec![random_id],
+                to_peer: tl::enums::InputPeer::PeerSelf,
+                top_msg_id: None,
+                reply_to: None,
+                schedule_date: None,
+                schedule_repeat_period: None,
+                send_as: None,
+                quick_reply_shortcut: None,
+                effect: None,
+                video_timestamp: None,
+                allow_paid_stars: None,
+                suggested_post: None,
+            })
+            .await
+            .map_err(|e| telegram(e, "messages.forwardMessages"))?;
+        if let Some(id) = sent_id(&updates, random_id) {
+            return Ok(Some(id));
+        }
+        // The answer named no id: find the copy, so the run can delete it.
+        let copy = self
+            .history(tl::enums::InputPeer::PeerSelf, 10)
+            .await?
+            .iter()
+            .find_map(|m| match m {
+                tl::enums::Message::Message(m) if m.message == text => Some(m.id),
+                _ => None,
+            })
+            .context("the forward to Saved Messages left no copy there")?;
+        Ok(Some(copy))
+    }
+
+    async fn saved_peer_of(&self, id: i32) -> Result<Option<i64>> {
+        let found = self.messages(tl::enums::InputPeer::PeerSelf, &[id]).await?;
+        Ok(found
+            .into_iter()
+            .find(|m| m.id == id)
+            .and_then(|m| match m.saved_peer_id {
+                Some(tl::enums::Peer::User(u)) => Some(u.user_id),
+                Some(tl::enums::Peer::Chat(c)) => Some(c.chat_id),
+                Some(tl::enums::Peer::Channel(c)) => Some(c.channel_id),
+                None => None,
+            }))
+    }
+
     async fn public_bot(&self, username: &str) -> Result<PublicBot> {
         let bot = crate::fixtures::resolve_user(self, username).await?;
         anyhow::ensure!(bot.bot, "@{username} is no bot");

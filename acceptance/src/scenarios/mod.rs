@@ -18,6 +18,7 @@ mod s58;
 mod s59;
 mod s60;
 mod s63;
+mod saved;
 mod similar;
 mod smoke;
 mod stt;
@@ -40,6 +41,7 @@ pub static ALL: &[Scenario] = &[
     s58::SCENARIO,
     s59::SCENARIO,
     s63::SCENARIO,
+    saved::SCENARIO,
     resolve::SCENARIO,
     similar::SCENARIO,
     public_posts::SCENARIO,
