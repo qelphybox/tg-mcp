@@ -9,6 +9,7 @@
 //! Tests drive the whole server through the fakes in [`fake`]; [`grammers`] is the
 //! real Telegram (QR login + Client pool).
 
+pub mod audience;
 pub mod chats;
 pub mod compose;
 pub mod counts;
@@ -163,6 +164,20 @@ pub trait Telegram: Send + Sync + 'static {
         post: i32,
         query: messages::HistoryQuery,
     ) -> Result<messages::MessagePage, TgError>;
+
+    /// Who read the Account's message `message_id` of `chat` and who
+    /// reacted to it ([`audience::assemble`]): the read receipt only for its
+    /// `own` message (`messages.getOutboxReadDate` in a private chat,
+    /// `messages.getMessageReadParticipants` in a group), and one page of
+    /// `messages.getMessageReactionsList`. Telegram's refusals become the
+    /// answer's [`audience::Unknown`] reasons; nothing is marked read.
+    async fn audience(
+        &self,
+        chat: chats::ChatRef,
+        message_id: i32,
+        own: bool,
+        page: audience::ReactionsPage,
+    ) -> Result<audience::Audience, TgError>;
 
     /// Details of one Chat: title, type, @username, description, member count;
     /// for a user, the profile Telegram shows the Account

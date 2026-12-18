@@ -389,6 +389,8 @@ impl Untrusted for MessagePage {
             topics,
             // Ids this server issues.
             comments_of: _,
+            // Set by the tool from `Telegram::audience`, sanitised there.
+            audience: _,
         } = self;
         for title in topics.iter_mut().flat_map(|t| t.0.values_mut()) {
             clean(title);
@@ -765,6 +767,23 @@ impl Telegram for Sanitised {
 
     async fn get_chat_info(&self, chat: ChatRef) -> Result<ChatInfo, TgError> {
         self.0.get_chat_info(chat).await.map(sanitised)
+    }
+
+    async fn audience(
+        &self,
+        chat: ChatRef,
+        message_id: i32,
+        own: bool,
+        page: crate::tg::audience::ReactionsPage,
+    ) -> Result<crate::tg::audience::Audience, TgError> {
+        let mut audience = self.0.audience(chat, message_id, own, page).await?;
+        for reader in audience.read_by.iter_mut().flatten() {
+            clean_opt(&mut reader.name);
+        }
+        for reactor in audience.reactions.iter_mut().flatten() {
+            clean(&mut reactor.name);
+        }
+        Ok(audience)
     }
 
     async fn message_counts(

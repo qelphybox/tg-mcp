@@ -280,6 +280,7 @@ mod tests {
             broken_at: None,
             topics: None,
             comments_of: None,
+            audience: None,
         }
     }
 

@@ -194,10 +194,34 @@ pub struct FakeData {
     /// (`messages.getUnreadReactions`).
     #[serde(default)]
     pub unread_reactions: std::collections::HashMap<ChatId, Vec<i32>>,
+    /// Who read and who reacted to messages (#164), by Chat.
+    #[serde(default)]
+    pub audiences: std::collections::HashMap<ChatId, Vec<FakeAudience>>,
     /// Recipients who want something before they take the Account's
     /// messages: Telegram refuses a send to them.
     #[serde(default)]
     pub requirements: std::collections::HashMap<ChatId, FakeRequirement>,
+}
+
+/// One message's audience as Telegram tells it to the Account.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FakeAudience {
+    pub message_id: i32,
+    pub read: FakeRead,
+    /// Who reacted with what and when, newest first; or Telegram's refusal
+    /// code.
+    pub reactions: Result<Vec<(ChatId, crate::tg::messages::Reaction, i32)>, String>,
+}
+
+/// What Telegram answers about who read a message.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum FakeRead {
+    /// A private chat's read date.
+    At(i32),
+    /// A group's readers and when.
+    Readers(Vec<(ChatId, i32)>),
+    /// Telegram's refusal code, e.g. `USER_PRIVACY_RESTRICTED`.
+    Refused(String),
 }
 
 /// What a recipient wants before taking the Account's messages, which
@@ -1015,6 +1039,7 @@ impl FakeData {
             allowed_reactions: Default::default(),
             unread_mentions: Default::default(),
             unread_reactions: Default::default(),
+            audiences: Default::default(),
             invites: Vec::new(),
             resolve_flood_wait: None,
             recommendations: Default::default(),
@@ -1036,6 +1061,12 @@ impl FakeData {
     /// `chat` wants `requirement` before it takes the Account's messages.
     pub fn with_requirement(mut self, chat: ChatId, requirement: FakeRequirement) -> Self {
         self.requirements.insert(chat, requirement);
+        self
+    }
+
+    /// Who read and who reacted to a message of `chat`.
+    pub fn with_audience(mut self, chat: ChatId, audience: FakeAudience) -> Self {
+        self.audiences.entry(chat).or_default().push(audience);
         self
     }
 
@@ -2420,6 +2451,72 @@ impl Telegram for FakeTelegram {
             (info.topics, info.topics_truncated) = (Some(listed), truncated);
         }
         Ok(info)
+    }
+
+    /// Like Telegram's read receipt and reactions calls on what
+    /// [`FakeAudience`] holds: a message without one has no reactions and,
+    /// when it is the Account's own, nobody who read it. The reactions'
+    /// cursor is the next reactor's position.
+    async fn audience(
+        &self,
+        id: ChatRef,
+        message_id: i32,
+        own: bool,
+        page: crate::tg::audience::ReactionsPage,
+    ) -> Result<crate::tg::audience::Audience, TgError> {
+        use crate::tg::audience::{RawReactions, RawRead, Unknown, assemble, bad_cursor};
+        self.flood()?;
+        self.check_hash(id)?;
+        let chat = id.chat();
+        let found = self
+            .data
+            .audiences
+            .get(&chat)
+            .and_then(|all| all.iter().find(|a| a.message_id == message_id));
+        let refused = |code: &str| Unknown::of(code).unwrap_or(Unknown::NotAvailable);
+        let broadcast = self.data.chats.iter().any(|c| {
+            c.kind == ChatKind::Channel && c.id.parse::<ChatRef>().is_ok_and(|r| r.chat() == chat)
+        });
+        let read = match (own, found.map(|a| &a.read)) {
+            (false, _) => RawRead::Unknown(Unknown::NotOwnMessage),
+            (true, _) if broadcast => RawRead::Unknown(Unknown::Channel),
+            (true, Some(FakeRead::At(date))) => RawRead::At(*date),
+            (true, Some(FakeRead::Readers(readers))) => RawRead::Readers(
+                readers
+                    .iter()
+                    .filter_map(|(who, date)| match who {
+                        ChatId::User(u) => Some((*u, *date)),
+                        _ => None,
+                    })
+                    .collect(),
+            ),
+            (true, Some(FakeRead::Refused(code))) => RawRead::Unknown(refused(code)),
+            (true, None) if matches!(chat, ChatId::User(_)) => {
+                RawRead::Unknown(Unknown::NotReadYet)
+            }
+            (true, None) => RawRead::Readers(Vec::new()),
+        };
+        let start = match page.cursor.as_deref() {
+            None => 0,
+            Some(c) => c.parse::<usize>().map_err(|_| bad_cursor())?,
+        };
+        let reactions = match found.map(|a| &a.reactions) {
+            None => Ok(RawReactions::default()),
+            Some(Err(code)) => Err(refused(code)),
+            Some(Ok(all)) => {
+                let end = (start + page.limit).min(all.len());
+                Ok(RawReactions {
+                    reactors: all[start.min(end)..end].to_vec(),
+                    count: i32::try_from(all.len()).unwrap_or(i32::MAX),
+                    next_offset: (end < all.len()).then(|| end.to_string()),
+                })
+            }
+        };
+        let peers = self.peers();
+        self.remember(&peers);
+        Ok(assemble(message_id, read, reactions, &peers, &|c| {
+            self.known(c)
+        }))
     }
 
     /// Like Telegram: a channel's or bot's recommendations, as

@@ -25,10 +25,11 @@ use tg_mcp::{
         chats::{BotCommand, ChatId, ChatKind, ChatSummary, RawProfile},
         fake::FakeData,
         fake::FakeProfile,
+        fake::{FakeAudience, FakeRead},
         fake::{FakeChatFolder, FakeTopic},
         fake::{FakeMember, FakeMembers},
         members::{MemberDetail, Role},
-        messages::{Media, MediaKind, RawHistoryMessage},
+        messages::{Media, MediaKind, RawHistoryMessage, Reaction},
     },
 };
 use tokio_util::sync::CancellationToken;
@@ -93,6 +94,9 @@ pub const FAKE_FORUM: ChatId = ChatId::Channel(9002);
 pub const FAKE_RELEASES: i32 = 10;
 pub const FAKE_G: ChatId = ChatId::Chat(9003);
 pub const FAKE_WORK: i32 = 2;
+/// The Test account's messages whose audience the fake knows: in A, and in G.
+pub const FAKE_AUDIENCE_A: i32 = 6;
+pub const FAKE_AUDIENCE_G: i32 = 5;
 /// The Peer's message saved from A to Saved Messages.
 pub const FAKE_SAVED_FROM_A: i32 = 13;
 /// The fake @BotFather (its real id).
@@ -264,6 +268,32 @@ pub fn test_account_with_fixtures() -> FakeData {
         // finds these, the Peer's mention and a reaction on G's third.
         .with_unread_mentions(FAKE_G, &[FAKE_G_MENTION])
         .with_unread_reactions(FAKE_G, &[5])
+        // Who read and reacted to the Test account's messages: in A the
+        // first of `s22`'s files, in G its third message.
+        .with_audience(
+            peer,
+            FakeAudience {
+                message_id: FAKE_AUDIENCE_A,
+                read: FakeRead::At(1_793_923_200 + 3600),
+                reactions: Ok(vec![(
+                    peer,
+                    Reaction::Emoji("👍".into()),
+                    1_793_923_200 + 3660,
+                )]),
+            },
+        )
+        .with_audience(
+            FAKE_G,
+            FakeAudience {
+                message_id: FAKE_AUDIENCE_G,
+                read: FakeRead::Readers(vec![(peer, 1_793_923_200 + 3600)]),
+                reactions: Ok(vec![(
+                    peer,
+                    Reaction::Emoji(fixtures::G_REACTION.into()),
+                    1_793_923_200 + 3660,
+                )]),
+            },
+        )
         .with_public(vec![
             ChatSummary {
                 username: Some(fixtures::PUBLIC_CHANNEL.into()),
@@ -847,6 +877,11 @@ impl Peer for FakeParty {
     /// is a seeded one.
     async fn mention(&self, _: i64, _: PeerPlace, _text: &str) -> Result<Option<i32>> {
         Ok(None)
+    }
+
+    /// Nor reads: the audiences of A's and G's messages are seeded ones.
+    async fn read_place(&self, _: i64, _: PeerPlace) -> Result<bool> {
+        Ok(false)
     }
 
     /// Nor reactions: G's unread reaction is a seeded one.

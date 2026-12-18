@@ -176,6 +176,9 @@ pub struct MessagePage {
     /// The page's `chat_id` is then the channel's discussion group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comments_of: Option<MessageLink>,
+    /// Only for `audience_of`: who read the message and who reacted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<super::audience::Audience>,
 }
 
 /// What kind of media a message carries.
@@ -894,6 +897,7 @@ impl MessagePage {
             broken_at: None,
             topics: None,
             comments_of: None,
+            audience: None,
         }
     }
 

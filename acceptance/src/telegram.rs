@@ -1027,6 +1027,25 @@ impl Peer for TgClient {
             .map(Some)
     }
 
+    async fn read_place(&self, test_account: i64, place: PeerPlace) -> Result<bool> {
+        let (peer, _) = self.place(test_account, place).await?;
+        match input_channel(&peer) {
+            Some(channel) => {
+                self.client
+                    .invoke(&tl::functions::channels::ReadHistory { channel, max_id: 0 })
+                    .await
+                    .map_err(|e| telegram(e, "channels.readHistory"))?;
+            }
+            None => {
+                self.client
+                    .invoke(&tl::functions::messages::ReadHistory { peer, max_id: 0 })
+                    .await
+                    .map_err(|e| telegram(e, "messages.readHistory"))?;
+            }
+        }
+        Ok(true)
+    }
+
     async fn react_to(
         &self,
         test_account: i64,

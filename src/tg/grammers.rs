@@ -16,6 +16,7 @@ use crate::limits::{AccountLimiter, Limits, MethodClass};
 
 use super::{
     Account, Connector, LoggedIn, Login, LoginAttempt, LoginState, Telegram, TgError,
+    audience::{self, Audience, RawReactions, RawRead, ReactionsPage, Unknown},
     chats::{
         self, ChatId, ChatInfo, ChatKind, ChatPage, ChatRef, ChatsQuery, Cursor, DialogsAnswer,
         DialogsRequest, RawDialog, RawMessage, RawPeer, RawProfile, RawUserStatus,
@@ -866,6 +867,101 @@ impl Telegram for LiveClient {
         Ok(info)
     }
 
+    async fn audience(
+        &self,
+        id: ChatRef,
+        message_id: i32,
+        own: bool,
+        page: ReactionsPage,
+    ) -> Result<Audience, TgError> {
+        let peer = self.resolve(id).await?;
+        let chat = id.chat();
+        let mut peers = Vec::new();
+        let read = if !own {
+            RawRead::Unknown(Unknown::NotOwnMessage)
+        } else if self.is_broadcast(id).await? {
+            // Telegram tells nobody who read a channel post.
+            RawRead::Unknown(Unknown::Channel)
+        } else if matches!(chat, ChatId::User(_)) {
+            match self
+                .refusable(
+                    &tl::functions::messages::GetOutboxReadDate {
+                        peer: peer.clone(),
+                        msg_id: message_id,
+                    },
+                    chat,
+                )
+                .await?
+            {
+                Ok(tl::enums::OutboxReadDate::Date(d)) => RawRead::At(d.date),
+                Err(why) => RawRead::Unknown(why),
+            }
+        } else {
+            match self
+                .refusable(
+                    &tl::functions::messages::GetMessageReadParticipants {
+                        peer: peer.clone(),
+                        msg_id: message_id,
+                    },
+                    chat,
+                )
+                .await?
+            {
+                Ok(readers) => {
+                    let readers: Vec<(i64, i32)> = readers
+                        .into_iter()
+                        .map(|tl::enums::ReadParticipantDate::Date(r)| (r.user_id, r.date))
+                        .collect();
+                    peers.extend(self.users_named(readers.iter().map(|(u, _)| *u)).await?);
+                    RawRead::Readers(readers)
+                }
+                Err(why) => RawRead::Unknown(why),
+            }
+        };
+        let reactions = match self
+            .refusable(
+                &tl::functions::messages::GetMessageReactionsList {
+                    peer,
+                    id: message_id,
+                    reaction: None,
+                    offset: page.cursor.clone(),
+                    limit: i32::try_from(page.limit).unwrap_or(i32::MAX),
+                },
+                chat,
+            )
+            .await?
+        {
+            Ok(tl::enums::messages::MessageReactionsList::List(list)) => {
+                peers.extend(self.described(list.users, list.chats));
+                Ok(RawReactions {
+                    reactors: list
+                        .reactions
+                        .into_iter()
+                        .filter_map(|tl::enums::MessagePeerReaction::Reaction(r)| {
+                            let reaction = match r.reaction {
+                                tl::enums::Reaction::Emoji(e) => Reaction::Emoji(e.emoticon),
+                                tl::enums::Reaction::CustomEmoji(_) => Reaction::Custom,
+                                tl::enums::Reaction::Paid => Reaction::Paid,
+                                tl::enums::Reaction::Empty => return None,
+                            };
+                            Some((chat_id(&r.peer_id), reaction, r.date))
+                        })
+                        .collect(),
+                    count: list.count,
+                    next_offset: list.next_offset,
+                })
+            }
+            Err(why) => Err(why),
+        };
+        Ok(audience::assemble(
+            message_id,
+            read,
+            reactions,
+            &peers,
+            &|chat| self.cached(chat),
+        ))
+    }
+
     async fn similar_chats(&self, id: ChatRef, limit: usize) -> Result<FoundChats, TgError> {
         let chat = id.chat();
         let neither = || {
@@ -1634,6 +1730,78 @@ fn file_refusal(err: &InvocationError, dc_id: i32, home_dc: i32) -> FileRefusal 
 const RESOLVE_MAX_PAGES: usize = 5;
 
 impl LiveClient {
+    /// [`Self::call`] for a read receipt or reactions call: Telegram's
+    /// refusals that mean "it doesn't tell" ([`Unknown::of`]) come back as
+    /// `Ok(Err(why))`; floods and everything else as errors.
+    async fn refusable<R: tl::RemoteCall + tl::Identifiable>(
+        &self,
+        request: &R,
+        chat: ChatId,
+    ) -> Result<Result<R::Return, Unknown>, TgError> {
+        let why = std::sync::Mutex::new(None);
+        let answer = self
+            .call_refusing(request, Some(chat), |err| match err {
+                InvocationError::Rpc(rpc) => Unknown::of(&rpc.name).map(|u| {
+                    *why.lock().unwrap() = Some(u);
+                    TgError::InvalidInput(rpc.name.clone())
+                }),
+                _ => None,
+            })
+            .await;
+        match (answer, why.into_inner().unwrap()) {
+            (Ok(answer), _) => Ok(Ok(answer)),
+            (Err(TgError::InvalidInput(_)), Some(why)) => Ok(Err(why)),
+            (Err(err), _) => Err(err),
+        }
+    }
+
+    /// Whether a Chat is a broadcast channel: one `channels.getChannels`
+    /// for a channel id, nothing for any other.
+    async fn is_broadcast(&self, id: ChatRef) -> Result<bool, TgError> {
+        let chat = id.chat();
+        if !matches!(chat, ChatId::Channel(_)) {
+            return Ok(false);
+        }
+        let channel = self.input_channel(id).await?;
+        let chats = match self
+            .call(
+                &tl::functions::channels::GetChannels { id: vec![channel] },
+                Some(chat),
+            )
+            .await?
+        {
+            tl::enums::messages::Chats::Chats(c) => c.chats,
+            tl::enums::messages::Chats::Slice(c) => c.chats,
+        };
+        Ok(self
+            .described(Vec::new(), chats)
+            .iter()
+            .any(|p| p.id == chat && p.kind == ChatKind::Channel))
+    }
+
+    /// The users `ids` this client has hashes for, named by one
+    /// `users.getUsers` (at most [`audience::MAX_READERS`]); the rest stay
+    /// unnamed.
+    async fn users_named(&self, ids: impl Iterator<Item = i64>) -> Result<Vec<RawPeer>, TgError> {
+        let id: Vec<tl::enums::InputUser> = ids
+            .take(audience::MAX_READERS)
+            .filter_map(|user| {
+                let hash = self.cached(ChatId::User(user))?;
+                Some(tl::enums::InputUser::User(tl::types::InputUser {
+                    user_id: user,
+                    access_hash: hash,
+                }))
+            })
+            .collect();
+        if id.is_empty() {
+            return Ok(Vec::new());
+        }
+        let users = self
+            .call(&tl::functions::users::GetUsers { id }, None)
+            .await?;
+        Ok(self.described(users, Vec::new()))
+    }
+
     /// One `messages.getSavedDialogs` of [`saved::MAX_SAVED_DIALOGS`]: where
     /// the Account's Saved Messages came from, most recent first.
     async fn saved_dialogs(&self) -> Result<SavedDialogsAnswer, TgError> {
@@ -5474,6 +5642,48 @@ mod resolve_tests {
             sent(&live)
                 .iter()
                 .all(|request| !read.contains(&constructor(request)))
+        );
+    }
+
+    #[tokio::test]
+    async fn an_audience_asks_for_read_receipts_and_never_marks_anything_read() {
+        let (live, _dir) = cold_client().await;
+        let user = ChatRef::new(ChatId::User(7), Some(9));
+        let group = ChatRef::new(ChatId::Chat(8), None);
+        let page = || ReactionsPage {
+            limit: 30,
+            cursor: None,
+        };
+        // A cold client's calls fail: each audience stops at its first.
+        assert!(live.audience(user, 5, true, page()).await.is_err());
+        assert!(live.audience(group, 6, true, page()).await.is_err());
+        // Not its own message: no read receipt, straight to the reactions.
+        assert!(live.audience(group, 7, false, page()).await.is_err());
+        assert_eq!(
+            sent(&live),
+            [
+                tl::functions::messages::GetOutboxReadDate {
+                    peer: tl::enums::InputPeer::User(tl::types::InputPeerUser {
+                        user_id: 7,
+                        access_hash: 9,
+                    }),
+                    msg_id: 5,
+                }
+                .to_bytes(),
+                tl::functions::messages::GetMessageReadParticipants {
+                    peer: tl::enums::InputPeer::Chat(tl::types::InputPeerChat { chat_id: 8 }),
+                    msg_id: 6,
+                }
+                .to_bytes(),
+                tl::functions::messages::GetMessageReactionsList {
+                    peer: tl::enums::InputPeer::Chat(tl::types::InputPeerChat { chat_id: 8 }),
+                    id: 7,
+                    reaction: None,
+                    offset: None,
+                    limit: 30,
+                }
+                .to_bytes(),
+            ]
         );
     }
 
