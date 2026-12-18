@@ -36,13 +36,13 @@ use super::{
     },
     messages::{
         HistoryAnswer, HistoryQuery, HistoryRequest, MediaKind, MediaSummary, MessageAnswer,
-        MessageAt, MessageLink, MessagePage, MessageRequest, RawHistoryMessage, comments_off,
-        read_history,
+        MessageAt, MessageLink, MessagePage, MessageRequest, RawHistoryMessage, Unread,
+        comments_off, read_history,
     },
     reactions::{self, NewReaction, Reacted},
     search::{
-        self, ChatType, MediaFilter, QUERY_REQUIRED, RawFoundMessage, RequestScope, SearchAnswer,
-        SearchFrom, SearchPage, SearchQuery, SearchRequest, SearchScope,
+        self, ChatType, MediaFilter, PostsQuota, QUERY_REQUIRED, RawFoundMessage, RequestScope,
+        SearchAnswer, SearchFrom, SearchPage, SearchQuery, SearchRequest, SearchScope,
     },
     send::{self, NewMessage, SentMessage},
     topics::{self, RawForums, RawTopic, topic_of},
@@ -99,6 +99,10 @@ pub struct FakeData {
     /// bot (ids of `chats` or `public`).
     #[serde(default)]
     pub recommendations: std::collections::HashMap<ChatId, Vec<ChatId>>,
+    /// What `channels.checkSearchPostsFlood` answers; `None`: free searches
+    /// left.
+    #[serde(default)]
+    pub posts_quota: Option<PostsQuota>,
     /// Invite links `messages.checkChatInvite` knows, by hash.
     #[serde(default)]
     pub invites: Vec<FakeInvite>,
@@ -180,6 +184,15 @@ pub struct FakeData {
     /// off there); any other Chat allows every standard one.
     #[serde(default)]
     pub allowed_reactions: std::collections::HashMap<ChatId, Vec<String>>,
+    /// Each Chat's messages that mention the Account and it hasn't seen
+    /// (#162): its dialog's `unread_mentions_count`, and what
+    /// `messages.getUnreadMentions` answers. Reading never changes it.
+    #[serde(default)]
+    pub unread_mentions: std::collections::HashMap<ChatId, Vec<i32>>,
+    /// Likewise the Account's messages with reactions it hasn't seen
+    /// (`messages.getUnreadReactions`).
+    #[serde(default)]
+    pub unread_reactions: std::collections::HashMap<ChatId, Vec<i32>>,
     /// Recipients who want something before they take the Account's
     /// messages: Telegram refuses a send to them.
     #[serde(default)]
@@ -995,9 +1008,12 @@ impl FakeData {
             writes_flood_wait: None,
             available_reactions: fake_standard_reactions(),
             allowed_reactions: Default::default(),
+            unread_mentions: Default::default(),
+            unread_reactions: Default::default(),
             invites: Vec::new(),
             resolve_flood_wait: None,
             recommendations: Default::default(),
+            posts_quota: None,
             requirements: Default::default(),
         }
     }
@@ -1015,6 +1031,18 @@ impl FakeData {
     /// `chat` wants `requirement` before it takes the Account's messages.
     pub fn with_requirement(mut self, chat: ChatId, requirement: FakeRequirement) -> Self {
         self.requirements.insert(chat, requirement);
+        self
+    }
+
+    /// Messages `ids` of `chat` mention the Account, unseen.
+    pub fn with_unread_mentions(mut self, chat: ChatId, ids: &[i32]) -> Self {
+        self.unread_mentions.insert(chat, ids.to_vec());
+        self
+    }
+
+    /// The Account's messages `ids` of `chat` have reactions it hasn't seen.
+    pub fn with_unread_reactions(mut self, chat: ChatId, ids: &[i32]) -> Self {
+        self.unread_reactions.insert(chat, ids.to_vec());
         self
     }
 
@@ -1144,6 +1172,11 @@ pub struct FakeSearchChat<'a> {
     pub kind: ChatKind,
     pub archived: bool,
     pub messages: &'a [RawHistoryMessage],
+    /// The Account is in it: only those are in a global search.
+    pub joined: bool,
+    /// It has a public @username: a public channel's posts are in a public
+    /// search (`channels.searchPosts`), joined or not.
+    pub public: bool,
 }
 
 /// The fake's "rate" of a message: what orders global results and what
@@ -1178,6 +1211,10 @@ const SEARCH_MAX_LIMIT: i32 = 100;
 ///   first; a page holds the `limit` results strictly after (`offset_rate`,
 ///   `offset_peer`, `offset_id`), and a slice's `next_rate` is the rate of its
 ///   last message;
+/// - public (`channels.searchPosts`): the posts of public channels, joined
+///   or not, by words or by a hashtag (a `#tag` word of the text, ignoring
+///   case), ordered and paged like a global search; a global search covers
+///   only the Chats the Account is in;
 /// - one Chat: newest first, ids strictly below `offset_id`;
 /// - the answer is `messages.messages` when a first page holds every result,
 ///   else `messages.messagesSlice` (`messages.channelMessages` in a channel,
@@ -1222,6 +1259,7 @@ pub fn search_answer(chats: &[FakeSearchChat], me: i64, request: &SearchRequest)
                     }
                     Some(ChatType::Channels) => c.kind == ChatKind::Channel,
                 })
+                .filter(|c| c.joined)
                 .filter(|c| match folder_id {
                     Some(1) => c.archived,
                     Some(0) => !c.archived,
@@ -1231,6 +1269,51 @@ pub fn search_answer(chats: &[FakeSearchChat], me: i64, request: &SearchRequest)
                     c.messages
                         .iter()
                         .filter(|m| matches(c.id, m, None))
+                        .map(|m| found(c.id, m))
+                })
+                .collect();
+            let order =
+                |f: &RawFoundMessage| (fake_rate(f.message.date), peer_key(f.chat), f.message.id);
+            results.sort_by_key(|f| std::cmp::Reverse(order(f)));
+            let first_page = offset_rate == 0 && offset_peer.is_none() && offset_id == 0;
+            if !first_page {
+                let offset = (
+                    offset_rate,
+                    offset_peer.map_or(i64::MAX, |p| peer_key(p.chat())),
+                    offset_id,
+                );
+                results.retain(|f| order(f) < offset);
+            }
+            let rest = results.split_off(limit.min(results.len()));
+            (results, first_page, rest.len(), false)
+        }
+        RequestScope::Public {
+            hashtag,
+            offset_rate,
+            offset_peer,
+            offset_id,
+        } => {
+            let tagged = |m: &RawHistoryMessage| {
+                let tag = format!("#{}", request.q.to_lowercase());
+                m.text.split_whitespace().any(|word| {
+                    word.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_')
+                        .to_lowercase()
+                        == tag
+                })
+            };
+            let mut results: Vec<RawFoundMessage> = chats
+                .iter()
+                .filter(|c| c.public && c.kind == ChatKind::Channel)
+                .flat_map(|c| {
+                    c.messages
+                        .iter()
+                        .filter(|m| {
+                            if hashtag {
+                                tagged(m)
+                            } else {
+                                search::text_matches(&m.text, &request.q)
+                            }
+                        })
                         .map(|m| found(c.id, m))
                 })
                 .collect();
@@ -1274,8 +1357,17 @@ pub fn search_answer(chats: &[FakeSearchChat], me: i64, request: &SearchRequest)
         }
     };
     let complete = first_page && rest == 0 && !channel;
-    let global = matches!(request.scope, RequestScope::Global { .. });
+    let global = matches!(
+        request.scope,
+        RequestScope::Global { .. } | RequestScope::Public { .. }
+    );
+    let left = chats
+        .iter()
+        .filter(|c| !c.joined && page.iter().any(|f| f.chat == c.id))
+        .map(|c| c.id)
+        .collect();
     SearchAnswer {
+        left,
         next_rate: (global && !complete)
             .then(|| page.last().map(|f| fake_rate(f.message.date)))
             .flatten(),
@@ -1956,6 +2048,15 @@ pub fn fake_issued_id(chat: ChatId) -> String {
 }
 
 impl FakeTelegram {
+    /// `chat`'s unseen mentions or reactions.
+    fn unread_ids(&self, chat: ChatId, kind: Unread) -> &[i32] {
+        let all = match kind {
+            Unread::Mentions => &self.data.unread_mentions,
+            Unread::Reactions => &self.data.unread_reactions,
+        };
+        all.get(&chat).map_or(&[], Vec::as_slice)
+    }
+
     /// A page of `history`, `id`'s messages (all of them, or a thread), as
     /// getHistory and getMessages would serve it.
     async fn history_page(
@@ -1978,6 +2079,21 @@ impl FakeTelegram {
                         class: MethodClass::Search,
                     }));
                 }
+                // getUnreadMentions / getUnreadReactions: the same slicing,
+                // among those messages only.
+                let unread: Vec<RawHistoryMessage>;
+                let history = match request.unread {
+                    None => history,
+                    Some(kind) => {
+                        let ids = self.unread_ids(chat, kind);
+                        unread = history
+                            .iter()
+                            .filter(|m| ids.contains(&m.id))
+                            .cloned()
+                            .collect();
+                        &unread
+                    }
+                };
                 let messages = get_history(history, &request, self.data.past_newest);
                 // The Chat, the senders of these messages and the original
                 // authors of forwarded ones, as Telegram describes them in a
@@ -2270,6 +2386,60 @@ impl Telegram for FakeTelegram {
         ))
     }
 
+    /// Like `messages.getSearchCounters`: each kind counted in the Chat's
+    /// history (or the Topic's), with the search filters' own rules.
+    async fn message_counts(
+        &self,
+        id: ChatRef,
+        topic: Option<i32>,
+    ) -> Result<crate::tg::counts::MessageCounts, TgError> {
+        use crate::tg::counts::{Counted, RawCounter, assemble};
+        self.flood()?;
+        self.check_hash(id)?;
+        let chat = id.chat();
+        if !self.knows(chat) {
+            return Err(TgError::InvalidInput(format!(
+                "{chat} is not one of your chats; chat ids come from list_chats"
+            )));
+        }
+        if let Some(topic) = topic {
+            self.check_topic(chat, topic)?;
+        }
+        let history: Vec<&RawHistoryMessage> = self
+            .data
+            .messages
+            .get(&chat)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter(|m| topic.is_none_or(|t| topic_of(m.topic) == t))
+            .collect();
+        let is = |m: &RawHistoryMessage, counted: Counted| {
+            let kind = |k| m.media.as_ref().is_some_and(|media| media.kind == k);
+            match counted {
+                Counted::Photos => kind(MediaKind::Photo),
+                Counted::Videos => kind(MediaKind::Video),
+                Counted::Files => kind(MediaKind::Document),
+                Counted::Links => m.text.contains("://"),
+                Counted::Voice => kind(MediaKind::Voice),
+                Counted::VideoNotes => kind(MediaKind::VideoNote),
+                Counted::Gifs => kind(MediaKind::Gif),
+                Counted::Music => kind(MediaKind::Audio),
+                Counted::Polls => kind(MediaKind::Poll),
+                Counted::Pinned => m.pinned,
+            }
+        };
+        let counters: Vec<RawCounter> = Counted::ALL
+            .into_iter()
+            .map(|counted| RawCounter {
+                kind: counted,
+                count: i32::try_from(history.iter().filter(|m| is(m, counted)).count())
+                    .unwrap_or(i32::MAX),
+                inexact: false,
+            })
+            .collect();
+        Ok(assemble(&counters))
+    }
+
     /// Like Telegram: the user's common Chats as `messages.getCommonChats`
     /// describes them, cut to `limit`.
     async fn common_chats(&self, user: ChatRef, limit: usize) -> Result<FoundChats, TgError> {
@@ -2307,6 +2477,14 @@ impl Telegram for FakeTelegram {
                 class: MethodClass::Search,
             });
         }
+        if query.scope == SearchScope::Public {
+            let quota = self.data.posts_quota.clone().unwrap_or(PostsQuota {
+                total_daily: 10,
+                remains: 10,
+                ..PostsQuota::default()
+            });
+            search::check_posts_quota(&quota, time::OffsetDateTime::now_utc().unix_timestamp())?;
+        }
         if let SearchScope::Chat { chat, from, topic } = query.scope {
             self.check_hash(chat)?;
             if !self.knows(chat.chat()) {
@@ -2336,9 +2514,18 @@ impl Telegram for FakeTelegram {
                     .map_or_else(|| fallback_kind(id), |c| c.kind),
                 archived: self.data.archived.contains(&id),
                 messages,
+                joined: !self.is_public(id),
+                public: self.data.chats.iter().chain(&self.data.public).any(|c| {
+                    c.username.is_some() && c.id.parse::<ChatRef>().is_ok_and(|r| r.chat() == id)
+                }),
             })
             .collect();
-        let peers = self.peers();
+        // An answer describes every Chat it has hits in, public ones too.
+        let peers: Vec<RawPeer> = self
+            .peers()
+            .into_iter()
+            .chain(Self::raw_peers(&self.data.public))
+            .collect();
         let me = self.data.account.id;
         let mut page = search::search(&query, &|chat| self.known(chat), |request| {
             // SEARCH_QUERY_EMPTY, as the Live client reports it.
@@ -3088,6 +3275,8 @@ impl FakeTelegram {
                     chat: *id,
                     top_message: 1,
                     unread_count: c.unread_count,
+                    unread_mentions: self.unread_ids(*id, Unread::Mentions).len() as u32,
+                    unread_reactions: self.unread_ids(*id, Unread::Reactions).len() as u32,
                     pinned: c.pinned,
                     folder_id: i32::from(self.data.archived.contains(id)),
                     unread_mark: c.marked_unread,
@@ -3305,6 +3494,8 @@ pub fn sample_chats() -> Vec<ChatSummary> {
             username: None,
             is_self: false,
             unread_count: unread,
+            unread_mentions: 0,
+            unread_reactions: 0,
             pinned: false,
             muted: false,
             marked_unread: false,
@@ -3945,6 +4136,7 @@ mod tests {
             .into_iter()
             .map(|id| RawHistoryMessage {
                 comments: None,
+                post_author: None,
                 id,
                 date: 1000 + id,
                 from: None,

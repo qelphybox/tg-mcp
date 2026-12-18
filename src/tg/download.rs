@@ -317,6 +317,7 @@ mod tests {
     fn message(id: i32, media: Option<Media>) -> RawHistoryMessage {
         RawHistoryMessage {
             comments: None,
+            post_author: None,
             id,
             date: 1_700_000_000 + id,
             from: None,

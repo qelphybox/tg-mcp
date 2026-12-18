@@ -96,6 +96,23 @@ pub struct ReadState {
     pub unread: Option<i32>,
 }
 
+/// A public bot, read by the Driver.
+#[derive(Debug, Clone)]
+pub struct PublicBot {
+    /// As the server names it.
+    pub chat_id: String,
+    /// Its commands' names in its order (`bot_info.commands`), where the
+    /// world can tell.
+    pub commands: Option<Vec<String>>,
+}
+
+/// A dialog's unseen mentions and reactions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UnreadCounts {
+    pub mentions: u64,
+    pub reactions: u64,
+}
+
 /// The Peer's view of A: how far its messages are read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutboxRead {
@@ -131,6 +148,8 @@ pub enum PeerPlace {
     A,
     /// A Topic of the forum fixture (1: General).
     Forum { topic: i32 },
+    /// The group G, which the Test account administers.
+    G,
 }
 
 /// The harness's own login to the Test account: it stands in for the phone.
@@ -139,6 +158,38 @@ pub trait Driver: Party {
     /// The Draft in `chat` (a chat id as the server issues it), in `topic`
     /// for a forum, as Telegram holds it on the Test account.
     async fn draft(&self, chat: &str, topic: Option<i32>) -> Result<Option<SeenDraft>>;
+
+    /// The public bot `@username` as the server names it (`user:N~H`, the
+    /// Test account's access hash), found as the phone finds it
+    /// (`contacts.resolveUsername`), with its commands as Telegram holds
+    /// them.
+    async fn public_bot(&self, username: &str) -> Result<PublicBot> {
+        bail!("this world can't find @{username}")
+    }
+
+    /// Writes plain `text` in `chat` as the Test account, from another app;
+    /// the message's id, or `None` where the world takes no messages at run
+    /// time.
+    async fn say(&self, chat: &str, text: &str) -> Result<Option<i32>> {
+        let _ = (chat, text);
+        Ok(None)
+    }
+
+    /// `chat`'s unseen mentions and reactions as Telegram counts them on the
+    /// Test account's dialog, or `None` where the world can't tell.
+    async fn unread_counts(&self, chat: &str) -> Result<Option<UnreadCounts>> {
+        let _ = chat;
+        Ok(None)
+    }
+
+    /// Marks `chat`'s mentions and reactions seen, as the phone does when
+    /// the user opens them (`messages.readMentions` / `readReactions`):
+    /// the harness's reset, never the server's. Returns false where the
+    /// world can't.
+    async fn see_unread(&self, chat: &str) -> Result<bool> {
+        let _ = chat;
+        Ok(false)
+    }
 
     /// Types a Draft into `chat` as another app would (plain text).
     async fn type_draft(&self, chat: &str, text: &str) -> Result<()>;
@@ -201,6 +252,33 @@ pub trait Peer: Party {
     /// Writes plain `text` in `place`; the message's id as the Peer sees it,
     /// or `None` where the world takes no messages at run time.
     async fn post(&self, test_account: i64, place: PeerPlace, text: &str) -> Result<Option<i32>>;
+
+    /// Writes `text` in `place` mentioning the Test account by name (a
+    /// mention entity over the whole text, as an app's @-mention of someone
+    /// without a username makes); its id as the Peer sees it, or `None`
+    /// where the world takes no messages at run time.
+    async fn mention(&self, test_account: i64, place: PeerPlace, text: &str)
+    -> Result<Option<i32>>;
+
+    /// Sets the Peer's reaction `emoji` on the newest of the latest messages
+    /// in `place` reading exactly `text`. False where the world takes no
+    /// reactions at run time.
+    async fn react_to(
+        &self,
+        test_account: i64,
+        place: PeerPlace,
+        text: &str,
+        emoji: &str,
+    ) -> Result<bool>;
+
+    /// Sends `file` in `place`; the message's id as the Peer sees it, or
+    /// `None` where the world takes no messages at run time.
+    async fn send_file_to(
+        &self,
+        test_account: i64,
+        place: PeerPlace,
+        file: &PeerFile,
+    ) -> Result<Option<i32>>;
 
     /// Sends `file` to the Test account in A; the message's id as the Peer
     /// sees it, or `None` where the world takes no messages at run time.

@@ -42,6 +42,8 @@ fn chat(id: ChatId, title: String, kind: ChatKind, username: Option<&str>) -> Ch
         username: username.map(str::to_string),
         is_self: false,
         unread_count: 0,
+        unread_mentions: 0,
+        unread_reactions: 0,
         pinned: false,
         muted: false,
         marked_unread: false,
@@ -52,6 +54,7 @@ fn chat(id: ChatId, title: String, kind: ChatKind, username: Option<&str>) -> Ch
 fn message(id: i32, text: String) -> RawHistoryMessage {
     RawHistoryMessage {
         comments: None,
+        post_author: None,
         id,
         date: 1_793_923_200 + id,
         from: None,

@@ -2,8 +2,11 @@
 
 use crate::run::Scenario;
 
+mod bot_commands;
+mod counts;
 mod login;
 mod login_peer;
+mod public_posts;
 mod public_search;
 mod resolve;
 mod s22;
@@ -18,6 +21,7 @@ mod s63;
 mod similar;
 mod smoke;
 mod stt;
+mod unread;
 mod util;
 mod wait;
 mod write;
@@ -26,6 +30,8 @@ mod write;
 pub static ALL: &[Scenario] = &[
     login::SCENARIO,
     login_peer::SCENARIO,
+    bot_commands::SCENARIO,
+    counts::SCENARIO,
     s22::SCENARIO,
     s42::SCENARIO,
     s53::SCENARIO,
@@ -36,8 +42,10 @@ pub static ALL: &[Scenario] = &[
     s63::SCENARIO,
     resolve::SCENARIO,
     similar::SCENARIO,
+    public_posts::SCENARIO,
     public_search::SCENARIO,
     stt::SCENARIO,
+    unread::SCENARIO,
     wait::SCENARIO,
     write::SCENARIO,
     // Last: it deletes every connection of the Test account on the server.

@@ -24,6 +24,7 @@ const DAY: i32 = 1_793_923_200;
 fn message(id: i32, out: bool) -> RawHistoryMessage {
     RawHistoryMessage {
         comments: None,
+        post_author: None,
         id,
         date: DAY + id,
         from: None,
@@ -59,6 +60,8 @@ async fn world() -> World {
             username: None,
             is_self: false,
             unread_count: 0,
+            unread_mentions: 0,
+            unread_reactions: 0,
             pinned: false,
             muted: false,
             marked_unread: false,

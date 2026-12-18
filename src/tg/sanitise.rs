@@ -356,6 +356,8 @@ impl Untrusted for ChatPage {
                 username,
                 is_self: _,
                 unread_count: _,
+                unread_mentions: _,
+                unread_reactions: _,
                 pinned: _,
                 muted: _,
                 marked_unread: _,
@@ -412,8 +414,10 @@ impl Untrusted for MessagePage {
                 target: _,
                 thread_root: _,
                 comments: _,
+                post_author,
             } = message;
             clean_text(text, sanitise, media.is_some());
+            clean_opt(post_author);
             if let Some(media) = media {
                 clean_media(media);
             }
@@ -450,8 +454,16 @@ impl Untrusted for ChatInfo {
             similar,
             topics,
             topics_truncated: _,
+            commands,
+            commands_truncated: _,
+            // Numbers only.
+            counts: _,
         } = self;
         clean(title);
+        for command in commands.iter_mut().flatten() {
+            clean(&mut command.command);
+            clean(&mut command.description);
+        }
         clean_opt(username);
         for text in [description, bio, bot_description] {
             if let Some(value) = text {
@@ -499,6 +511,7 @@ impl Untrusted for SearchPage {
                         id: _,
                         title,
                         kind: _,
+                        joined: _,
                     },
                 id: _,
                 date: _,
@@ -740,6 +753,15 @@ impl Telegram for Sanitised {
 
     async fn get_chat_info(&self, chat: ChatRef) -> Result<ChatInfo, TgError> {
         self.0.get_chat_info(chat).await.map(sanitised)
+    }
+
+    async fn message_counts(
+        &self,
+        chat: ChatRef,
+        topic: Option<i32>,
+    ) -> Result<crate::tg::counts::MessageCounts, TgError> {
+        // Numbers only.
+        self.0.message_counts(chat, topic).await
     }
 
     async fn common_chats(&self, user: ChatRef, limit: usize) -> Result<FoundChats, TgError> {
@@ -1102,6 +1124,8 @@ mod tests {
             username: Some("ali\u{200B}ce".into()),
             is_self: false,
             unread_count: 0,
+            unread_mentions: 0,
+            unread_reactions: 0,
             pinned: false,
             muted: false,
             marked_unread: false,
@@ -1171,6 +1195,7 @@ mod tests {
             "user:1".into(),
             vec![ChatMessage {
                 comments: None,
+                post_author: None,
                 id: 1,
                 date: "2026-11-06T00:00:00Z".into(),
                 sender: Some(Sender {
@@ -1198,6 +1223,7 @@ mod tests {
         let mut found = SearchPage {
             hits: vec![SearchHit {
                 chat: HitChat {
+                    joined: true,
                     id: "channel:2~AAAAAAAAAAE".into(),
                     title: "T\u{202E}eam".into(),
                     kind: ChatKind::Supergroup,
@@ -1266,6 +1292,7 @@ mod tests {
     fn message(text: &str) -> ChatMessage {
         ChatMessage {
             comments: None,
+            post_author: None,
             id: 1,
             date: "2026-11-06T00:00:00Z".into(),
             sender: Some(Sender {
@@ -1290,6 +1317,7 @@ mod tests {
     fn hit(snippet: &str, media: Option<MediaKind>) -> SearchHit {
         SearchHit {
             chat: HitChat {
+                joined: true,
                 id: "channel:2".into(),
                 title: "Te\u{2029}am".into(),
                 kind: ChatKind::Supergroup,

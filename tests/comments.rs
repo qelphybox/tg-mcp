@@ -30,6 +30,8 @@ fn chat(id: ChatId, title: &str, kind: ChatKind) -> ChatSummary {
         username: None,
         is_self: false,
         unread_count: 0,
+        unread_mentions: 0,
+        unread_reactions: 0,
         pinned: false,
         muted: false,
         marked_unread: false,
@@ -54,6 +56,7 @@ fn message(id: i32, text: &str, reply_to: Option<i32>, comments: Option<u32>) ->
         pinned: false,
         topic: None,
         comments,
+        post_author: None,
     }
 }
 

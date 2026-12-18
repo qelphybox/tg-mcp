@@ -83,6 +83,7 @@ fn long_listing() -> tl::enums::RichMessage {
 fn post(id: i32, rich: &tl::enums::RichMessage) -> RawHistoryMessage {
     RawHistoryMessage {
         comments: None,
+        post_author: None,
         id,
         date: 1_793_923_200 + id,
         from: None,
@@ -114,6 +115,8 @@ async fn client() -> (common::TestServer, Client) {
         username: None,
         is_self: false,
         unread_count: 0,
+        unread_mentions: 0,
+        unread_reactions: 0,
         pinned: false,
         muted: false,
         marked_unread: false,

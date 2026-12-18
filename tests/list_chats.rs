@@ -18,6 +18,8 @@ fn chat(n: usize) -> ChatSummary {
         username: None,
         is_self: false,
         unread_count: n as i32,
+        unread_mentions: 0,
+        unread_reactions: 0,
         pinned: false,
         muted: false,
         marked_unread: false,
@@ -182,6 +184,8 @@ async fn tool_is_read_only_and_bounded_in_its_schema() {
 fn state(n: usize, unread: i32, muted: bool, marked_unread: bool) -> ChatSummary {
     ChatSummary {
         unread_count: unread,
+        unread_mentions: 0,
+        unread_reactions: 0,
         muted,
         marked_unread,
         ..chat(n)

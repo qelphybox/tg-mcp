@@ -45,6 +45,8 @@ fn chat(id: ChatId, title: &str, kind: ChatKind, preview: Option<MessagePreview>
         username: None,
         is_self: false,
         unread_count: 0,
+        unread_mentions: 0,
+        unread_reactions: 0,
         pinned: false,
         muted: false,
         marked_unread: false,
@@ -63,6 +65,7 @@ fn preview(text: &str, kind: Option<MediaKind>) -> Option<MessagePreview> {
 fn message(id: i32, text: &str, media: Option<Media>) -> RawHistoryMessage {
     RawHistoryMessage {
         comments: None,
+        post_author: None,
         id,
         date: DAY + id * 60,
         from: None,

@@ -21,8 +21,8 @@ use crate::{
     blocked,
     config::{self, App},
     world::{
-        Clip, Driver, EntityKind, OutboxRead, Party, Peer, PeerFile, PeerPlace, ReadState,
-        SeenDraft, SeenEntity, SeenMessage,
+        Clip, Driver, EntityKind, OutboxRead, Party, Peer, PeerFile, PeerPlace, PublicBot,
+        ReadState, SeenDraft, SeenEntity, SeenMessage, UnreadCounts,
     },
 };
 
@@ -208,6 +208,17 @@ impl TgClient {
         text: &str,
         topic: Option<i32>,
     ) -> Result<Option<i32>> {
+        self.send_with_entities(peer, text, topic, Vec::new()).await
+    }
+
+    /// [`Self::send_text`] with formatting `entities` over `text`.
+    pub(crate) async fn send_with_entities(
+        &self,
+        peer: tl::enums::InputPeer,
+        text: &str,
+        topic: Option<i32>,
+        entities: Vec<tl::enums::MessageEntity>,
+    ) -> Result<Option<i32>> {
         let random_id = random_id();
         let updates = self
             .client
@@ -237,7 +248,7 @@ impl TgClient {
                 message: text.to_string(),
                 random_id,
                 reply_markup: None,
-                entities: None,
+                entities: (!entities.is_empty()).then_some(entities),
                 schedule_date: None,
                 schedule_repeat_period: None,
                 send_as: None,
@@ -359,7 +370,25 @@ impl TgClient {
         Ok(match place {
             PeerPlace::A => (self.test_account_peer(test_account).await?, None),
             PeerPlace::Forum { topic } => (self.forum_peer().await?, (topic != 1).then_some(topic)),
+            PeerPlace::G => (self.g_peer().await?, None),
         })
+    }
+
+    /// The group G, as this account sees it.
+    async fn g_peer(&self) -> Result<tl::enums::InputPeer> {
+        self.dialogs()
+            .await?
+            .chats
+            .into_iter()
+            .find_map(|c| match c {
+                tl::enums::Chat::Chat(c) if c.title == crate::fixtures::G && !c.deactivated => {
+                    Some(tl::enums::InputPeer::Chat(tl::types::InputPeerChat {
+                        chat_id: c.id,
+                    }))
+                }
+                _ => None,
+            })
+            .context("G is not among the dialogs: run `cargo accept fixtures`")
     }
 
     /// Replaces `peer`'s Draft with plain `text` (`""` clears it).
@@ -646,8 +675,74 @@ impl Driver for TgClient {
         }
     }
 
+    async fn public_bot(&self, username: &str) -> Result<PublicBot> {
+        let bot = crate::fixtures::resolve_user(self, username).await?;
+        anyhow::ensure!(bot.bot, "@{username} is no bot");
+        let tl::enums::users::UserFull::Full(full) = self
+            .client
+            .invoke(&tl::functions::users::GetFullUser {
+                id: tl::enums::InputUser::User(tl::types::InputUser {
+                    user_id: bot.id,
+                    access_hash: bot.access_hash.unwrap_or(0),
+                }),
+            })
+            .await
+            .map_err(|e| telegram(e, "users.getFullUser"))?;
+        let tl::enums::UserFull::Full(user) = full.full_user;
+        let commands = user
+            .bot_info
+            .and_then(|tl::enums::BotInfo::Info(info)| info.commands)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|tl::enums::BotCommand::Command(c)| c.command)
+            .collect();
+        Ok(PublicBot {
+            chat_id: tg_mcp::tg::chats::ChatRef::new(
+                tg_mcp::tg::chats::ChatId::User(bot.id),
+                bot.access_hash,
+            )
+            .to_string(),
+            commands: Some(commands),
+        })
+    }
+
     async fn type_draft(&self, chat: &str, text: &str) -> Result<()> {
         self.save_draft(input_peer(chat)?, text).await
+    }
+
+    async fn unread_counts(&self, chat: &str) -> Result<Option<UnreadCounts>> {
+        let d = self.dialog(input_peer(chat)?).await?;
+        let n = |count: i32| u64::try_from(count).unwrap_or(0);
+        Ok(Some(UnreadCounts {
+            mentions: n(d.unread_mentions_count),
+            reactions: n(d.unread_reactions_count),
+        }))
+    }
+
+    async fn see_unread(&self, chat: &str) -> Result<bool> {
+        let peer = input_peer(chat)?;
+        self.client
+            .invoke(&tl::functions::messages::ReadMentions {
+                peer: peer.clone(),
+                top_msg_id: None,
+            })
+            .await
+            .map_err(|e| telegram(e, "messages.readMentions"))?;
+        self.client
+            .invoke(&tl::functions::messages::ReadReactions {
+                peer,
+                top_msg_id: None,
+                saved_peer_id: None,
+            })
+            .await
+            .map_err(|e| telegram(e, "messages.readReactions"))?;
+        Ok(true)
+    }
+
+    async fn say(&self, chat: &str, text: &str) -> Result<Option<i32>> {
+        let id = self.send_text(input_peer(chat)?, text, None).await?;
+        id.context("Telegram's answer to the Test account's message names no message id")
+            .map(Some)
     }
 
     async fn delete_message(&self, chat: &str, id: i64) -> Result<()> {
@@ -777,8 +872,76 @@ impl Peer for TgClient {
             .map(Some)
     }
 
+    async fn mention(
+        &self,
+        test_account: i64,
+        place: PeerPlace,
+        text: &str,
+    ) -> Result<Option<i32>> {
+        let tl::enums::InputPeer::User(user) = self.test_account_peer(test_account).await? else {
+            bail!("the Test account is not a user peer");
+        };
+        let (peer, topic) = self.place(test_account, place).await?;
+        let entity = tl::enums::MessageEntity::InputMessageEntityMentionName(
+            tl::types::InputMessageEntityMentionName {
+                offset: 0,
+                length: text.encode_utf16().count() as i32,
+                user_id: tl::enums::InputUser::User(tl::types::InputUser {
+                    user_id: user.user_id,
+                    access_hash: user.access_hash,
+                }),
+            },
+        );
+        let id = self
+            .send_with_entities(peer, text, topic, vec![entity])
+            .await?;
+        id.context("Telegram's answer to the Peer's mention names no message id")
+            .map(Some)
+    }
+
+    async fn react_to(
+        &self,
+        test_account: i64,
+        place: PeerPlace,
+        text: &str,
+        emoji: &str,
+    ) -> Result<bool> {
+        let (peer, _) = self.place(test_account, place).await?;
+        let id = self
+            .history(peer.clone(), 30)
+            .await?
+            .iter()
+            .find_map(|m| match m {
+                tl::enums::Message::Message(m) if m.message == text => Some(m.id),
+                _ => None,
+            })
+            .with_context(|| format!("the Peer sees no message reading {text:?} there"))?;
+        self.client
+            .invoke(&tl::functions::messages::SendReaction {
+                big: false,
+                add_to_recent: false,
+                peer,
+                msg_id: id,
+                reaction: Some(vec![tl::enums::Reaction::Emoji(tl::types::ReactionEmoji {
+                    emoticon: emoji.into(),
+                })]),
+            })
+            .await
+            .map_err(|e| telegram(e, "messages.sendReaction"))?;
+        Ok(true)
+    }
+
     async fn send_file(&self, test_account: i64, file: &PeerFile) -> Result<Option<i32>> {
-        let (peer, _) = self.place(test_account, PeerPlace::A).await?;
+        self.send_file_to(test_account, PeerPlace::A, file).await
+    }
+
+    async fn send_file_to(
+        &self,
+        test_account: i64,
+        place: PeerPlace,
+        file: &PeerFile,
+    ) -> Result<Option<i32>> {
+        let (peer, _) = self.place(test_account, place).await?;
         let mut stream = std::io::Cursor::new(file.bytes.as_slice());
         let uploaded = self
             .client

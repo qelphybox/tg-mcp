@@ -39,6 +39,8 @@ fn chat(id: ChatId, title: &str, kind: ChatKind, username: Option<&str>) -> Chat
         username: username.map(str::to_string),
         is_self: false,
         unread_count: 3,
+        unread_mentions: 0,
+        unread_reactions: 0,
         pinned: false,
         muted: false,
         marked_unread: false,
@@ -121,6 +123,7 @@ fn preview(title: &str) -> InvitePreview {
 fn message(id: i32, text: &str) -> RawHistoryMessage {
     RawHistoryMessage {
         comments: None,
+        post_author: None,
         id,
         date: 1_793_923_200 + id,
         from: None,

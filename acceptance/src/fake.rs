@@ -22,8 +22,9 @@ use tg_mcp::{
     tg::{
         Account, FakeConnector, FakeLogin, FakePassword, LoggedIn, Login, LoginAttempt, LoginState,
         TgError,
-        chats::{ChatId, ChatKind, ChatSummary},
+        chats::{BotCommand, ChatId, ChatKind, ChatSummary, RawProfile},
         fake::FakeData,
+        fake::FakeProfile,
         fake::{FakeChatFolder, FakeTopic},
         messages::{Media, MediaKind, RawHistoryMessage},
     },
@@ -35,8 +36,8 @@ use crate::{
     fixtures,
     invariants::{LogSource, Observed},
     world::{
-        Driver, EntityKind, Party, Peer, PeerFile, PeerPlace, ReadState, SeenDraft, SeenEntity,
-        SeenMessage, Server, World,
+        Driver, EntityKind, Party, Peer, PeerFile, PeerPlace, PublicBot, ReadState, SeenDraft,
+        SeenEntity, SeenMessage, Server, World,
     },
 };
 use tg_mcp::tg::markdown::EntityKind as Markdown;
@@ -90,6 +91,10 @@ pub const FAKE_FORUM: ChatId = ChatId::Channel(9002);
 pub const FAKE_RELEASES: i32 = 10;
 pub const FAKE_G: ChatId = ChatId::Chat(9003);
 pub const FAKE_WORK: i32 = 2;
+/// The fake @BotFather (its real id).
+pub const FAKE_BOT: ChatId = ChatId::User(93_372_553);
+/// The Peer's message in G that mentions the Test account, unseen.
+pub const FAKE_G_MENTION: i32 = 12;
 /// [`fixtures::PUBLIC_CHANNEL`]: public, not joined.
 pub const FAKE_PUBLIC: ChatId = ChatId::Channel(9004);
 /// A public channel Telegram recommends for [`FAKE_PUBLIC`] (`similar`).
@@ -103,6 +108,8 @@ fn summary(id: ChatId, title: &str, kind: ChatKind) -> ChatSummary {
         username: None,
         is_self: false,
         unread_count: 0,
+        unread_mentions: 0,
+        unread_reactions: 0,
         pinned: false,
         muted: false,
         marked_unread: false,
@@ -113,6 +120,7 @@ fn summary(id: ChatId, title: &str, kind: ChatKind) -> ChatSummary {
 fn message(id: i32, text: &str, topic: Option<i32>, from: Option<ChatId>) -> RawHistoryMessage {
     RawHistoryMessage {
         comments: None,
+        post_author: None,
         id,
         date: 1_793_923_200 + id * 60,
         from,
@@ -173,7 +181,7 @@ fn s22_files(first_id: i32) -> Vec<(RawHistoryMessage, Option<Vec<u8>>)> {
 
 /// Message ids of private chats and basic groups are one sequence per
 /// account, as on Telegram: A has 1 and `s22`'s files 6 to 11, B 2, G 3 to
-/// 5; the forum (a channel) counts on its own.
+/// 5 and 12; the forum (a channel) counts on its own.
 /// The Test account with the fixtures `cargo accept fixtures` makes on real
 /// Telegram: A (the Peer's chat), B, the forum with Releases, G with 👍 only,
 /// the Chat folder Work, and Saved Messages.
@@ -229,8 +237,18 @@ pub fn test_account_with_fixtures() -> FakeData {
             FAKE_G,
             (1..=3)
                 .map(|n| message(2 + n, &fixtures::g_message(n), None, None))
+                .chain([message(
+                    FAKE_G_MENTION,
+                    "tgmcp-accept · the Peer mentions you",
+                    None,
+                    Some(peer),
+                )])
                 .collect(),
         )
+        // The fake takes no messages or reactions at run time: `unread`
+        // finds these, the Peer's mention and a reaction on G's third.
+        .with_unread_mentions(FAKE_G, &[FAKE_G_MENTION])
+        .with_unread_reactions(FAKE_G, &[5])
         .with_public(vec![
             ChatSummary {
                 username: Some(fixtures::PUBLIC_CHANNEL.into()),
@@ -245,10 +263,41 @@ pub fn test_account_with_fixtures() -> FakeData {
         .with_messages(
             FAKE_PUBLIC,
             (1..=3)
-                .map(|n| message(n, &format!("Telegram news {n}"), None, None))
+                .map(|n| {
+                    message(
+                        n,
+                        &format!("Telegram news {n} {}", fixtures::PUBLIC_HASHTAG),
+                        None,
+                        None,
+                    )
+                })
                 .collect(),
         )
         .with_allowed_reactions(FAKE_G, &[fixtures::G_REACTION])
+        .with_contacts(vec![ChatSummary {
+            username: Some(fixtures::PUBLIC_BOT.into()),
+            ..summary(FAKE_BOT, "BotFather", ChatKind::Bot)
+        }])
+        .with_profile(
+            FAKE_BOT,
+            FakeProfile {
+                profile: RawProfile {
+                    bot: true,
+                    bot_commands: [
+                        (fixtures::PUBLIC_BOT_COMMAND, "create a new bot"),
+                        ("mybots", "edit your bots"),
+                    ]
+                    .into_iter()
+                    .map(|(command, description)| BotCommand {
+                        command: command.into(),
+                        description: description.into(),
+                    })
+                    .collect(),
+                    ..RawProfile::default()
+                },
+                common_chats: Vec::new(),
+            },
+        )
         .with_chat_folders(vec![FakeChatFolder {
             id: FAKE_WORK,
             title: fixtures::WORK.into(),
@@ -625,6 +674,16 @@ impl Driver for FakeParty {
         }))
     }
 
+    /// The fake public bot is one of the fake Test account's contacts; the
+    /// fake world can't tell its commands apart from the server's.
+    async fn public_bot(&self, username: &str) -> Result<PublicBot> {
+        anyhow::ensure!(username == fixtures::PUBLIC_BOT, "no fake @{username}");
+        Ok(PublicBot {
+            chat_id: tg_mcp::tg::fake::fake_issued_id(FAKE_BOT),
+            commands: None,
+        })
+    }
+
     async fn delete_message(&self, _chat: &str, _id: i64) -> Result<()> {
         // The fake Telegram keeps what was sent as its record; nothing to undo.
         Ok(())
@@ -733,6 +792,21 @@ impl Peer for FakeParty {
         _place: PeerPlace,
         _text: &str,
     ) -> Result<Option<i32>> {
+        Ok(None)
+    }
+
+    /// The fake Telegram takes no messages at run time: G's unread mention
+    /// is a seeded one.
+    async fn mention(&self, _: i64, _: PeerPlace, _text: &str) -> Result<Option<i32>> {
+        Ok(None)
+    }
+
+    /// Nor reactions: G's unread reaction is a seeded one.
+    async fn react_to(&self, _: i64, _: PeerPlace, _: &str, _: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    async fn send_file_to(&self, _: i64, _: PeerPlace, _: &PeerFile) -> Result<Option<i32>> {
         Ok(None)
     }
 

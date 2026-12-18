@@ -166,6 +166,8 @@ fn chat() -> ChatSummary {
         username: Some("zebrafinch_supper".into()),
         is_self: false,
         unread_count: 1,
+        unread_mentions: 0,
+        unread_reactions: 0,
         pinned: false,
         muted: false,
         marked_unread: false,
