@@ -26,6 +26,8 @@ use tg_mcp::{
         fake::FakeData,
         fake::FakeProfile,
         fake::{FakeChatFolder, FakeTopic},
+        fake::{FakeMember, FakeMembers},
+        members::{MemberDetail, Role},
         messages::{Media, MediaKind, RawHistoryMessage},
     },
 };
@@ -311,6 +313,10 @@ pub fn test_account_with_fixtures() -> FakeData {
                 common_chats: Vec::new(),
             },
         )
+        // The Test account made G and the forum and added the Peer.
+        .with_members(FAKE_G, fixture_members(Some(TEST_ACCOUNT)))
+        // A supergroup's plain member names nobody who added them.
+        .with_members(FAKE_FORUM, fixture_members(None))
         .with_chat_folders(vec![FakeChatFolder {
             id: FAKE_WORK,
             title: fixtures::WORK.into(),
@@ -326,6 +332,35 @@ pub fn test_account_with_fixtures() -> FakeData {
         .fold(data, |data, (id, bytes)| {
             data.with_file_contents(peer, id, bytes)
         })
+}
+
+/// The members of G and of the forum: the Test account, which made them,
+/// and the Peer it added on the fixtures' day (`inviter`: who Telegram
+/// says added it).
+fn fixture_members(inviter: Option<i64>) -> FakeMembers {
+    let member = |account: Account, role, detail| FakeMember {
+        id: account.id,
+        name: account.display_name(),
+        username: account.username,
+        bot: false,
+        role,
+        detail,
+    };
+    FakeMembers {
+        members: vec![
+            member(test_account(), Role::Creator, MemberDetail::default()),
+            member(
+                peer(),
+                Role::Member,
+                MemberDetail {
+                    joined: Some(1_793_923_200),
+                    inviter,
+                    ..MemberDetail::default()
+                },
+            ),
+        ],
+        ..FakeMembers::default()
+    }
 }
 
 impl Default for FakeWorldBuilder {

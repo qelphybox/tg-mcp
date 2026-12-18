@@ -4,6 +4,7 @@
 
 ### Added
 
+- **One member of a group** (#169). `get_members` `user: <user id>` answers for one member instead of a page: role, admin title (`rank`), `joined_at`, `invited_by` and `promoted_by` (`channels.getParticipant`; a basic group's participants from the full chat). Someone who isn't a member is `not_a_member: true`, not an empty page.
 - **Saved Messages as Topics** (#163). `get_chat_info` on Saved Messages lists its `saved_dialogs`, the chats its messages were saved from (`messages.getSavedDialogs`: chat id, title, last message date; at most 50, `saved_dialogs_truncated` beyond), and `get_messages` `saved_from: <chat_id>` reads only the messages saved from that chat (`messages.getSavedHistory`), paged by `before_id`. `saved_from` on any other chat is an error.
 - **Similar channels and bots** (#171): `get_chat_info` with `similar: true` on a channel lists Telegram's recommended similar channels (`channels.getChannelRecommendations`), on a bot similar bots (`bots.getBotRecommendations`): id, title, type, @username, at most 20, `joined: false` for a channel the account isn't in. Any other kind of chat is invalid params.
 - **Channel post authors and bot commands** (#170). `get_messages` shows `post_author` on a post of a channel that signs its posts, and `get_chat_info` on a bot lists its `commands` (command and description, at most 100, `commands_truncated` when it has more): both come with what Telegram already sends.

@@ -588,6 +588,7 @@ impl Untrusted for MemberPage {
             total: _,
             members_hidden: _,
             next_cursor: _,
+            not_a_member: _,
         } = self;
         for member in members {
             let Member {
@@ -597,9 +598,15 @@ impl Untrusted for MemberPage {
                 role: _,
                 bot: _,
                 is_self: _,
+                rank,
+                // Dates and ids this server issues.
+                joined_at: _,
+                invited_by: _,
+                promoted_by: _,
             } = member;
             clean(name);
             clean_opt_visible(username);
+            clean_opt_visible(rank);
         }
     }
 }
@@ -1065,10 +1072,15 @@ mod tests {
                 role: Role::Admin,
                 bot: false,
                 is_self: false,
+                rank: None,
+                joined_at: None,
+                invited_by: None,
+                promoted_by: None,
             }],
             total: Some(1),
             members_hidden: false,
             next_cursor: None,
+            not_a_member: false,
         };
         page.sanitise();
         let member = &page.members[0];
