@@ -51,7 +51,7 @@ use crate::{
         },
         messages::{
             self, ChatMessage, HistoryQuery, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS,
-            MAX_POLL_QUESTION_CHARS, MediaKind, MessagePage, Poll,
+            MAX_POLL_QUESTION_CHARS, MediaKind, MessagePage, Poll, Unread,
         },
         sanitise::Sanitised,
         search::{self, ChatType, MediaFilter, SearchFrom, SearchPage, SearchQuery, SearchScope},
@@ -134,7 +134,7 @@ pub struct ListChatsParams {
     pub cursor: Option<String>,
     /// List the Archive instead of the main chat list (the two never overlap).
     pub archived: Option<bool>,
-    /// Only chats with unread messages or marked as unread. A cursor only
+    /// Only chats with unread messages, marked as unread, or with unseen mentions or reactions. A cursor only
     /// continues the kind of listing it came from (with or without this).
     pub unread_only: Option<bool>,
     /// Only the chats of this Chat folder (an `id` from whoami's
@@ -572,6 +572,13 @@ pub struct GetMessagesParams {
     /// combined with anything else.
     #[schemars(range(min = 1))]
     pub comments_of: Option<i32>,
+    /// Only the messages the account hasn't seen that mention it (or reply
+    /// to it), `mentions`, or its own messages with reactions it hasn't
+    /// seen, `reactions`; newest first, paged with `before_id`, in a forum
+    /// with `topic`. Reading them doesn't mark them read. Not combined with
+    /// `around_id`, `after_id`, `thread_of`, `since`, `until`,
+    /// `pinned_only` or `comments_of`.
+    pub unread: Option<Unread>,
     /// Only with `after_id`: wait up to this many seconds (1-25) for a
     /// newer message from someone other than the account, then return the
     /// newer messages; on timeout an empty page whose `next_after_id` is
@@ -729,8 +736,11 @@ still have one). Previews are cut to 100 characters. \
 `is_self: true` marks the account's own chat (Telegram's Saved Messages), not another person. \
 `muted: true` marks a chat whose notifications the user muted, `marked_unread: true` one they \
 marked as unread by hand (its unread count may be 0). \
-Start here for 'what did I miss': `unread_only: true` lists only chats with unread messages or \
-marked as unread, in the same order, muted ones included. Telegram can't filter by unread, so \
+`unread_mentions` counts messages mentioning the account (or replying to it) it hasn't seen, \
+`unread_reactions` its own messages with reactions it hasn't seen; each absent when 0. Read \
+them with get_messages `unread`. \
+Start here for 'what did I miss': `unread_only: true` lists only chats with unread messages, \
+marked as unread or with unseen mentions or reactions, in the same order, muted ones included. Telegram can't filter by unread, so \
 one call reads at most 500 chats of the list; `unread_scan_truncated: true` means it stopped \
 there with fewer than `limit` found and more chats to read (not that there are no more unread \
 ones): pass `next_cursor` on to read further. A cursor only continues the listing it came from: \
@@ -831,7 +841,11 @@ id (channels only) reads its comments, newest first, from the channel's discussi
 paged with `limit` and `before_id` = `next_before_id`; the answer's `chat_id` is that group \
 (continue there with `around_id` or `thread_of`) and `comments_of` = { chat_id, message_id } \
 names the post. A post with comments off is an error; one nobody commented on, an empty page. \
-`comments_of` takes nothing else. To wait for an answer (e.g. after send_message), pass \
+`comments_of` takes nothing else. `unread: \"mentions\"` reads only the messages that mention \
+the account (or reply to it) it hasn't seen, `unread: \"reactions\"` only its own messages with \
+reactions it hasn't seen (list_chats counts both): newest first, paged with `before_id` = \
+`next_before_id`, in a forum with `topic`; reading them doesn't mark them read. `unread` takes no \
+`around_id`, `after_id`, `thread_of`, `since`, `until`, `pinned_only` or `comments_of`. To wait for an answer (e.g. after send_message), pass \
 `after_id` = the newest message id you have and `wait` = seconds (1-25, 20 is good): the call \
 returns as soon as someone other than the account writes in the chat (with the newer messages, \
 the account's own and service messages included; a service message alone, such as someone \
@@ -1562,6 +1576,7 @@ impl TgMcp {
                 ("since", params.since.is_some()),
                 ("until", params.until.is_some()),
                 ("topic", params.topic.is_some()),
+                ("unread", params.unread.is_some()),
             ] {
                 if set {
                     return Err(invalid(format!(
@@ -1606,6 +1621,15 @@ impl TgMcp {
             return Err(invalid(format!(
                 "pinned_only can't be combined with {other}"
             )));
+        }
+        // Unseen mentions and reactions page like the plain history too.
+        if params.unread.is_some()
+            && let Some((other, _)) = given
+                .iter()
+                .chain(&[("pinned_only", pinned_only)])
+                .find(|(other, set)| *set && *other != "before_id")
+        {
+            return Err(invalid(format!("unread can't be combined with {other}")));
         }
         if params.thread_of.is_some() && params.limit.is_some() {
             return Err(invalid(
@@ -1659,6 +1683,7 @@ impl TgMcp {
                 thread_of: params.thread_of,
                 pinned_only,
                 topic: params.topic,
+                unread: params.unread,
             },
         ))
     }

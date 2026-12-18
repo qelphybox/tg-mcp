@@ -36,8 +36,8 @@ use super::{
     },
     messages::{
         HistoryAnswer, HistoryQuery, HistoryRequest, MediaKind, MediaSummary, MessageAnswer,
-        MessageAt, MessageLink, MessagePage, MessageRequest, RawHistoryMessage, comments_off,
-        read_history,
+        MessageAt, MessageLink, MessagePage, MessageRequest, RawHistoryMessage, Unread,
+        comments_off, read_history,
     },
     reactions::{self, NewReaction, Reacted},
     search::{
@@ -180,6 +180,15 @@ pub struct FakeData {
     /// off there); any other Chat allows every standard one.
     #[serde(default)]
     pub allowed_reactions: std::collections::HashMap<ChatId, Vec<String>>,
+    /// Each Chat's messages that mention the Account and it hasn't seen
+    /// (#162): its dialog's `unread_mentions_count`, and what
+    /// `messages.getUnreadMentions` answers. Reading never changes it.
+    #[serde(default)]
+    pub unread_mentions: std::collections::HashMap<ChatId, Vec<i32>>,
+    /// Likewise the Account's messages with reactions it hasn't seen
+    /// (`messages.getUnreadReactions`).
+    #[serde(default)]
+    pub unread_reactions: std::collections::HashMap<ChatId, Vec<i32>>,
     /// Recipients who want something before they take the Account's
     /// messages: Telegram refuses a send to them.
     #[serde(default)]
@@ -995,6 +1004,8 @@ impl FakeData {
             writes_flood_wait: None,
             available_reactions: fake_standard_reactions(),
             allowed_reactions: Default::default(),
+            unread_mentions: Default::default(),
+            unread_reactions: Default::default(),
             invites: Vec::new(),
             resolve_flood_wait: None,
             posts_quota: None,
@@ -1010,6 +1021,18 @@ impl FakeData {
     /// `chat` wants `requirement` before it takes the Account's messages.
     pub fn with_requirement(mut self, chat: ChatId, requirement: FakeRequirement) -> Self {
         self.requirements.insert(chat, requirement);
+        self
+    }
+
+    /// Messages `ids` of `chat` mention the Account, unseen.
+    pub fn with_unread_mentions(mut self, chat: ChatId, ids: &[i32]) -> Self {
+        self.unread_mentions.insert(chat, ids.to_vec());
+        self
+    }
+
+    /// The Account's messages `ids` of `chat` have reactions it hasn't seen.
+    pub fn with_unread_reactions(mut self, chat: ChatId, ids: &[i32]) -> Self {
+        self.unread_reactions.insert(chat, ids.to_vec());
         self
     }
 
@@ -2015,6 +2038,15 @@ pub fn fake_issued_id(chat: ChatId) -> String {
 }
 
 impl FakeTelegram {
+    /// `chat`'s unseen mentions or reactions.
+    fn unread_ids(&self, chat: ChatId, kind: Unread) -> &[i32] {
+        let all = match kind {
+            Unread::Mentions => &self.data.unread_mentions,
+            Unread::Reactions => &self.data.unread_reactions,
+        };
+        all.get(&chat).map_or(&[], Vec::as_slice)
+    }
+
     /// A page of `history`, `id`'s messages (all of them, or a thread), as
     /// getHistory and getMessages would serve it.
     async fn history_page(
@@ -2037,6 +2069,21 @@ impl FakeTelegram {
                         class: MethodClass::Search,
                     }));
                 }
+                // getUnreadMentions / getUnreadReactions: the same slicing,
+                // among those messages only.
+                let unread: Vec<RawHistoryMessage>;
+                let history = match request.unread {
+                    None => history,
+                    Some(kind) => {
+                        let ids = self.unread_ids(chat, kind);
+                        unread = history
+                            .iter()
+                            .filter(|m| ids.contains(&m.id))
+                            .cloned()
+                            .collect();
+                        &unread
+                    }
+                };
                 let messages = get_history(history, &request, self.data.past_newest);
                 // The Chat, the senders of these messages and the original
                 // authors of forwarded ones, as Telegram describes them in a
@@ -3124,6 +3171,8 @@ impl FakeTelegram {
                     chat: *id,
                     top_message: 1,
                     unread_count: c.unread_count,
+                    unread_mentions: self.unread_ids(*id, Unread::Mentions).len() as u32,
+                    unread_reactions: self.unread_ids(*id, Unread::Reactions).len() as u32,
                     pinned: c.pinned,
                     folder_id: i32::from(self.data.archived.contains(id)),
                     unread_mark: c.marked_unread,
@@ -3341,6 +3390,8 @@ pub fn sample_chats() -> Vec<ChatSummary> {
             username: None,
             is_self: false,
             unread_count: unread,
+            unread_mentions: 0,
+            unread_reactions: 0,
             pinned: false,
             muted: false,
             marked_unread: false,

@@ -42,6 +42,8 @@ fn chat(id: ChatId, title: String, kind: ChatKind, username: Option<&str>) -> Ch
         username: username.map(str::to_string),
         is_self: false,
         unread_count: 0,
+        unread_mentions: 0,
+        unread_reactions: 0,
         pinned: false,
         muted: false,
         marked_unread: false,
