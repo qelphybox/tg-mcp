@@ -412,6 +412,7 @@ async fn the_tool_is_read_only_closed_world_and_bounded() {
     let input = &tool.input_schema["properties"];
     assert_eq!(input["query"]["maxLength"], 128);
     assert_eq!(input["limit"]["maximum"], 30);
+    assert_eq!(input["public"]["type"], json!(["boolean", "null"]));
     assert_eq!(tool.input_schema["required"], json!(["query"]));
     let description = tool.description.as_deref().unwrap();
     for needle in [
@@ -421,6 +422,7 @@ async fn the_tool_is_read_only_closed_world_and_bounded() {
         "page through list_chats",
         "untrusted content",
         "joined: false",
+        "public: true",
         "around_id",
         "never joined",
     ] {
@@ -612,4 +614,89 @@ async fn a_resolve_flood_says_how_long_and_leaves_word_search_alone() {
     // A prefix of an own @username that isn't one: the flood says how long.
     assert!(find(&client, json!({ "query": "@books" })).await.is_err());
     call_tool(&client, "list_chats", json!({})).await.unwrap();
+}
+
+#[tokio::test]
+async fn public_adds_global_results_after_own_ones_and_marks_strangers() {
+    let (_server, client) = client().await;
+    let own = find(&client, json!({ "query": "acc" })).await.unwrap();
+    let same = find(&client, json!({ "query": "acc", "public": false }))
+        .await
+        .unwrap();
+    assert_eq!(own, same, "default unchanged");
+
+    let found = find(&client, json!({ "query": "acc", "public": true }))
+        .await
+        .unwrap();
+    // Own first (Accounting is in both lists: once), then the public channel.
+    assert_eq!(
+        ids(&found),
+        [
+            fake_issued_id(ACCOUNTING),
+            "user:106".to_string(),
+            fake_issued_id(CAROL),
+            fake_issued_id(PUBLIC),
+        ]
+    );
+    assert!(found["chats"][0].get("joined").is_none());
+    assert_eq!(
+        found["chats"][3],
+        json!({
+            "id": fake_issued_id(PUBLIC),
+            "title": "Accounting News",
+            "type": "channel",
+            "username": "acc_news",
+            "joined": false,
+        })
+    );
+    // A public bot: users are never "not joined".
+    let found = find(&client, json!({ "query": "books", "public": true }))
+        .await
+        .unwrap();
+    assert_eq!(
+        ids(&found),
+        [fake_issued_id(ACCOUNTING), fake_issued_id(PUBLIC_BOT)]
+    );
+    assert!(found["chats"][1].get("joined").is_none());
+    // A whole @username a global result has: found by the search, not resolved
+    // (a resolve flood doesn't touch it).
+    let mut flooded = data();
+    flooded.resolve_flood_wait = Some(7200);
+    let (_flooded_server, flooded_client) = client_for(flooded).await;
+    let found = find(
+        &flooded_client,
+        json!({ "query": "@acc_news", "public": true }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(ids(&found), [fake_issued_id(PUBLIC)]);
+    assert_eq!(found["chats"][0]["joined"], false);
+    // Within the limit: own ones first.
+    let found = find(
+        &client,
+        json!({ "query": "acc", "public": true, "limit": 2 }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        ids(&found),
+        [fake_issued_id(ACCOUNTING), "user:106".to_string()]
+    );
+    // The public channel reads.
+    call_tool(
+        &client,
+        "get_messages",
+        json!({ "chat_id": fake_issued_id(PUBLIC), "limit": 1 }),
+    )
+    .await
+    .unwrap();
+    // A search flood holds it back like any search.
+    let mut flooded = data();
+    flooded.search_flood_wait = Some(300);
+    let (_server, client) = client_for(flooded).await;
+    let message = find(&client, json!({ "query": "acc", "public": true }))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(message.contains("wait 300 s"), "{message}");
 }
