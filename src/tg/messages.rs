@@ -125,7 +125,15 @@ pub struct ChatMessage {
     /// `comments_of`). Absent on any other message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comments: Option<u32>,
+    /// A post of a channel that signs its posts: its author's signature (a
+    /// name, cut to 64 characters). Absent on any other message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = MAX_POST_AUTHOR_CHARS))]
+    pub post_author: Option<String>,
 }
+
+/// The longest `post_author` get_messages returns: a name's length.
+pub const MAX_POST_AUTHOR_CHARS: usize = 64;
 
 /// A message in some Chat, as the tools name it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -465,6 +473,9 @@ pub struct RawHistoryMessage {
     /// (`replies` with `comments`). `None` for any other message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comments: Option<u32>,
+    /// A signed channel post: its author's signature (`post_author`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_author: Option<String>,
 }
 
 /// What reading the comments of `chat`'s post `post` is when the post has
@@ -1000,6 +1011,7 @@ impl<'a> Issuer<'a> {
             target: false,
             thread_root: false,
             comments: m.comments,
+            post_author: m.post_author.clone(),
         }
     }
 }
@@ -1080,6 +1092,7 @@ mod tests {
     fn msg(id: i32, date: i32) -> RawHistoryMessage {
         RawHistoryMessage {
             comments: None,
+            post_author: None,
             id,
             date,
             from: None,

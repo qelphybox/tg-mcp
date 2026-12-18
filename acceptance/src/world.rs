@@ -96,6 +96,16 @@ pub struct ReadState {
     pub unread: Option<i32>,
 }
 
+/// A public bot, read by the Driver.
+#[derive(Debug, Clone)]
+pub struct PublicBot {
+    /// As the server names it.
+    pub chat_id: String,
+    /// Its commands' names in its order (`bot_info.commands`), where the
+    /// world can tell.
+    pub commands: Option<Vec<String>>,
+}
+
 /// A dialog's unseen mentions and reactions.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct UnreadCounts {
@@ -148,6 +158,14 @@ pub trait Driver: Party {
     /// The Draft in `chat` (a chat id as the server issues it), in `topic`
     /// for a forum, as Telegram holds it on the Test account.
     async fn draft(&self, chat: &str, topic: Option<i32>) -> Result<Option<SeenDraft>>;
+
+    /// The public bot `@username` as the server names it (`user:N~H`, the
+    /// Test account's access hash), found as the phone finds it
+    /// (`contacts.resolveUsername`), with its commands as Telegram holds
+    /// them.
+    async fn public_bot(&self, username: &str) -> Result<PublicBot> {
+        bail!("this world can't find @{username}")
+    }
 
     /// Writes plain `text` in `chat` as the Test account, from another app;
     /// the message's id, or `None` where the world takes no messages at run

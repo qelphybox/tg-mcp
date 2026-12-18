@@ -4086,6 +4086,7 @@ mod tests {
             .into_iter()
             .map(|id| RawHistoryMessage {
                 comments: None,
+                post_author: None,
                 id,
                 date: 1000 + id,
                 from: None,

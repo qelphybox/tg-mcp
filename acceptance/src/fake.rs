@@ -22,8 +22,9 @@ use tg_mcp::{
     tg::{
         Account, FakeConnector, FakeLogin, FakePassword, LoggedIn, Login, LoginAttempt, LoginState,
         TgError,
-        chats::{ChatId, ChatKind, ChatSummary},
+        chats::{BotCommand, ChatId, ChatKind, ChatSummary, RawProfile},
         fake::FakeData,
+        fake::FakeProfile,
         fake::{FakeChatFolder, FakeTopic},
         messages::{Media, MediaKind, RawHistoryMessage},
     },
@@ -35,8 +36,8 @@ use crate::{
     fixtures,
     invariants::{LogSource, Observed},
     world::{
-        Driver, EntityKind, Party, Peer, PeerFile, PeerPlace, ReadState, SeenDraft, SeenEntity,
-        SeenMessage, Server, World,
+        Driver, EntityKind, Party, Peer, PeerFile, PeerPlace, PublicBot, ReadState, SeenDraft,
+        SeenEntity, SeenMessage, Server, World,
     },
 };
 use tg_mcp::tg::markdown::EntityKind as Markdown;
@@ -90,6 +91,8 @@ pub const FAKE_FORUM: ChatId = ChatId::Channel(9002);
 pub const FAKE_RELEASES: i32 = 10;
 pub const FAKE_G: ChatId = ChatId::Chat(9003);
 pub const FAKE_WORK: i32 = 2;
+/// The fake @BotFather (its real id).
+pub const FAKE_BOT: ChatId = ChatId::User(93_372_553);
 /// The Peer's message in G that mentions the Test account, unseen.
 pub const FAKE_G_MENTION: i32 = 12;
 /// [`fixtures::PUBLIC_CHANNEL`]: public, not joined.
@@ -115,6 +118,7 @@ fn summary(id: ChatId, title: &str, kind: ChatKind) -> ChatSummary {
 fn message(id: i32, text: &str, topic: Option<i32>, from: Option<ChatId>) -> RawHistoryMessage {
     RawHistoryMessage {
         comments: None,
+        post_author: None,
         id,
         date: 1_793_923_200 + id * 60,
         from,
@@ -261,6 +265,30 @@ pub fn test_account_with_fixtures() -> FakeData {
                 .collect(),
         )
         .with_allowed_reactions(FAKE_G, &[fixtures::G_REACTION])
+        .with_contacts(vec![ChatSummary {
+            username: Some(fixtures::PUBLIC_BOT.into()),
+            ..summary(FAKE_BOT, "BotFather", ChatKind::Bot)
+        }])
+        .with_profile(
+            FAKE_BOT,
+            FakeProfile {
+                profile: RawProfile {
+                    bot: true,
+                    bot_commands: [
+                        (fixtures::PUBLIC_BOT_COMMAND, "create a new bot"),
+                        ("mybots", "edit your bots"),
+                    ]
+                    .into_iter()
+                    .map(|(command, description)| BotCommand {
+                        command: command.into(),
+                        description: description.into(),
+                    })
+                    .collect(),
+                    ..RawProfile::default()
+                },
+                common_chats: Vec::new(),
+            },
+        )
         .with_chat_folders(vec![FakeChatFolder {
             id: FAKE_WORK,
             title: fixtures::WORK.into(),
@@ -635,6 +663,16 @@ impl Driver for FakeParty {
                 reply_to: d.reply_to,
             }
         }))
+    }
+
+    /// The fake public bot is one of the fake Test account's contacts; the
+    /// fake world can't tell its commands apart from the server's.
+    async fn public_bot(&self, username: &str) -> Result<PublicBot> {
+        anyhow::ensure!(username == fixtures::PUBLIC_BOT, "no fake @{username}");
+        Ok(PublicBot {
+            chat_id: tg_mcp::tg::fake::fake_issued_id(FAKE_BOT),
+            commands: None,
+        })
     }
 
     async fn delete_message(&self, _chat: &str, _id: i64) -> Result<()> {

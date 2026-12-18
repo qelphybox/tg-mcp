@@ -43,6 +43,7 @@ fn chat(id: ChatId, title: &str, kind: ChatKind, username: Option<&str>) -> Chat
 
 fn message(id: i32, text: &str) -> RawHistoryMessage {
     RawHistoryMessage {
+        post_author: None,
         comments: None,
         id,
         date: 1_793_923_200 + id * 60,

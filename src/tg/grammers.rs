@@ -786,9 +786,18 @@ impl Telegram for LiveClient {
                     })
                     .unwrap_or_default();
                 profile.bio = user.about;
-                profile.bot_description = user
-                    .bot_info
-                    .and_then(|tl::enums::BotInfo::Info(info)| info.description);
+                if let Some(tl::enums::BotInfo::Info(info)) = user.bot_info {
+                    profile.bot_description = info.description;
+                    profile.bot_commands = info
+                        .commands
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|tl::enums::BotCommand::Command(c)| chats::BotCommand {
+                            command: c.command,
+                            description: c.description,
+                        })
+                        .collect();
+                }
                 profile.birthday =
                     user.birthday
                         .map(|tl::enums::Birthday::Birthday(b)| chats::Birthday {
@@ -2690,10 +2699,14 @@ fn raw_history_message(message: tl::enums::Message) -> Option<RawHistoryMessage>
                 reactions: raw_reactions(m.reactions),
                 pinned: m.pinned,
                 topic,
+                // Only a channel post's signature: a group message's is an
+                // anonymous admin's title, not an author.
+                post_author: m.post_author.filter(|_| m.post),
             })
         }
         tl::enums::Message::Service(m) => Some(RawHistoryMessage {
             comments: None,
+            post_author: None,
             // The message that created a Topic is that Topic's first.
             topic: match m.action {
                 tl::enums::MessageAction::TopicCreate(_) => Some(m.id),
@@ -4228,6 +4241,22 @@ mod tests {
         );
         let plain = raw_view_message(with(None, None)).unwrap();
         assert_eq!((plain.media, plain.picture), (None, None));
+    }
+
+    #[test]
+    fn only_a_channel_posts_signature_is_its_author() {
+        let channel = tl::enums::Peer::Channel(tl::types::PeerChannel { channel_id: 5 });
+        let signed = |post| {
+            let tl::enums::Message::Message(mut m) = tl_message(30, channel.clone(), None) else {
+                unreachable!()
+            };
+            m.post = post;
+            m.post_author = Some("Alice".into());
+            raw_history_message(tl::enums::Message::Message(m)).unwrap()
+        };
+        assert_eq!(signed(true).post_author.as_deref(), Some("Alice"));
+        // An anonymous admin's title in a group is no author.
+        assert_eq!(signed(false).post_author, None);
     }
 
     #[test]

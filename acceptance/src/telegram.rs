@@ -21,8 +21,8 @@ use crate::{
     blocked,
     config::{self, App},
     world::{
-        Clip, Driver, EntityKind, OutboxRead, Party, Peer, PeerFile, PeerPlace, ReadState,
-        SeenDraft, SeenEntity, SeenMessage, UnreadCounts,
+        Clip, Driver, EntityKind, OutboxRead, Party, Peer, PeerFile, PeerPlace, PublicBot,
+        ReadState, SeenDraft, SeenEntity, SeenMessage, UnreadCounts,
     },
 };
 
@@ -673,6 +673,37 @@ impl Driver for TgClient {
             _ if topic == 1 => self.dialog_draft(peer).await,
             _ => Ok(None),
         }
+    }
+
+    async fn public_bot(&self, username: &str) -> Result<PublicBot> {
+        let bot = crate::fixtures::resolve_user(self, username).await?;
+        anyhow::ensure!(bot.bot, "@{username} is no bot");
+        let tl::enums::users::UserFull::Full(full) = self
+            .client
+            .invoke(&tl::functions::users::GetFullUser {
+                id: tl::enums::InputUser::User(tl::types::InputUser {
+                    user_id: bot.id,
+                    access_hash: bot.access_hash.unwrap_or(0),
+                }),
+            })
+            .await
+            .map_err(|e| telegram(e, "users.getFullUser"))?;
+        let tl::enums::UserFull::Full(user) = full.full_user;
+        let commands = user
+            .bot_info
+            .and_then(|tl::enums::BotInfo::Info(info)| info.commands)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|tl::enums::BotCommand::Command(c)| c.command)
+            .collect();
+        Ok(PublicBot {
+            chat_id: tg_mcp::tg::chats::ChatRef::new(
+                tg_mcp::tg::chats::ChatId::User(bot.id),
+                bot.access_hash,
+            )
+            .to_string(),
+            commands: Some(commands),
+        })
     }
 
     async fn type_draft(&self, chat: &str, text: &str) -> Result<()> {

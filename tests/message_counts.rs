@@ -39,6 +39,7 @@ fn chat(id: ChatId, title: &str, kind: ChatKind) -> ChatSummary {
 
 fn message(id: i32, kind: Option<MediaKind>, text: &str, topic: Option<i32>) -> RawHistoryMessage {
     RawHistoryMessage {
+        post_author: None,
         id,
         date: DAY + id * 60,
         from: None,

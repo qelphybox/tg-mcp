@@ -6,7 +6,7 @@ use common::{account, start_with};
 use rmcp::model::{CallToolRequestParams, ErrorCode};
 use serde_json::{Value, json};
 use tg_mcp::tg::{
-    chats::{Birthday, ChatId, ChatKind, ChatSummary, RawProfile, RawUserStatus},
+    chats::{Birthday, BotCommand, ChatId, ChatKind, ChatSummary, RawProfile, RawUserStatus},
     fake::{FakeData, FakeDetails, FakeProfile, fake_issued_id},
 };
 
@@ -93,6 +93,17 @@ async fn client() -> (
                         "z".repeat(2000)
                     )),
                     common_chats_count: 1,
+                    // More than Telegram allows, a long one, a hidden character.
+                    bot_commands: std::iter::once((
+                        "start".to_string(),
+                        "Start \u{200B}here".to_string(),
+                    ))
+                    .chain((1..=120).map(|n| (format!("cmd{n}"), "d".repeat(400))))
+                    .map(|(command, description)| BotCommand {
+                        command,
+                        description,
+                    })
+                    .collect(),
                     ..RawProfile::default()
                 },
                 common_chats: vec![family],
@@ -333,6 +344,28 @@ async fn a_bot_has_its_description() {
     assert_eq!(description.chars().count(), 1000, "cut like a description");
     assert_eq!(helper.get("status"), None, "bots have no last seen");
     assert_eq!(helper["common_chats_count"], 1);
+}
+
+#[tokio::test]
+async fn a_bot_has_its_commands_capped_and_a_person_none() {
+    let (_server, client) = client().await;
+    let helper = info(&client, &fake_issued_id(HELPER)).await.unwrap();
+    let commands = helper["commands"].as_array().unwrap();
+    assert_eq!(commands.len(), 100, "capped");
+    assert_eq!(
+        commands[0],
+        json!({ "command": "start", "description": "Start here" }),
+        "sanitised, in the bot's order"
+    );
+    assert_eq!(
+        commands[1]["description"].as_str().unwrap().chars().count(),
+        256,
+        "a description is cut"
+    );
+    assert_eq!(helper["commands_truncated"], true);
+    let bob = info(&client, &fake_issued_id(BOB)).await.unwrap();
+    assert_eq!(bob.get("commands"), None);
+    assert_eq!(bob.get("commands_truncated"), None);
 }
 
 #[tokio::test]

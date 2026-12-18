@@ -22,6 +22,7 @@ const ALICE: ChatId = ChatId::User(101);
 fn message(id: i32, media: Option<Media>) -> RawHistoryMessage {
     RawHistoryMessage {
         comments: None,
+        post_author: None,
         id,
         date: 1_793_923_200 + id * 60,
         from: None,

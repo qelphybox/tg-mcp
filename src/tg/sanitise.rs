@@ -414,8 +414,10 @@ impl Untrusted for MessagePage {
                 target: _,
                 thread_root: _,
                 comments: _,
+                post_author,
             } = message;
             clean_text(text, sanitise, media.is_some());
+            clean_opt(post_author);
             if let Some(media) = media {
                 clean_media(media);
             }
@@ -451,10 +453,16 @@ impl Untrusted for ChatInfo {
             common_chats,
             topics,
             topics_truncated: _,
+            commands,
+            commands_truncated: _,
             // Numbers only.
             counts: _,
         } = self;
         clean(title);
+        for command in commands.iter_mut().flatten() {
+            clean(&mut command.command);
+            clean(&mut command.description);
+        }
         clean_opt(username);
         for text in [description, bio, bot_description] {
             if let Some(value) = text {
@@ -1182,6 +1190,7 @@ mod tests {
             "user:1".into(),
             vec![ChatMessage {
                 comments: None,
+                post_author: None,
                 id: 1,
                 date: "2026-11-06T00:00:00Z".into(),
                 sender: Some(Sender {
@@ -1278,6 +1287,7 @@ mod tests {
     fn message(text: &str) -> ChatMessage {
         ChatMessage {
             comments: None,
+            post_author: None,
             id: 1,
             date: "2026-11-06T00:00:00Z".into(),
             sender: Some(Sender {
