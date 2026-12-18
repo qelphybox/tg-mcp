@@ -178,7 +178,9 @@ impl TgMcp {
         description = "Send a message as the user: `text` into one chat (`chat_id` as list_chats \
 or find_chats gave it, passed verbatim), where everyone in it reads it as written by the user. \
 It is sent at once, and can't be edited or deleted afterwards. Telegram may refuse a chat (the \
-person's privacy settings, not a member, slow mode): an error says why. `format` is `markdown` (default): \
+person's privacy settings, not a member, slow mode): an error says why. A recipient who charges \
+Stars per message, or takes messages only from Premium users, is refused: this server never pays, \
+nothing is sent; offer save_draft instead. `format` is `markdown` (default): \
 **bold**, *italic* or _italic_, `inline code`, ``` code blocks (```lang on the first line names \
 the language), [text](https://…) links (http, https, tg and mailto); a backslash before a \
 punctuation character writes it as is; anything else, and a marker without its partner, stays \
