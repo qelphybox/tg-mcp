@@ -193,10 +193,12 @@ pub trait Telegram: Send + Sync + 'static {
         query: search::SearchQuery,
     ) -> Result<search::SearchPage, TgError>;
 
-    /// The Account's own Chats and contacts whose name, title or @username
-    /// matches `query` (trimmed, without a leading `@`), in Telegram's order,
-    /// each once, at most `limit`. Public Chats the Account isn't in are never
-    /// returned.
+    /// What `query` (trimmed) names ([`find::find`]): words find the
+    /// Account's own Chats and contacts whose name, title or @username
+    /// matches, in Telegram's order, each once, at most `limit`; a whole
+    /// `@username` or a t.me link also resolves a public Chat the Account
+    /// isn't in (`joined: false`), a message link adds the message's id, an
+    /// invite link is previewed. Nothing is ever joined.
     async fn find_chats(&self, query: &str, limit: usize) -> Result<find::FoundChats, TgError>;
 
     /// The file of message `message_id`'s media in a Chat, fetched by id

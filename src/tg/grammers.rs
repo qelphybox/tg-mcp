@@ -23,7 +23,10 @@ use super::{
     compose::{self, Placement},
     download::{self, FileError, FilePart, FileRequest, MediaFile, RawMediaMessage},
     drafts::{self, Drafts, DraftsAnswer, NewDraft, RawDraft, SavedDraft},
-    find::{self, FindRequest, FoundAnswer, FoundChats, QUERY_TOO_SHORT},
+    find::{
+        self, FindRequest, FindSource, FoundAnswer, FoundChats, InvitePreview, QUERY_TOO_SHORT,
+        RawInvite, Resolved,
+    },
     folders::{self, ChatFolder, FolderCache, RawChatFolder},
     mark_read::{MarkRead, MarkedRead},
     markdown::{Entity, EntityKind},
@@ -181,6 +184,18 @@ fn flood_error(err: InvocationError, class: MethodClass) -> TgError {
         None if err.is("PEER_FLOOD") => TgError::PeerFlood,
         None => upstream(err),
     }
+}
+
+/// Refuses a method on ADR-0010's never-list (joining or leaving a Chat)
+/// before it reaches the limiter or Telegram: whatever asks for it.
+fn refuse_never_list(method: &str) -> Result<(), TgError> {
+    if crate::limits::is_never(method) {
+        tracing::error!(method, "refused a never-list method");
+        return Err(TgError::Upstream(format!(
+            "{method} is never called by this server"
+        )));
+    }
+    Ok(())
 }
 
 /// The FLOOD_WAIT window a request falls in, by its TL method name.
@@ -526,6 +541,7 @@ impl LiveClient {
     ) -> Result<R::Return, TgError> {
         let class = method_class::<R>();
         let method = tl::name_for_id(R::CONSTRUCTOR_ID);
+        refuse_never_list(method)?;
         let attempt = || async {
             #[cfg(test)]
             self.sent
@@ -569,6 +585,7 @@ impl LiveClient {
         request: &R,
     ) -> Result<Result<R::Return, InvocationError>, TgError> {
         let class = method_class::<R>();
+        refuse_never_list(tl::name_for_id(R::CONSTRUCTOR_ID))?;
         self.limiter
             .run_named(class, tl::name_for_id(R::CONSTRUCTOR_ID), || async {
                 #[cfg(test)]
@@ -890,10 +907,7 @@ impl Telegram for LiveClient {
     }
 
     async fn find_chats(&self, query: &str, limit: usize) -> Result<FoundChats, TgError> {
-        find::find_chats(query, limit, &|chat| self.cached(chat), |request| {
-            self.contacts_search(request)
-        })
-        .await
+        find::find(query, limit, &|chat| self.cached(chat), self).await
     }
 
     async fn media_file(&self, id: ChatRef, message_id: i32) -> Result<MediaFile, TgError> {
@@ -1083,7 +1097,10 @@ impl Telegram for LiveClient {
                     rich_message: None,
                 },
                 Some(chat),
-                |err| write_refusal(err, chat, placement, "the message"),
+                |err| {
+                    recipient_refusal(err, chat)
+                        .or_else(|| write_refusal(err, chat, placement, "the message"))
+                },
             )
             .await?;
         let now = i32::try_from(time::OffsetDateTime::now_utc().unix_timestamp()).unwrap_or(0);
@@ -1435,6 +1452,22 @@ fn write_refusal(
                 .map(|t| format!(" (Topic {t})"))
                 .unwrap_or_default()
         )),
+        _ => None,
+    }
+}
+
+/// Telegram's refusals of a `messages.sendMessage` to a recipient who wants
+/// something the Account doesn't give: Stars per message (never paid:
+/// `allow_paid_stars` is never set, so Telegram refuses instead of charging),
+/// or Telegram Premium. Asked for nothing in advance: the refusal is free and
+/// always current.
+fn recipient_refusal(err: &InvocationError, chat: ChatId) -> Option<TgError> {
+    let InvocationError::Rpc(rpc) = err else {
+        return None;
+    };
+    match rpc.name.as_str() {
+        "ALLOW_PAYMENT_REQUIRED" => Some(send::charges_stars(chat, rpc.value)),
+        "PRIVACY_PREMIUM_REQUIRED" => Some(send::premium_required(chat)),
         _ => None,
     }
 }
@@ -2059,6 +2092,176 @@ impl LiveClient {
             return TgError::InvalidInput(format!("{chat} can't be read by this account"));
         }
         self.classify(err, class)
+    }
+}
+
+/// Telegram's answer for a username nobody has: no Chat, not an error.
+const NOBODY: &str = "nobody has this username";
+
+#[async_trait::async_trait]
+impl FindSource for LiveClient {
+    async fn contacts_search(&self, request: FindRequest) -> Result<FoundAnswer, TgError> {
+        LiveClient::contacts_search(self, request).await
+    }
+
+    async fn resolve_username(&self, name: &str) -> Result<Option<Resolved>, TgError> {
+        let answer = self
+            .call_refusing(
+                &tl::functions::contacts::ResolveUsername {
+                    username: name.to_string(),
+                    referer: None,
+                },
+                None,
+                |err| {
+                    (err.is("USERNAME_NOT_OCCUPIED") || err.is("USERNAME_INVALID"))
+                        .then(|| TgError::InvalidInput(NOBODY.into()))
+                },
+            )
+            .await;
+        let tl::enums::contacts::ResolvedPeer::Peer(resolved) = match answer {
+            Ok(answer) => answer,
+            Err(TgError::InvalidInput(message)) if message == NOBODY => return Ok(None),
+            Err(err) => return Err(err),
+        };
+        let id = chat_id(&resolved.peer);
+        self.resolved(id, resolved.users, resolved.chats).map(Some)
+    }
+
+    async fn own_channel(&self, id: i64) -> Result<Resolved, TgError> {
+        let chat = ChatId::Channel(id);
+        let not_ours = || {
+            TgError::InvalidInput(format!(
+                "t.me/c/ links work only for chats the account is in, and {chat} isn't one"
+            ))
+        };
+        let tl::enums::InputPeer::Channel(channel) = self
+            .resolve(ChatRef::from(chat))
+            .await
+            .map_err(|err| match err {
+                TgError::InvalidInput(_) => not_ours(),
+                other => other,
+            })?
+        else {
+            return Err(not_ours());
+        };
+        let chats = match self
+            .call(
+                &tl::functions::channels::GetChannels {
+                    id: vec![tl::enums::InputChannel::Channel(tl::types::InputChannel {
+                        channel_id: channel.channel_id,
+                        access_hash: channel.access_hash,
+                    })],
+                },
+                Some(chat),
+            )
+            .await?
+        {
+            tl::enums::messages::Chats::Chats(c) => c.chats,
+            tl::enums::messages::Chats::Slice(c) => c.chats,
+        };
+        self.resolved(chat, Vec::new(), chats)
+    }
+
+    async fn check_invite(&self, hash: &str) -> Result<RawInvite, TgError> {
+        let invite = self
+            .call_refusing(
+                &tl::functions::messages::CheckChatInvite {
+                    hash: hash.to_string(),
+                },
+                None,
+                |err| {
+                    [
+                        "INVITE_HASH_EXPIRED",
+                        "INVITE_HASH_INVALID",
+                        "INVITE_HASH_EMPTY",
+                    ]
+                    .iter()
+                    .any(|code| err.is(code))
+                    .then(|| {
+                        TgError::InvalidInput(
+                            "this invite link has expired or was never valid".into(),
+                        )
+                    })
+                },
+            )
+            .await?;
+        match invite {
+            tl::enums::ChatInvite::Already(already) => {
+                let id = tl_chat_id(&already.chat);
+                Ok(RawInvite::Already(self.resolved(
+                    id,
+                    Vec::new(),
+                    vec![already.chat],
+                )?))
+            }
+            tl::enums::ChatInvite::Peek(peek) => {
+                let id = tl_chat_id(&peek.chat);
+                let mut resolved = self.resolved(id, Vec::new(), vec![peek.chat])?;
+                resolved.joined = false;
+                Ok(RawInvite::Peek(resolved))
+            }
+            tl::enums::ChatInvite::Invite(invite) => Ok(RawInvite::Preview(InvitePreview {
+                kind: if invite.broadcast {
+                    ChatKind::Channel
+                } else if invite.megagroup || invite.channel {
+                    ChatKind::Supergroup
+                } else {
+                    ChatKind::Group
+                },
+                title: invite.title,
+                member_count: Some(invite.participants_count),
+                joined: false,
+                about: invite.about,
+            })),
+        }
+    }
+}
+
+impl LiveClient {
+    /// Peer `id` of an answer's `users` and `chats`, remembered, and whether
+    /// the Account is in it.
+    fn resolved(
+        &self,
+        id: ChatId,
+        users: Vec<tl::enums::User>,
+        chats: Vec<tl::enums::Chat>,
+    ) -> Result<Resolved, TgError> {
+        let joined = chats
+            .iter()
+            .find(|c| tl_chat_id(c) == id)
+            .is_none_or(chat_joined);
+        self.described(users, chats)
+            .into_iter()
+            .find(|p| p.id == id)
+            .map(|peer| Resolved { peer, joined })
+            .ok_or_else(|| TgError::Upstream(format!("Telegram didn't describe {id}")))
+    }
+}
+
+/// The id of a Chat object.
+fn tl_chat_id(chat: &tl::enums::Chat) -> ChatId {
+    match chat {
+        tl::enums::Chat::Empty(c) => ChatId::Chat(c.id),
+        tl::enums::Chat::Chat(c) => ChatId::Chat(c.id),
+        tl::enums::Chat::Forbidden(c) => ChatId::Chat(c.id),
+        tl::enums::Chat::Channel(c) => ChatId::Channel(c.id),
+        tl::enums::Chat::ChannelForbidden(c) => ChatId::Channel(c.id),
+        tl::enums::Chat::Community(c) => ChatId::Channel(c.id),
+        tl::enums::Chat::CommunityForbidden(c) => ChatId::Channel(c.id),
+    }
+}
+
+/// Whether the Account is a member of a Chat, as its object says (`left`,
+/// or a forbidden or empty one).
+fn chat_joined(chat: &tl::enums::Chat) -> bool {
+    match chat {
+        tl::enums::Chat::Chat(c) => !c.left,
+        tl::enums::Chat::Channel(c) => !c.left,
+        tl::enums::Chat::Community(c) => !c.left,
+        tl::enums::Chat::Empty(_)
+        | tl::enums::Chat::Forbidden(_)
+        | tl::enums::Chat::ChannelForbidden(_)
+        | tl::enums::Chat::CommunityForbidden(_) => false,
     }
 }
 
@@ -5254,6 +5457,149 @@ mod resolve_tests {
     }
 
     #[tokio::test]
+    async fn links_and_whole_usernames_resolve_and_invites_are_only_checked() {
+        let (live, _dir) = cold_client().await;
+        assert!(
+            live.find_chats("t.me/durov/5", 10).await.is_err(),
+            "offline"
+        );
+        assert!(live.find_chats("t.me/+AbCd", 10).await.is_err(), "offline");
+        assert_eq!(
+            sent(&live),
+            [
+                tl::functions::contacts::ResolveUsername {
+                    username: "durov".into(),
+                    referer: None,
+                }
+                .to_bytes(),
+                tl::functions::messages::CheckChatInvite {
+                    hash: "AbCd".into(),
+                }
+                .to_bytes(),
+            ]
+        );
+        // Neither is a search: a search flood doesn't hold them back.
+        assert_eq!(
+            method_class::<tl::functions::contacts::ResolveUsername>(),
+            MethodClass::Resolve
+        );
+        assert_eq!(
+            method_class::<tl::functions::messages::CheckChatInvite>(),
+            MethodClass::Resolve
+        );
+    }
+
+    #[tokio::test]
+    async fn a_username_nobody_has_is_no_chat_and_a_dead_invite_is_the_callers() {
+        let (live, _dir) = cold_client().await;
+        for code in ["USERNAME_NOT_OCCUPIED", "USERNAME_INVALID"] {
+            live.answers
+                .lock()
+                .unwrap()
+                .push_back(rpc::<tl::functions::contacts::ResolveUsername>(400, code));
+            assert!(
+                live.resolve_username("nobody_here")
+                    .await
+                    .unwrap()
+                    .is_none(),
+                "{code}"
+            );
+        }
+        live.answers
+            .lock()
+            .unwrap()
+            .push_back(rpc::<tl::functions::messages::CheckChatInvite>(
+                400,
+                "INVITE_HASH_EXPIRED",
+            ));
+        match live.check_invite("AbCd").await {
+            Err(TgError::InvalidInput(message)) => assert!(message.contains("expired")),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn joining_or_leaving_a_chat_never_reaches_telegram() {
+        let (live, _dir) = cold_client().await;
+        let channel = || {
+            tl::enums::InputChannel::Channel(tl::types::InputChannel {
+                channel_id: 5,
+                access_hash: 7,
+            })
+        };
+        let refused = |result: Result<(), TgError>| {
+            assert!(
+                matches!(&result, Err(TgError::Upstream(m)) if m.contains("never called")),
+                "{result:?}"
+            );
+        };
+        refused(
+            live.call(
+                &tl::functions::channels::JoinChannel { channel: channel() },
+                None,
+            )
+            .await
+            .map(drop),
+        );
+        refused(
+            live.call(
+                &tl::functions::channels::LeaveChannel { channel: channel() },
+                None,
+            )
+            .await
+            .map(drop),
+        );
+        refused(
+            live.call(
+                &tl::functions::messages::ImportChatInvite {
+                    hash: "AbCd".into(),
+                },
+                None,
+            )
+            .await
+            .map(drop),
+        );
+        refused(
+            live.call_in_dc(
+                2,
+                &tl::functions::channels::JoinChannel { channel: channel() },
+            )
+            .await
+            .map(drop),
+        );
+        assert!(sent(&live).is_empty(), "nothing went to Telegram");
+    }
+
+    #[tokio::test]
+    async fn a_resolve_flood_holds_back_resolving_but_not_searching_or_reading() {
+        let (live, _dir) = cold_client().await;
+        flood_once::<tl::functions::contacts::ResolveUsername>(&live).await;
+        for query in ["t.me/durov", "t.me/+AbCd"] {
+            match live.find_chats(query, 10).await {
+                Err(TgError::FloodWait {
+                    class: MethodClass::Resolve,
+                    ..
+                }) => {}
+                other => panic!("{query}: expected a fast resolve flood, got {other:?}"),
+            }
+        }
+        assert!(
+            sent(&live).is_empty(),
+            "held back without reaching Telegram"
+        );
+        // Searching by words and reading still go out (and fail offline).
+        assert!(!matches!(
+            live.find_chats("alice", 10).await,
+            Err(TgError::FloodWait { .. })
+        ));
+        let channel = ChatRef::new(ChatId::Channel(5), Some(7));
+        assert!(!matches!(
+            live.get_messages(channel, query()).await,
+            Err(TgError::FloodWait { .. })
+        ));
+    }
+
+    #[tokio::test]
     async fn a_search_flood_holds_back_searches_but_reading_still_reaches_telegram() {
         let (live, _dir) = cold_client().await;
         let channel = ChatRef::new(ChatId::Channel(5), Some(7));
@@ -6938,6 +7284,50 @@ mod send_tests {
                 class: MethodClass::Writes
             })
         ));
+    }
+
+    #[tokio::test]
+    async fn a_recipient_who_charges_stars_or_wants_premium_is_refused_by_telegram_never_paid() {
+        let (live, _dir) = cold_client().await;
+        type Send = tl::functions::messages::SendMessage;
+        live.answers.lock().unwrap().extend([
+            rpc::<Send>(400, "ALLOW_PAYMENT_REQUIRED_25"),
+            rpc::<Send>(403, "PRIVACY_PREMIUM_REQUIRED"),
+        ]);
+        match live.send_message(message(USER, "a", None, 1)).await {
+            Err(TgError::InvalidInput(msg)) => {
+                for says in ["user:7", "25 Stars", "nothing was sent", "save_draft"] {
+                    assert!(msg.contains(says), "{says}: {msg}");
+                }
+            }
+            other => panic!("expected the price, got {other:?}"),
+        }
+        match live.send_message(message(USER, "b", None, 2)).await {
+            Err(TgError::InvalidInput(msg)) => {
+                for says in ["user:7", "Premium", "nothing was sent"] {
+                    assert!(msg.contains(says), "{says}: {msg}");
+                }
+            }
+            other => panic!("expected Premium only, got {other:?}"),
+        }
+        // No pre-check: each send is one sendMessage, never offering to pay.
+        assert_eq!(
+            sent(&live),
+            [
+                send_request(user_peer(), "a", None, None, 1),
+                send_request(user_peer(), "b", None, None, 2),
+            ]
+        );
+        for request in sent(&live) {
+            // After the constructor id.
+            let tl::functions::messages::SendMessage {
+                allow_paid_stars,
+                allow_paid_floodskip,
+                ..
+            } = tl::Deserializable::from_bytes(&request[4..]).unwrap();
+            assert_eq!(allow_paid_stars, None);
+            assert!(!allow_paid_floodskip);
+        }
     }
 
     #[tokio::test]
