@@ -44,9 +44,7 @@ async fn edit_pin_read_cleaning_up(run: &mut Run) -> Result<()> {
         let cleaned = clean_up(run, &undo).await;
         if result.is_ok() {
             cleaned?;
-            run.passed(
-                "cleaned up: the run's message, its pin notice and the Peer's messages deleted",
-            );
+            run.passed("cleaned up: the first pin's notice and the Peer's messages deleted; the edited message, pinned, left for the Human check");
         }
     }
     result
