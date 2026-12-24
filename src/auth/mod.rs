@@ -37,19 +37,15 @@ use self::{
 };
 use crate::{
     links::MediaLinks,
-    scope::{Scope, Scopes},
+    scope::{Scope, Scopes, Writes},
     sessions::{GrantId, Vault, VaultError},
     tg::{Connector, Login, Telegram, TgError},
 };
 
-/// `scopes_supported` of both metadata documents: every Scope there is, or
-/// `read` alone on a server whose operator turned writing off.
-fn scopes_supported(writes: bool) -> Vec<&'static str> {
-    Scope::ALL
-        .iter()
-        .filter(|s| writes || **s == Scope::Read)
-        .map(|s| s.as_str())
-        .collect()
+/// `scopes_supported` of both metadata documents: the Scopes the operator's
+/// switch allows (`read draft write`, `read draft` or `read`).
+fn scopes_supported(writes: Writes) -> Vec<&'static str> {
+    writes.levels().map(Scope::as_str).collect()
 }
 
 pub struct AuthState {
@@ -61,9 +57,10 @@ pub struct AuthState {
     pub connector: Arc<dyn Connector>,
     /// Media links: revoking a Grant ends them, and `/media/{ticket}` serves them.
     pub links: Arc<MediaLinks>,
-    /// `TG_MCP_WRITES`: whether Grants may write (ADR-0010). Off, Consent
-    /// offers no writing and every Grant is read-only while it stays off.
-    pub writes: bool,
+    /// `TG_MCP_WRITES` (ADR-0011): how far Grants may write. Below `on`,
+    /// Consent offers nothing above the switch and every Grant works at most
+    /// at its level while it stays there.
+    pub writes: Writes,
     flows: Flows,
     rate_limiter: RateLimiter,
 }
@@ -86,7 +83,7 @@ impl AuthState {
             login,
             connector,
             links,
-            writes: true,
+            writes: Writes::On,
             flows: Flows::new(
                 limits.max_pending_logins,
                 limits.max_pending_logins_per_client,
@@ -95,8 +92,9 @@ impl AuthState {
         }
     }
 
-    /// With `writes` off, the server is read-only (`TG_MCP_WRITES=off`).
-    pub fn with_writes(mut self, writes: bool) -> Self {
+    /// The operator's switch: `drafts` for a drafts-only server, `off` for a
+    /// read-only one.
+    pub fn with_writes(mut self, writes: Writes) -> Self {
         self.writes = writes;
         self
     }
@@ -252,12 +250,8 @@ pub async fn require_bearer(
     };
     let grant_id = grant.grant_id.clone();
     let account_id = grant.account_id;
-    // Stored as granted; read-only while the operator keeps writing off.
-    let scopes = if auth.writes {
-        grant.scopes
-    } else {
-        grant.scopes.writes_turned_off()
-    };
+    // Stored as granted; no higher than the operator's switch while it stays there.
+    let scopes = grant.scopes.under(auth.writes);
     let telegram = match auth.connector.connect(grant).await {
         Ok(telegram) => telegram,
         Err(err @ TgError::BadSession(_)) => {

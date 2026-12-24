@@ -52,8 +52,19 @@ impl Form {
             .collect()
     }
 
+    /// The radio buttons named `name`: (value, checked), skipping disabled ones.
+    pub fn radios(&self, name: &str) -> Vec<(String, bool)> {
+        self.controls
+            .iter()
+            .filter(|c| c.kind == "radio" && !c.disabled && c.name.as_deref() == Some(name))
+            .map(|c| (c.value.clone().unwrap_or_else(|| "on".into()), c.checked))
+            .collect()
+    }
+
     /// What pressing the submit button `name=value` posts, with exactly the
     /// boxes named `boxes` that are in `tick` ticked (and no others of them).
+    /// For radio buttons, `tick` names the one picked; empty leaves the one
+    /// the page selected, as a browser would.
     /// Hidden inputs and other fields go as the page has them. Fails if the
     /// button or one of the values to tick isn't on the form.
     pub fn submit(
@@ -78,7 +89,12 @@ impl Form {
     /// group of boxes, and no button: what a `formaction` button posts.
     pub fn fields(&self, groups: &[(&str, &[&str])]) -> Result<Vec<(String, String)>> {
         for (boxes, tick) in groups {
-            let offered = self.checkboxes(boxes);
+            let radios = self.radios(boxes);
+            if !radios.is_empty() && tick.len() > 1 {
+                bail!("{boxes} is a radio group: one of {tick:?} can be picked, not all");
+            }
+            let mut offered = self.checkboxes(boxes);
+            offered.extend(radios);
             for value in *tick {
                 if !offered.iter().any(|(v, _)| v == value) {
                     bail!(
@@ -101,6 +117,7 @@ impl Form {
                 "checkbox" | "radio" => {
                     let value = value.unwrap_or_else(|| "on".into());
                     let on = match group(name) {
+                        Some([]) if c.kind == "radio" => c.checked,
                         Some(tick) => tick.contains(&value.as_str()),
                         None => c.checked,
                     };
@@ -365,5 +382,44 @@ mod tests {
             .unwrap_err();
         assert!(err.to_string().contains("decision=maybe"), "{err}");
         assert!(Form::find(CONSENT, "/nowhere").is_err());
+    }
+
+    const LEVELS: &str = r#"<form method="post" action="/login/abc/consent">
+  <label><input type="radio" class="level" name="scope" value="read" checked> Read only</label>
+  <label><input type="radio" class="level" name="scope" value="draft"> Drafts</label>
+  <label><input type="radio" class="level" name="scope" value="write"> Write</label>
+  <button type="submit" name="decision" value="allow">Allow</button>
+</form>"#;
+
+    #[test]
+    fn a_radio_group_posts_the_one_picked_or_the_pages_own() {
+        let consent = Form::find(LEVELS, "/login/abc/consent").unwrap();
+        assert_eq!(
+            consent.radios("scope"),
+            vec![
+                ("read".to_string(), true),
+                ("draft".to_string(), false),
+                ("write".to_string(), false),
+            ]
+        );
+        assert!(consent.checkboxes("scope").is_empty());
+        let scope = |pairs: Vec<(String, String)>| {
+            pairs
+                .into_iter()
+                .filter(|(k, _)| k == "scope")
+                .map(|(_, v)| v)
+                .collect::<Vec<_>>()
+        };
+        let allow = ("decision", "allow");
+        assert_eq!(
+            scope(consent.submit(allow, "scope", &[]).unwrap()),
+            ["read"]
+        );
+        assert_eq!(
+            scope(consent.submit(allow, "scope", &["draft"]).unwrap()),
+            ["draft"]
+        );
+        assert!(consent.submit(allow, "scope", &["draft", "write"]).is_err());
+        assert!(consent.submit(allow, "scope", &["send"]).is_err());
     }
 }

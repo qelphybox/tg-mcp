@@ -364,9 +364,9 @@ async fn a_grant_keeps_its_scopes_through_refresh_and_restart() {
     );
 }
 
-/// A Grant stored with the Scopes of before ADR-0010 (`read draft send`) opens
-/// read-only, marked as predating `write`, through every Token, a refresh
-/// and a restart; a refresh says `read`.
+/// A Grant stored with the Scopes of before ADR-0010 without `draft`
+/// (`read send organize`) opens read-only, marked as predating `write`,
+/// through every Token, a refresh and a restart; a refresh says `read`.
 #[tokio::test]
 async fn a_grant_stored_with_old_scopes_stays_read_only() {
     let dir = tempfile::tempdir().unwrap();
@@ -383,7 +383,7 @@ async fn a_grant_stored_with_old_scopes_stays_read_only() {
         )
         .await
         .unwrap();
-        sqlx::query("UPDATE grants SET scopes = 'read draft send'")
+        sqlx::query("UPDATE grants SET scopes = 'read send organize'")
             .execute(&pool)
             .await
             .unwrap();

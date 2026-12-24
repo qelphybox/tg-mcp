@@ -8,6 +8,7 @@ use axum::http::Uri;
 use crate::{
     auth::rate_limit::{OAuthLimits, Rate},
     limits::LimitsConfig,
+    scope::Writes,
     tg::grammers::AppCredentials,
 };
 
@@ -35,10 +36,11 @@ pub struct Config {
     /// The server's own speech-to-text model (#59, ADR-0006): a whisper.cpp
     /// ggml file. Only a build with the `stt` feature uses it.
     pub stt_model: Option<PathBuf>,
-    /// `TG_MCP_WRITES` (#152, ADR-0010): whether Grants may write. Off, the
-    /// instance is read-only: Consent doesn't offer writing and existing
-    /// write Grants are read-only while it stays off.
-    pub writes: bool,
+    /// `TG_MCP_WRITES` (#152, ADR-0011): how far Grants may write. `drafts`
+    /// allows `read` and `draft` only: Consent offers no Write and existing
+    /// write Grants work as `draft`. `off` is read-only, Drafts included.
+    /// The stored Grants keep their Scopes either way.
+    pub writes: Writes,
 }
 
 /// Where the Telegram app came from (ADR-0007).
@@ -364,12 +366,14 @@ impl Config {
         };
 
         let writes = match get("TG_MCP_WRITES").as_deref().map(str::trim) {
-            None | Some("" | "on") => true,
-            Some("off") => false,
-            Some(other) => bail!(
-                "TG_MCP_WRITES is `on` (the default) or `off`, not {:?}",
-                other.chars().take(32).collect::<String>()
-            ),
+            None | Some("") => Writes::On,
+            Some(value) => match Writes::parse(value) {
+                Some(writes) => writes,
+                None => bail!(
+                    "TG_MCP_WRITES is `on` (the default), `drafts` or `off`, not {:?}",
+                    value.chars().take(32).collect::<String>()
+                ),
+            },
         };
 
         let stt_model = get("TG_MCP_STT_MODEL")
@@ -839,7 +843,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_are_on_unless_turned_off_and_nothing_else_is_taken() {
+    fn writes_are_on_unless_turned_to_drafts_or_off_and_nothing_else_is_taken() {
         let writes = |value: Option<&str>| {
             let mut pairs = vec![("TG_MCP_FAKE_TELEGRAM", "1")];
             if let Some(v) = value {
@@ -847,10 +851,13 @@ mod tests {
             }
             Config::from_lookup(env(&pairs), None).map(|c| c.writes)
         };
-        assert!(writes(None).unwrap());
-        assert!(writes(Some("on")).unwrap());
-        assert!(!writes(Some("off")).unwrap());
-        for bad in ["0", "false", "OFF", "no", "yes"] {
+        assert_eq!(writes(None).unwrap(), Writes::On);
+        assert_eq!(writes(Some("")).unwrap(), Writes::On);
+        assert_eq!(writes(Some("on")).unwrap(), Writes::On);
+        assert_eq!(writes(Some("drafts")).unwrap(), Writes::Drafts);
+        assert_eq!(writes(Some(" drafts ")).unwrap(), Writes::Drafts);
+        assert_eq!(writes(Some("off")).unwrap(), Writes::Off);
+        for bad in ["0", "false", "OFF", "no", "yes", "draft", "Drafts"] {
             let err = writes(Some(bad)).unwrap_err().to_string();
             assert!(err.contains("TG_MCP_WRITES"), "{bad}: {err}");
         }

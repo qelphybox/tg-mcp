@@ -884,14 +884,12 @@ mod tests {
             .create_grant_with_scopes("client", 42, b"session", Scopes::READ_ONLY)
             .await
             .unwrap();
-        sqlx::query(
-            "UPDATE grants SET scopes = 'read draft send', send_allow_list = ? WHERE id = ?",
-        )
-        .bind(vec![7u8; 600])
-        .bind(old.grant_id.as_str())
-        .execute(&vault.pool)
-        .await
-        .unwrap();
+        sqlx::query("UPDATE grants SET scopes = 'read send', send_allow_list = ? WHERE id = ?")
+            .bind(vec![7u8; 600])
+            .bind(old.grant_id.as_str())
+            .execute(&vault.pool)
+            .await
+            .unwrap();
 
         let opened = vault.open(old.access.expose()).await.unwrap();
         assert!(!opened.scopes.writes());
@@ -920,6 +918,32 @@ mod tests {
             vault.open(reader.access.expose()).await.unwrap().scopes,
             Scopes::READ_ONLY
         );
+    }
+
+    /// A Grant stored with `draft` before 0.5.0, as the database still holds
+    /// it: it opens as `draft`, no migration, and stays so through a refresh.
+    #[tokio::test]
+    async fn an_old_draft_grant_opens_as_draft() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open_path(&dir.path().join("vault.db"), TokenTtl::default())
+            .await
+            .unwrap();
+        for stored in ["read draft", "read draft send organize"] {
+            let old = vault
+                .create_grant_with_scopes("client", 42, b"session", Scopes::READ_ONLY)
+                .await
+                .unwrap();
+            sqlx::query("UPDATE grants SET scopes = ? WHERE id = ?")
+                .bind(stored)
+                .bind(old.grant_id.as_str())
+                .execute(&vault.pool)
+                .await
+                .unwrap();
+            let opened = vault.open(old.access.expose()).await.unwrap();
+            assert_eq!(opened.scopes, Scopes::READ_DRAFT, "{stored}");
+            let rotated = vault.refresh(old.refresh.expose(), "client").await.unwrap();
+            assert_eq!(rotated.scopes, Scopes::READ_DRAFT, "{stored}");
+        }
     }
 
     /// A Grant made before Grants had Scopes (the schema of migrations 0001-0003)
