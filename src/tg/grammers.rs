@@ -1596,7 +1596,8 @@ impl LiveClient {
     /// Clears `chat`'s (or its Topic's) unread mentions or reactions
     /// (`messages.readMentions` / `messages.readReactions`). Telegram answers
     /// with an `offset` while some are left; it is asked again, a few times
-    /// at most, each a write.
+    /// at most, each a write. Whatever is left after that stays unread for
+    /// the next `mark_read`.
     async fn read_unread(
         &self,
         peer: &tl::enums::InputPeer,

@@ -420,11 +420,12 @@ private chat the other person sees their messages as read. In a forum (get_chat_
 doesn't have, is an error. `mentions: true` also clears the chat's (or the Topic's) unread \
 mentions of the user, and `reactions: true` the unread reactions to the user's messages there \
 (list_chats `unread_mentions` / `unread_reactions` drop to 0; get_messages `unread` reads them \
-first). Marking read again changes nothing. Counts against the account's writes budget, once \
-more for each of `mentions` and `reactions`. Returns the `chat_id`, the `topic` and `up_to` it \
-marked read (no `up_to`: up to the latest message), and `mentions` / `reactions: true` when it \
-cleared them. An error that says to retry in N s means \
-nothing was marked: never retry it on your own; tell the user.",
+first). Marking read again changes nothing. Counts against the account's writes budget, at \
+least once more for each of `mentions` and `reactions`. Returns the `chat_id`, the `topic` and \
+`up_to` it marked read (no `up_to`: up to the latest message), and `mentions` / `reactions: \
+true` when it cleared them. An error that says to retry in N s means nothing more was marked \
+(with `mentions` or `reactions` the chat itself may already be read): never retry it on your \
+own; tell the user.",
         annotations(
             title = "Mark as read",
             read_only_hint = false,

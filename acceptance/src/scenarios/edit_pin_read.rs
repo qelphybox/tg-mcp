@@ -181,6 +181,11 @@ async fn edit_pin_read(run: &mut Run, undo: &mut Undo) -> Result<()> {
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
+    // A world that flags pins also holds the pin's service message.
+    ensure!(
+        flag.is_none() || notice.is_some(),
+        "Telegram holds no service message for the pin of {id} in A"
+    );
     if let Some(n) = notice {
         undo.sent.push(i64::from(n.id));
         ensure!(n.silent, "the pin's service message {} is not silent", n.id);
