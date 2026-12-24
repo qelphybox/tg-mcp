@@ -41,9 +41,10 @@ impl std::fmt::Debug for Grant {
     }
 }
 
-/// Logs `who` in with `scopes` (besides `read`, which is always granted;
-/// `write` is the only other) ticked on Consent: `who`'s own login accepts
-/// the QR, and the Test account types its Cloud password when asked.
+/// Logs `who` in asking for `scopes` (besides `read`, which is always
+/// granted) and picking that level on Consent: `[]` leaves Read only, as the
+/// page opens; `["draft"]` picks Drafts, `["write"]` Write. `who`'s own login
+/// accepts the QR, and the Test account types its Cloud password when asked.
 pub async fn login(world: &World, who: Who, scopes: &[&str]) -> Result<Grant> {
     let mut flow = LoginFlow::start(world, scopes).await?;
     flow.wait_logged_in(world, who).await?;
@@ -328,7 +329,8 @@ impl LoginFlow {
         Ok(html)
     }
 
-    /// Ticks exactly `scopes` on the Consent form, presses Allow and returns
+    /// Picks the level `scopes` names on the Consent form (`[]`: the one the
+    /// page selected, Read only), presses Allow and returns
     /// the authorization code.
     pub async fn allow(&self, consent_html: &str, scopes: &[&str]) -> Result<String> {
         let form = Form::find(consent_html, self.consent()?)?;

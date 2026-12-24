@@ -1,8 +1,8 @@
-//! `TG_MCP_WRITES=off` (#152, ADR-0010): an operator makes the instance
-//! read-only. Metadata advertises `read` only, Consent shows no write switch,
-//! a `write` request is granted `read`, and an existing write Grant is
-//! read-only while writing stays off, told why; with writing on again, it
-//! writes again.
+//! `TG_MCP_WRITES=off` (#152, ADR-0011): an operator makes the instance
+//! read-only, Drafts included. Metadata advertises `read` only, Consent
+//! offers no level, a `draft` or `write` request is granted `read`, and an
+//! existing write Grant is read-only while writing stays off, told why; with
+//! writing on again, it writes again.
 
 mod common;
 
@@ -77,14 +77,16 @@ async fn consent_has_no_switch_and_write_asked_for_grants_read() {
             "{asked:?}"
         );
     }
-    // A hand-made form turning writing on anyway gets `read`.
-    let (_, tokens) = server
-        .login_scoped(
-            Some("read write"),
-            &[("scope", "write"), ("decision", "allow")],
-        )
-        .await;
-    assert_eq!(tokens["scope"], "read");
+    // A hand-made form picking a level anyway gets `read`.
+    for level in ["write", "draft"] {
+        let (_, tokens) = server
+            .login_scoped(
+                Some("read write"),
+                &[("scope", level), ("decision", "allow")],
+            )
+            .await;
+        assert_eq!(tokens["scope"], "read", "{level}");
+    }
 }
 
 #[tokio::test]

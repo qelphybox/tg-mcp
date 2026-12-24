@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Manual check of Scopes (ADR-0010) against a running server, with its own OAuth client.
+"""Manual check of Scopes (ADR-0011) against a running server, with its own OAuth client.
 
 Logs in through the real Login flow in your browser, asking for the Scopes you
-name (`-` asks for none; the old `draft`, `send` and `organize` still ask for
-`write`). The Consent screen opens with "Allow it to write" off whatever was
-asked: turn it on or leave it off so that the Grant gets EXPECTED (`read` or
-`read write`). Then it checks the token response's `scope`, that a refresh
-asking for every Scope keeps it, what the server's instructions say, which
-tools are listed (save_draft, send_message, react and mark_read only with
-`write`, get_drafts always), that a read Grant can't call save_draft (nothing
-is written: the call is refused before Telegram) and that whoami works, and
+name (`-` asks for none; the old `send` and `organize` still ask for `write`).
+The Consent screen opens with Read only selected whatever was asked: pick the
+level so that the Grant gets EXPECTED (`read`, `read draft` or `read write`).
+Then it checks the token response's `scope`, that a refresh asking for every
+Scope keeps it, what the server's instructions say, which tools are listed
+(save_draft with `draft` or `write`, send_message, react and mark_read only
+with `write`, get_drafts always), that a read Grant can't call save_draft
+(nothing is written: the call is refused before Telegram) and that whoami works, and
 finally revokes the Grant (so "Unofficial MCP Server" leaves Telegram ->
 Settings -> Devices).
 
@@ -17,6 +17,7 @@ No dependencies beyond Python 3. Tokens are never printed.
 
     python3 scripts/scope-check.py - read                       # production
     python3 scripts/scope-check.py "read write" "read write"
+    python3 scripts/scope-check.py "read draft write" "read draft"
     python3 scripts/scope-check.py "read write" read http://localhost:8080
 """
 
@@ -63,8 +64,8 @@ def login():
     if ASKED != "-":
         params["scope"] = ASKED
     url = rc.BASE + "/authorize?" + urllib.parse.urlencode(params)
-    turn = "turn ON" if "write" in EXPECTED.split() else "leave OFF"
-    print(f"1. Log in in the browser (QR, password if asked), check 'Allow it to write' is off, {turn} it, then Allow:\n\n   {url}\n")
+    level = {"read": "leave Read only", "read draft": "pick Drafts", "read write": "pick Write"}.get(EXPECTED, "pick the level")
+    print(f"1. Log in in the browser (QR, password if asked), check Read only is selected, {level}, then Allow:\n\n   {url}\n")
     webbrowser.open(url)
     code = rc.wait_for_code(server, state)
     status, _, text = rc.request("POST", "/token", form={
@@ -111,6 +112,9 @@ def main():
     if EXPECTED == "read":
         results.append(rc.check("instructions say read-only",
                                 "Read-only access to the connected Telegram account" in instructions))
+    elif EXPECTED == "read draft":
+        results.append(rc.check("instructions say drafts-only",
+                                "Drafts-only access to the connected Telegram account" in instructions))
     else:
         results.append(rc.check("instructions drop read-only and say where it writes",
                                 "Read-only" not in instructions
@@ -121,10 +125,12 @@ def main():
     results.append(rc.check("whoami is listed", "whoami" in names))
     results.append(rc.check("get_drafts is listed", "get_drafts" in names))
     writes = "write" in EXPECTED.split()
+    drafts = writes or "draft" in EXPECTED.split()
     for tool in ("save_draft", "send_message", "react", "mark_read"):
-        results.append(rc.check(f"{tool} is {'' if writes else 'not '}listed",
-                                (tool in names) == writes))
-    if not writes:
+        listed = drafts if tool == "save_draft" else writes
+        results.append(rc.check(f"{tool} is {'' if listed else 'not '}listed",
+                                (tool in names) == listed))
+    if not drafts:
         # Refused by the Scope check before anything reaches Telegram.
         _, _, answer = rc.mcp_post(access, {
             "jsonrpc": "2.0", "id": 3, "method": "tools/call",
@@ -132,7 +138,7 @@ def main():
         }, session)
         error = (answer or {}).get("error", {}).get("message", "")
         results.append(rc.check(f"calling save_draft is refused for the missing Scope ({error[:60]!r}...)",
-                                "needs the `write` Scope" in error))
+                                "needs the `draft` Scope" in error))
     status, me = rc.whoami(access)
     results.append(rc.check(f"whoami -> 200 with the account id (got {status})",
                             status == 200 and bool(me and me.get("id"))))

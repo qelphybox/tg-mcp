@@ -644,7 +644,7 @@ async fn any_chat_it_can_name_takes_a_reaction_and_a_read_mark() {
 
 #[tokio::test]
 async fn without_write_neither_is_listed_nor_callable() {
-    for scopes in [Scopes::READ_ONLY, Scopes::from_stored("read draft send")] {
+    for scopes in [Scopes::READ_ONLY, Scopes::from_stored("read send organize")] {
         let server = server(scopes).await;
         let tools = server.client.list_all_tools().await.unwrap();
         assert!(tools.iter().any(|t| t.name == "get_drafts"));

@@ -614,9 +614,11 @@ PY
 
 Finally, no false alarm in normal use: open two Claude Code sessions on the connector and use both across an hourly refresh (`whoami` in each after more than an hour). Both keep answering without a browser opening, and `logs` (with `--since` widened to cover the time) has no `refresh token misused` line for your own Grant. If one appears, a client kept a used refresh Token for more than 60 s: record which client and version.
 
-## 51. Scopes: one write switch, off; a Grant from before 0.5.0 reads only and is told why
+## 51. Scopes: Read only / Drafts / Write, Read only selected; a Grant from before 0.5.0 gets Drafts or reads only
 
-ADR-0010. Automated (ADR-0009): `cargo accept write` checks on the Test account that Consent offers one switch, "Allow it to write", off although the client asked for `write`, with no chat picker; that the switch on grants `read write` and every write tool; that a `read` Grant lists no write tool and each is refused naming `write`; and that `send_message`, `react` and `mark_read` work in A. Whole-server tests (`cargo test --test scopes`) cover parsing (`draft`, `send`, `organize` ask for `write`; anything unknown is `invalid_scope`), the token's `scope` and its refresh, and a Grant stored as `read draft send`.
+ADR-0011 (three Scopes; superseding ADR-0010's two). Automated (ADR-0009): `cargo accept login` checks on the Test account that Consent offers three radio buttons, Read only selected although the client asked for `draft` and `write`, and that leaving it grants `read`; `cargo accept write` that Write picked grants `read write` and every write tool, that a `read` Grant lists no write tool and each is refused naming the Scope it needs, and that `send_message`, `react` and `mark_read` work in A; `cargo accept s53` that Drafts picked grants `read draft`, which writes Drafts and can't send. Whole-server tests cover parsing (`draft` is a Scope again, `send` and `organize` ask for `write`; anything unknown is `invalid_scope`), the token's `scope` and its refresh, a Grant stored as `read draft send` coming back as `draft` and one stored as `read send` staying read-only (`cargo test --test scopes`), and `TG_MCP_WRITES=drafts` and `off` (`cargo test --test writes_drafts --test writes_off`).
+
+Steps 1–5 below were done by hand after the deploy of 0.5.0 and describe it; after 0.7.0 the Grant of step 1 made with "Write Drafts" writes Drafts again, and step 2 expects `["read","draft","write"]`. `scripts/scope-check.py "read draft write" "read draft"` checks a Drafts Grant the same way.
 
 Still by hand, after the deploy of 0.5.0. `scripts/scope-check.py` logs in with its own OAuth client, asking for the Scopes in its first argument (`-`: none), and expects the second as granted; it never prints a Token and revokes its Grant at the end.
 
@@ -685,11 +687,11 @@ On production this section shows that the limits are configured, that reading be
 
 5. **The Send cap.** With a connector allowed to write, two of your own test chats A and B, and a Writes budget not used in the last 10 minutes, ask: "Send 'cap check N' to A for N = 1 to 6, as fast as you can, stopping at the first error and printing it verbatim; then send 'cap check B' to B and react 👍 to the last message in A." Expect 5 messages in A, the 6th to fail at once with "Too many messages to this chat right now; retry in N s. Nothing was sent, and the message is not queued…" (N under 60), and the message to B and the reaction in A to go through. Within a minute nothing more appears in A: refused sends are never sent later. `logs | grep -E 'over a write limit'` shows one WARN with `limit="chat_send_cap"`, and `logs | grep -cF 'cap check'` is 0.
 
-## 53. Drafts: save_draft writes a formatted Draft that shows on every device, only with `write`, and get_drafts reads them back
+## 53. Drafts: save_draft writes a formatted Draft that shows on every device, on a `draft` Grant that can't send, and get_drafts reads them back
 
 Automated (ADR-0009): `cargo accept s53` on the Test account, `cargo accept --fake s53` without Telegram. It logs in through the QR (the Driver accepts it) and checks, reading what Telegram holds through the Driver rather than through the server:
 
-1. A `read` Grant lists `get_drafts` but not `save_draft`, and calling it is refused for the missing Scope without writing; a `read write` Grant lists both.
+1. A `read` Grant lists `get_drafts` but not `save_draft`, and calling it is refused for the missing `draft` Scope without writing. Drafts picked on Consent grants `read draft`, which lists both and none of `send_message`, `react` or `mark_read`; `send_message` is refused as drafts-only and A gets no message. Steps 2–7 run on that `draft` Grant.
 2. The Markdown text below goes to G: `entities: 5`, and Telegram holds bold, italic, code, a link to the repository and a code block on exactly their words (the emoji before **Release** doesn't shift them). With `format: "plain"` B holds the characters as typed and no formatting.
 3. "first" then "second" in B leaves "second", in Telegram and in `get_drafts`; `""` answers `cleared` and leaves nothing.
 4. A Draft in A replying to the Peer's latest message holds that reply, and `get_drafts` shows its `reply_to`.

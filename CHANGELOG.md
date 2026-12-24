@@ -2,9 +2,20 @@
 
 ## Unreleased
 
+### Read this before upgrading
+
+- **A connection made with "Write Drafts" before 0.5.0 writes Drafts again, without reconnecting** (#193, [ADR-0011](docs/adr/0011-three-scopes-read-draft-write.md)). Since 0.5.0 it could only read; it now comes back as a Drafts connection: `save_draft` works, nothing is ever sent. That holds for every connection stored with Drafts, also those that had "Send messages" too: they get Drafts, less than they had, never more. To send again, connect again and pick Write. Connections made with "Send messages" alone stay read-only, as in 0.5.0.
+- **The consent screen offers three levels: Read only, Drafts, Write**, Read only selected when it opens, whatever the app asked for. Connections made with Write since 0.5.0 are unchanged.
+- **`scopes_supported` is now `read draft write`** (it was `read write`). A granted `scope` is `read`, `read draft` or `read write`.
+
 ### Added
 
+- **Drafts-only connections** (#193, [ADR-0011](docs/adr/0011-three-scopes-read-draft-write.md)). A third Scope, `draft`, between `read` and `write`: the read tools plus `save_draft`, so the agent does nothing in your name that others can see. Its `tools/list` shows no `send_message`, `react` or `mark_read`; calling one is refused saying the connection is drafts-only and that sending needs a new connection with Write. The `instructions` name the level. `save_draft` spends the same Writes budget as before. `/authorize` takes `draft` as that Scope again; `send` and `organize` still ask for `write`.
 - **Read one message exactly, whole** (#189). `get_messages` `message_id: <id>` returns that message alone, marked `target`, with no neighbours and no cursors: its text or caption comes whole, past the 1000-character cut every other page keeps, up to a 100000-character safety net (`text_truncated: true` if ever cut). A message in an album also has `album_message_ids` (the album's other messages) and, when it has no caption of its own, `album_caption`: the album's caption from whichever part carries it. One `channels.getMessages` / `messages.getMessages` call for the ids around it; nothing is marked read. A message the chat doesn't have (deleted, never there) is an error, "no message N in this chat". It takes nothing but `chat_id`. A Message link becomes `chat_id` + `message_id` through `find_chats`. Rich messages now flatten to up to 100000 characters (was 16384), so a long Rich post reads whole there too; every other page still cuts to 1000.
+
+### Self-hosting
+
+- **`TG_MCP_WRITES=drafts` makes an instance drafts-only** (#193): `scopes_supported` is `read draft`, Consent offers Read only and Drafts, `write` asked for is granted `draft`, and connections made with Write work as Drafts while it is set (their send tools are not listed and say the operator allows Drafts only); back `on`, they send again. `TG_MCP_WRITES=off` now also turns Drafts off: a Drafts connection only reads while it is off. The startup log names the value.
 
 ## 0.6.0
 
