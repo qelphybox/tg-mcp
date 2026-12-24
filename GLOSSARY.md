@@ -53,12 +53,12 @@ The Telegram app compiled into official images from CI secrets (ADR-0007): a sep
 _Avoid_: default app, shared credentials
 
 **Consent**:
-The screen where the user chooses the Grant's Scopes before a Grant is created: read only, or read and write. Writing is never chosen in advance, whatever the client asked for.
+The screen where the user chooses the Grant's Scopes before a Grant is created: Read only, Drafts or Write, as radio buttons. Read only is selected when it opens; nothing above it is chosen in advance, whatever the client asked for.
 
 ## Writing on the Account's behalf
 
 **Scope**:
-A kind of access a Grant has: `read` (always) and `write` (ADR-0010). `read` covers every tool that only fetches data, `write` every tool that changes anything in Telegram, in any Chat a tool can name, within the Writes budget, the Send cap and the never-list. Chosen by the user on the Consent screen and stored with the Grant; changing Scopes means a new Grant. A tool is neither listed nor callable without its Scope. Grants stored with the earlier `draft`, `send` or `organize` are read-only.
+A kind of access a Grant has, nested: `read` ⊂ `draft` ⊂ `write` (ADR-0011). `read` (always) covers every tool that only fetches data; `draft` adds `save_draft`, so nothing others can see happens in the user's name; `write` covers every tool that changes anything in Telegram, in any Chat a tool can name, within the Writes budget, the Send cap and the never-list. A tool's Scope is met by its own level or any above it. Chosen by the user on the Consent screen and stored with the Grant; changing Scopes means a new Grant. A tool is neither listed nor callable without its Scope. Grants stored with `draft` before 0.5.0 are `draft`; those stored with `send` or `organize` and no `draft` are read-only. The operator's `TG_MCP_WRITES` (`on`, `drafts`, `off`) caps every Grant while it is set.
 _Avoid_: permission, role, right, mode, allow-list
 
 **Writes budget**:

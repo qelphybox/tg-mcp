@@ -1,8 +1,9 @@
-//! `write`: two Scopes (ADR-0010, #151). Consent offers one switch, off when
-//! the page opens even though the client asks for `write`; a `write` Grant
-//! sends, reacts and marks read in A, the chat with the Peer, and the Driver
-//! and the Peer see it; a read Grant lists no write tool, is refused every
-//! one naming `write`, and A doesn't change.
+//! `write`: the `write` Scope (ADR-0011, #151). Consent offers Read only /
+//! Drafts / Write, Read only selected when the page opens even though the
+//! client asks for `write`; a `write` Grant sends, reacts and marks read in
+//! A, the chat with the Peer, and the Driver and the Peer see it; a read
+//! Grant lists no write tool, is refused every one naming the Scope it
+//! needs, and A doesn't change.
 //!
 //! A send to a user the Account has no dialog with is not here: the Test
 //! account has no such stranger to write to without risking its standing
@@ -24,7 +25,7 @@ use crate::{
 
 pub const SCENARIO: Scenario = Scenario {
     id: "write",
-    title: "Two Scopes: one write switch, off; a write Grant sends, reacts and marks read in A; a read Grant is refused every write tool",
+    title: "Write: Consent offers Read only / Drafts / Write, Read only selected; a write Grant sends, reacts and marks read in A; a read Grant is refused every write tool",
     run: |run| Box::pin(write_cleaning_up(run)),
 };
 
@@ -71,15 +72,20 @@ async fn write_cleaning_up(run: &mut Run) -> Result<()> {
 async fn write(run: &mut Run, undo: &mut Undo) -> Result<()> {
     let peer = run.world.peer_account;
 
-    // 1. Consent: one switch, off, though the client asked for `write`.
+    // 1. Consent: three levels, Read only selected, though the client asked for `write`.
     let mut flow = LoginFlow::start(&run.world, &["write"]).await?;
     flow.wait_logged_in(&run.world, Who::TestAccount).await?;
     let consent = flow.consent_page().await?;
     let form = Form::find(&consent, &format!("{}/consent", flow.login_path))?;
-    let boxes = form.checkboxes("scope");
+    let levels = form.radios("scope");
     ensure!(
-        boxes == [("write".to_string(), false)],
-        "Consent offers {boxes:?}, not one write switch, off"
+        levels
+            == [
+                ("read".to_string(), true),
+                ("draft".to_string(), false),
+                ("write".to_string(), false),
+            ],
+        "Consent offers {levels:?}, not Read only / Drafts / Write with Read only selected"
     );
     ensure!(
         !consent.contains("consent/chats") && !consent.contains(r#"name="chat""#),
@@ -98,9 +104,9 @@ async fn write(run: &mut Run, undo: &mut Undo) -> Result<()> {
         WRITE_TOOLS.iter().all(|t| tools.iter().any(|l| l == t)),
         "a write Grant lists {tools:?}"
     );
-    run.passed("Consent: one switch, \"Allow it to write\", off though the client asked for write, no chat picker; turned on it grants `read write`, which lists every write tool");
+    run.passed("Consent: Read only / Drafts / Write, Read only selected though the client asked for write, no chat picker; Write picked grants `read write`, which lists every write tool");
 
-    // 2. A read Grant: no write tool listed, each refused naming `write`, A unchanged.
+    // 2. A read Grant: no write tool listed, each refused naming the Scope it needs, A unchanged.
     let reader = run.login(&[]).await?;
     let fixtures = Fixtures::resolve(&reader, peer).await?;
     let a = fixtures.a.clone();
@@ -132,8 +138,13 @@ async fn write(run: &mut Run, undo: &mut Undo) -> Result<()> {
         ),
         ("mark_read", json!({ "chat_id": a })),
     ] {
+        let scope = if tool == "save_draft" {
+            "draft"
+        } else {
+            "write"
+        };
         match reader.try_call(tool, args).await? {
-            Err(message) if message.contains(&format!("{tool} needs the `write` Scope")) => {}
+            Err(message) if message.contains(&format!("{tool} needs the `{scope}` Scope")) => {}
             other => anyhow::bail!("{tool} from a read Grant: {other:?}"),
         }
     }
@@ -153,7 +164,7 @@ async fn write(run: &mut Run, undo: &mut Undo) -> Result<()> {
         run.world.driver.my_reaction(&a, newest).await? == reaction,
         "a refused react changed the reaction on {newest}"
     );
-    run.passed("a read Grant lists no write tool; save_draft, send_message, react and mark_read are each refused naming `write`; A unchanged");
+    run.passed("a read Grant lists no write tool; save_draft, send_message, react and mark_read are each refused naming the Scope it needs (`draft`, `write`); A unchanged");
 
     // 3. The write Grant in A: send, react on the Peer's message, mark read.
     undo.posted = run

@@ -1,5 +1,7 @@
 # Two Scopes: read and write
 
+> The two Scopes are superseded by ADR-0011: three nested Scopes, `read`, `draft` and `write`, with `draft` covering `save_draft` alone, Grants stored with `draft` before 0.5.0 coming back as `draft`, and `TG_MCP_WRITES=drafts`. The rest stands: no reach rule, the never-list, the limits, Consent without a Chat picker.
+
 Supersedes what ADR-0005 still held after ADR-0008: the `draft`, `send` and `organize` Scopes, the Send allow-list and its sealed blob, and the plan of the access-rules map (#81) to grow them into per-Scope Chat allow-lists, per-kind-of-action switches, data-flow rules and budgets per kind. A Grant now has one of two Scopes: `read`, or `read write`. Every tool falls into exactly one: `read` if it only fetches data, `write` if it changes anything in Telegram. With `write`, an AI client may use every write tool there is, in any Chat a tool can name. The user decides one thing at Consent: may it write, yes or no.
 
 ADR-0008 already moved the per-call decision to the MCP client. What stayed on our side was a list of Chats the user picked at Consent, and the map would have turned it into a matrix of Chats × kinds of action. Nobody fills in a matrix well on a login page: a long list ends up either "everything" or the three Chats that came to mind, and either way the Consent screen, the sealed list, its picker's Telegram calls and every write tool's check cost more than they protect. Two Scopes are what a user can actually decide, and what every MCP client already shows as one checkbox.

@@ -101,17 +101,21 @@ async fn the_consent_form_is_read_from_the_servers_page() {
     let html = flow.consent_page().await.unwrap();
     let consent = Form::find(&html, &format!("{}/consent", flow.login_path)).unwrap();
     assert_eq!(consent.method, "post");
-    let boxes = consent.checkboxes("scope");
+    let levels = consent.radios("scope");
     assert_eq!(
-        boxes,
-        [("write".to_string(), false)],
-        "one switch, off though write was asked for"
+        levels,
+        [
+            ("read".to_string(), true),
+            ("draft".to_string(), false),
+            ("write".to_string(), false),
+        ],
+        "three levels, Read only selected though write was asked for"
     );
     assert!(
         consent.controls.iter().all(|c| c.formaction.is_none()),
         "no chat picker posts to its own action"
     );
-    // Unticking what was asked for grants read only.
+    // Leaving the page's choice grants read only.
     let code = flow.allow(&html, &[]).await.unwrap();
     assert_eq!(flow.token(&code).await.unwrap().scope, "read");
 }

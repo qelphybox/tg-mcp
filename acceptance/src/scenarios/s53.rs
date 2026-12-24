@@ -1,5 +1,6 @@
 //! `s53`: acceptance §53, Drafts. `save_draft` writes a formatted Draft that
-//! Telegram holds as written, only with `write`; `get_drafts` reads them back.
+//! Telegram holds as written, on a `draft` Grant (ADR-0011), which lists and
+//! may call nothing that sends; `get_drafts` reads them back.
 //!
 //! Every Draft goes to the fixtures (A, B, the forum), never to Saved
 //! Messages: Saved Messages holds the run's lease.
@@ -7,7 +8,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
-use super::util::{newest_from, newest_in_topic};
+use super::util::{latest, newest_from, newest_in_topic};
 use crate::{
     fixtures::Fixtures,
     run::{McpSession, Run, Scenario},
@@ -16,7 +17,7 @@ use crate::{
 
 pub const SCENARIO: Scenario = Scenario {
     id: "s53",
-    title: "Drafts: formatted, replaced, cleared, in Topics, only with `write`",
+    title: "Drafts: formatted, replaced, cleared, in Topics, on a `draft` Grant that can't send",
     run: |run| Box::pin(s53_cleaning_up(run)),
 };
 
@@ -38,7 +39,7 @@ async fn s53_cleaning_up(run: &mut Run) -> Result<()> {
 
 /// Clears every Draft s53 may have written, through the Driver.
 async fn clear_everywhere(run: &mut Run) -> Result<()> {
-    let session = run.login(&["write"]).await?;
+    let session = run.login(&["draft"]).await?;
     let fixtures = Fixtures::resolve(&session, run.world.peer_account).await?;
     for chat in [&fixtures.a, &fixtures.b, &fixtures.g] {
         save(&session, json!({ "chat_id": chat, "text": "" })).await?;
@@ -58,7 +59,7 @@ async fn clear_everywhere(run: &mut Run) -> Result<()> {
 const MARKDOWN: &str = "😀 **Release** _notes_: run `cargo test`, see [the PR](https://github.com/qelphybox/tg-mcp)\n```rust\nfn main() {}\n```";
 
 async fn s53(run: &mut Run) -> Result<()> {
-    // 1. Only a `write` Grant has save_draft.
+    // 1. A read Grant has no save_draft; a `draft` Grant has it and nothing that sends.
     let reader = run.login(&[]).await?;
     let fixtures = Fixtures::resolve(&reader, run.world.peer_account).await?;
     let tools = reader.tools().await?;
@@ -74,8 +75,8 @@ async fn s53(run: &mut Run) -> Result<()> {
         )
         .await?;
     match refused {
-        Err(message) if message.contains("needs the `write` Scope") => {}
-        other => bail!("save_draft without `write`: {other:?}"),
+        Err(message) if message.contains("needs the `draft` Scope") => {}
+        other => bail!("save_draft without `draft`: {other:?}"),
     }
     ensure!(
         run.world.driver.draft(&fixtures.a, None).await? == before,
@@ -85,13 +86,40 @@ async fn s53(run: &mut Run) -> Result<()> {
         "a read Grant lists get_drafts, not save_draft; calling it is refused and writes nothing",
     );
 
-    let drafter = run.login(&["write"]).await?;
+    let drafter = run.login(&["draft"]).await?;
+    ensure!(
+        drafter.grant.scope == "read draft",
+        "Drafts picked on Consent granted `{}`",
+        drafter.grant.scope
+    );
     let tools = drafter.tools().await?;
     ensure!(
         tools.iter().any(|t| t == "save_draft") && tools.iter().any(|t| t == "get_drafts"),
-        "a write Grant lists {tools:?}"
+        "a draft Grant lists {tools:?}"
     );
-    run.passed("a write Grant lists save_draft and get_drafts");
+    for sends in ["send_message", "react", "mark_read"] {
+        ensure!(
+            !tools.iter().any(|t| t == sends),
+            "a draft Grant lists {sends}"
+        );
+    }
+    let newest = latest(&drafter, &fixtures.a, 1).await?;
+    let refused = drafter
+        .try_call(
+            "send_message",
+            json!({ "chat_id": fixtures.a, "text": run.mark("refused send") }),
+        )
+        .await?;
+    match refused {
+        Err(message)
+            if message.contains("needs the `write` Scope") && message.contains("drafts-only") => {}
+        other => bail!("send_message from a draft Grant: {other:?}"),
+    }
+    ensure!(
+        latest(&drafter, &fixtures.a, 1).await? == newest,
+        "a refused send_message put a message in A"
+    );
+    run.passed("Drafts picked on Consent grants `read draft`: it lists save_draft and get_drafts, not send_message, react or mark_read; send_message is refused as drafts-only and A gets no message");
 
     // 2. Markdown becomes formatting; plain stays as typed.
     let text = run.mark(MARKDOWN);

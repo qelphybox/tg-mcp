@@ -75,7 +75,7 @@ nav a{display:inline-block;padding:10px 0;color:#D9D0E6;text-decoration:none}
 <li><strong>Your Telegram user id</strong>, a number Telegram assigns to your account.</li>
 <li><strong>Your Telegram session, encrypted.</strong> It holds only the authorization keys and the home data center, no messages. The key that decrypts it is not stored: it lives only in the sign-in tokens your AI app holds, so the server can't open the session without one of them.</li>
 <li><strong>Sign-in tokens, in a form that can't be used on its own.</strong> For each token the server keeps a public id, a value that checks it, an encrypted copy of the session key and the expiry time.</li>
-<li><strong>The permissions you chose</strong> when you signed in: read, or read and write. No list of your chats is stored with a connection.</li>
+<li><strong>The permissions you chose</strong> when you signed in: read only, drafts, or write. No list of your chats is stored with a connection.</li>
 <li><strong>The AI apps you connected:</strong> the name each app registered under and the addresses it asked to be sent back to after sign-in.</li>
 </ul>
 
