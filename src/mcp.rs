@@ -2406,6 +2406,7 @@ fn bound_message_fields(message: &mut ChatMessage) {
     }
 }
 
+/// Cut the page's Topic titles to size.
 fn bound_topic_titles(page: &mut MessagePage) {
     for title in page.topics.iter_mut().flat_map(|t| t.0.values_mut()) {
         *title = shorten(title, MAX_TITLE_CHARS);
@@ -2764,6 +2765,36 @@ mod tests {
         },
         topics::TopicTitles,
     };
+
+    /// get_messages `message_id`'s one message with `text` and `album_caption`.
+    fn one_message(text: String, album_caption: Option<String>) -> MessagePage {
+        let mut message: ChatMessage = serde_json::from_value(serde_json::json!({
+            "id": 7, "date": "2026-11-06T00:00:00Z", "text": text, "target": true,
+        }))
+        .unwrap();
+        message.album_caption = album_caption;
+        MessagePage::new("channel:1".into(), vec![message])
+    }
+
+    #[test]
+    fn one_message_is_whole_up_to_the_safety_net_and_says_when_cut() {
+        use crate::tg::{messages::MAX_ONE_MESSAGE_CHARS, rich};
+        let whole = "w".repeat(MAX_ONE_MESSAGE_CHARS);
+        let page = super::bound_one(one_message(whole.clone(), None));
+        assert_eq!(page.messages[0].text, whole, "no 1000-character cut");
+        assert!(!page.messages[0].text_truncated);
+        // A Rich message flattened to the net, its rest cut and marked.
+        let rich_cut = format!("{}\n{}", "r".repeat(rich::MAX_CHARS), rich::MORE);
+        let page = super::bound_one(one_message(rich_cut, None));
+        assert_eq!(page.messages[0].text.chars().count(), MAX_ONE_MESSAGE_CHARS);
+        assert!(page.messages[0].text_truncated);
+        // An album's caption from another part, past the net.
+        let caption = "c".repeat(MAX_ONE_MESSAGE_CHARS + 5);
+        let page = super::bound_one(one_message(String::new(), Some(caption)));
+        let cut = page.messages[0].album_caption.as_deref().unwrap();
+        assert_eq!(cut.chars().count(), MAX_ONE_MESSAGE_CHARS);
+        assert!(page.messages[0].text_truncated);
+    }
 
     /// Newest first, ids `newest` down to `oldest`, each a full 1000 characters.
     fn window(newest: i32, oldest: i32, target: i32) -> MessagePage {

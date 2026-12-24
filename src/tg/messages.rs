@@ -145,7 +145,8 @@ pub struct ChatMessage {
     pub album_message_ids: Option<Vec<i32>>,
     /// Only for get_messages `message_id`, a message in an album with no
     /// text of its own: the album's caption, from the message of the album
-    /// that carries it.
+    /// that carries it. Never set beside a `text`, so one message's answer
+    /// carries at most one text of [`MAX_ONE_MESSAGE_CHARS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = MAX_ONE_MESSAGE_CHARS))]
     pub album_caption: Option<String>,
@@ -895,7 +896,9 @@ where
 /// and its album (Telegram's `grouped_id`: messages sent together share it).
 #[derive(Debug, Clone)]
 pub struct RawAlbumPart {
+    /// The message and the Chat it is in.
     pub found: RawFoundMessage,
+    /// Its album, `None` when it is in none.
     pub grouped_id: Option<i64>,
 }
 
@@ -906,6 +909,7 @@ pub struct AlbumAnswer {
     /// channels ids count across all of the Account's private chats and
     /// basic groups, so a message here may be another Chat's.
     pub messages: Vec<RawAlbumPart>,
+    /// The senders and Chats the answer describes.
     pub peers: Vec<RawPeer>,
     /// Which of the answer's Chats are forums, and the Topics it describes.
     pub forums: RawForums,

@@ -52,8 +52,8 @@ async fn one_message_cleaning_up(run: &mut Run) -> Result<()> {
             .delete_posts(run.world.test_account, GENERAL, &undo.posts)
             .await;
         if result.is_ok() {
-            cleaned.context("deleting the Peer's album")?;
-            run.passed("cleaned up: the Peer's album deleted");
+            cleaned.context("deleting the Peer's posts")?;
+            run.passed("cleaned up: the Peer's posts deleted");
         }
     }
     result
@@ -140,8 +140,9 @@ async fn one_message_run(run: &mut Run, undo: &mut Undo) -> Result<()> {
         run.describe(text),
         run.describe(&long_post)
     );
+    // The usual shape: in a forum, its Topic (General is 1).
     ensure!(
-        read.get("text_truncated").is_none() && read["target"] == true,
+        read.get("text_truncated").is_none() && read["target"] == true && read["topic"] == 1,
         "the post read by message_id: {}",
         flags(&read)
     );

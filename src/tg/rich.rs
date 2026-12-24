@@ -12,10 +12,10 @@ use grammers_client::tl;
 use super::sanitise::is_blank;
 
 /// Most characters a Rich message flattens to; the rest is cut and marked
-/// [`MORE`]. Four times a plain message's 4096, so a snippet still finds a
-/// word deep in a long post, while the work per message stays bounded. The
-/// tools cut further.
-pub const MAX_CHARS: usize = 16_384;
+/// [`MORE`]. get_messages `message_id` returns one message whole up to this
+/// safety net (#189), and a snippet still finds a word deep in a long post,
+/// while the work per message stays bounded. Every other page cuts further.
+pub const MAX_CHARS: usize = super::messages::MAX_ONE_MESSAGE_CHARS;
 
 /// Most levels of blocks inside blocks (a table in a collapsible section is
 /// two); deeper blocks are left out.
@@ -1038,7 +1038,7 @@ mod tests {
 
     #[test]
     fn a_long_rich_message_is_cut_and_marked() {
-        let rows = (1..=2000)
+        let rows = (1..=8000)
             .map(|n| {
                 row(vec![
                     cell(false, Some(plain(&format!("Квартира {n}")))),
