@@ -723,6 +723,61 @@ pub mod s22 {
     }
 }
 
+/// What `one-message` has the Peer post in the forum's General Topic
+/// (get_messages `message_id`, #189): a long post and an album captioned on its second photo.
+pub mod one_message {
+    use crate::world::PeerFile;
+
+    /// The long post's length before the run's marker: well over the 1000
+    /// characters any other page cuts a message to, and under Telegram's
+    /// 4096 for one message.
+    pub const LONG_CHARS: usize = 2500;
+    /// The album's photos, and which one carries the caption.
+    pub const ALBUM_PHOTOS: usize = 3;
+    pub const CAPTION_AT: usize = 1;
+    /// What the fake world's long post and caption say where a run's would
+    /// carry its marker (the fake Telegram takes no messages at run time).
+    pub const FAKE_MARKER: &str = "tgmcp-accept · one-message";
+
+    /// The long post: [`LONG_CHARS`] characters over 25 numbered lines,
+    /// then `marker` on a line of its own.
+    pub fn long_post(marker: &str) -> String {
+        let line = LONG_CHARS / 25;
+        let mut text: String = (0..25)
+            .map(|n| {
+                let words = format!("{n:02} the whole post, every line of it ");
+                let fill = "~".repeat(line - 1 - words.chars().count());
+                format!("{words}{fill}\n")
+            })
+            .collect();
+        text.push_str(marker);
+        text
+    }
+
+    /// The album's caption.
+    pub fn caption(marker: &str) -> String {
+        format!("the album's caption, on its second photo · {marker}")
+    }
+
+    /// The album's photos: PNGs of different sizes.
+    pub fn photos() -> Vec<PeerFile> {
+        [
+            "one-message-1.png",
+            "one-message-2.png",
+            "one-message-3.png",
+        ]
+        .into_iter()
+        .zip([64, 72, 80])
+        .map(|(name, side)| PeerFile {
+            name,
+            mime_type: "image/png",
+            bytes: super::s22::png(side, side),
+            photo: true,
+        })
+        .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::s22;

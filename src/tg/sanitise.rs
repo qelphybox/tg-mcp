@@ -417,8 +417,19 @@ impl Untrusted for MessagePage {
                 thread_root: _,
                 comments: _,
                 post_author,
+                // Set by the tool's bounds, after this.
+                text_truncated: _,
+                album_message_ids: _,
+                album_caption,
             } = message;
             clean_text(text, sanitise, media.is_some());
+            if let Some(caption) = album_caption {
+                // An album part's caption: nothing visible is no caption.
+                clean_text(caption, sanitise, true);
+            }
+            if album_caption.as_ref().is_some_and(|c| c.is_empty()) {
+                *album_caption = None;
+            }
             clean_opt(post_author);
             if let Some(media) = media {
                 clean_media(media);
@@ -754,6 +765,10 @@ impl Telegram for Sanitised {
         query: HistoryQuery,
     ) -> Result<MessagePage, TgError> {
         self.0.get_messages(chat, query).await.map(sanitised)
+    }
+
+    async fn read_message(&self, chat: ChatRef, message_id: i32) -> Result<MessagePage, TgError> {
+        self.0.read_message(chat, message_id).await.map(sanitised)
     }
 
     async fn get_comments(
@@ -1232,6 +1247,9 @@ mod tests {
             vec![ChatMessage {
                 comments: None,
                 post_author: None,
+                text_truncated: false,
+                album_message_ids: None,
+                album_caption: None,
                 id: 1,
                 date: "2026-11-06T00:00:00Z".into(),
                 sender: Some(Sender {
@@ -1329,6 +1347,9 @@ mod tests {
         ChatMessage {
             comments: None,
             post_author: None,
+            text_truncated: false,
+            album_message_ids: None,
+            album_caption: None,
             id: 1,
             date: "2026-11-06T00:00:00Z".into(),
             sender: Some(Sender {
