@@ -162,6 +162,11 @@ pub struct Whoami {
 /// or because the operator allows no more), read and write, or read-only
 /// because the server's operator turned writing off or the Grant predates `write`.
 pub fn instructions(scopes: Scopes) -> String {
+    const DRAFTS_ONLY: &str = "Drafts-only access to the connected Telegram account: you can \
+        read chats, messages and media, and write Drafts (text left in a chat's message field, \
+        replacing the Draft there; only the user sends it). Nothing you do is seen by others: \
+        you cannot send messages, react, mark chats as read, edit, delete or forward.";
+    let operator_drafts;
     let access = if scopes.writes() {
         "Access to the connected Telegram account: you can read chats, messages and media, \
          and, in any of the user's chats, send messages, react to messages, mark chats as read \
@@ -169,16 +174,13 @@ pub fn instructions(scopes: Scopes) -> String {
          the user sends it). Each write may or may not be approved by the user's app: write \
          only what the user asked for. You cannot edit, delete or forward messages."
     } else if scopes.contains(Scope::Draft) && scopes.drafts_only_by_operator() {
-        "Drafts-only access to the connected Telegram account: you can read chats, messages \
-         and media, and write Drafts (text left in a chat's message field, replacing the Draft \
-         there; only the user sends it). Nothing you do is seen by others: you cannot send \
-         messages, react, mark chats as read, edit, delete or forward. The operator of this \
-         server allows Drafts only, for every connection: connecting again doesn't change that."
+        operator_drafts = format!(
+            "{DRAFTS_ONLY} The operator of this server allows Drafts only, for every \
+             connection: connecting again doesn't change that."
+        );
+        &operator_drafts
     } else if scopes.contains(Scope::Draft) {
-        "Drafts-only access to the connected Telegram account: you can read chats, messages \
-         and media, and write Drafts (text left in a chat's message field, replacing the Draft \
-         there; only the user sends it). Nothing you do is seen by others: you cannot send \
-         messages, react, mark chats as read, edit, delete or forward."
+        DRAFTS_ONLY
     } else if scopes.writes_off() {
         "Read-only access to the connected Telegram account: nothing is ever sent, edited or \
          deleted. The operator of this server turned writing off, for every connection: \

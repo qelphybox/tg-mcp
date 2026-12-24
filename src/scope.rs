@@ -138,6 +138,9 @@ const WRITES_OFF: u8 = 1 << 6;
 const DRAFTS_ONLY: u8 = 1 << 5;
 /// Every Scope's bit.
 const SCOPE_BITS: u8 = (1 << Scope::ALL.len()) - 1;
+// The marks sit above every Scope's bit, and the bits follow the order of `ALL`.
+const _: () = assert!(SCOPE_BITS & (PREDATES_WRITE | WRITES_OFF | DRAFTS_ONLY) == 0);
+const _: () = assert!(Scope::Read as u8 == 0 && Scope::Draft as u8 == 1 && Scope::Write as u8 == 2);
 
 /// Longest `scope` value `/authorize` accepts: every name once, with room for
 /// repeats, never a reason to parse kilobytes.
