@@ -8,6 +8,7 @@ use tg_mcp::{
     config::Config,
     db,
     limits::Limits,
+    scope::Writes,
     sessions::{TokenTtl, Vault},
     tg::{
         self, Connector, FakeConnector, FakeLogin, Login,
@@ -98,14 +99,21 @@ async fn main() -> anyhow::Result<()> {
         public_url_source = %config.public_url_source,
         "listening"
     );
-    // ADR-0010: an operator may run a read-only instance.
-    if config.writes {
-        tracing::info!(TG_MCP_WRITES = "on", "writing is on: Consent offers it");
-    } else {
-        tracing::info!(
-            TG_MCP_WRITES = "off",
-            "writing is off: every connection is read-only"
-        );
+    // ADR-0011: an operator may run a drafts-only or a read-only instance.
+    let writes = config.writes.as_str();
+    match config.writes {
+        Writes::On => tracing::info!(
+            TG_MCP_WRITES = writes,
+            "writing is on: Consent offers Read only, Drafts and Write"
+        ),
+        Writes::Drafts => tracing::info!(
+            TG_MCP_WRITES = writes,
+            "writing is Drafts only: Consent offers Read only and Drafts, nothing is ever sent"
+        ),
+        Writes::Off => tracing::info!(
+            TG_MCP_WRITES = writes,
+            "writing is off: every connection is read-only, Drafts included"
+        ),
     }
 
     axum::serve(

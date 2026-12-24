@@ -134,7 +134,27 @@ pub struct ChatMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = MAX_POST_AUTHOR_CHARS))]
     pub post_author: Option<String>,
+    /// Only for get_messages `message_id`: the text (or `album_caption`) is
+    /// longer than [`MAX_ONE_MESSAGE_CHARS`] and was cut there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text_truncated: bool,
+    /// Only for get_messages `message_id`, a message in an album: the ids of
+    /// the album's other messages, oldest first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = MAX_ALBUM_OTHERS))]
+    pub album_message_ids: Option<Vec<i32>>,
+    /// Only for get_messages `message_id`, a message in an album with no
+    /// text of its own: the album's caption, from the message of the album
+    /// that carries it. Never set beside a `text`, so one message's answer
+    /// carries at most one text of [`MAX_ONE_MESSAGE_CHARS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = MAX_ONE_MESSAGE_CHARS))]
+    pub album_caption: Option<String>,
 }
+
+/// The longest text get_messages `message_id` returns: one message whole,
+/// with a safety net so the answer stays capped.
+pub const MAX_ONE_MESSAGE_CHARS: usize = 100_000;
 
 /// The longest `post_author` get_messages returns: a name's length.
 pub const MAX_POST_AUTHOR_CHARS: usize = 64;
@@ -872,6 +892,101 @@ where
     .with_topics(chat, &forums))
 }
 
+/// One message of a [`read_one`] lookup: the message, the Chat it is in,
+/// and its album (Telegram's `grouped_id`: messages sent together share it).
+#[derive(Debug, Clone)]
+pub struct RawAlbumPart {
+    /// The message and the Chat it is in.
+    pub found: RawFoundMessage,
+    /// Its album, `None` when it is in none.
+    pub grouped_id: Option<i64>,
+}
+
+/// What Telegram answered to the one `getMessages` call of [`read_one`].
+#[derive(Debug, Clone, Default)]
+pub struct AlbumAnswer {
+    /// Each with the Chat it is in, `messageEmpty` left out. Outside
+    /// channels ids count across all of the Account's private chats and
+    /// basic groups, so a message here may be another Chat's.
+    pub messages: Vec<RawAlbumPart>,
+    /// The senders and Chats the answer describes.
+    pub peers: Vec<RawPeer>,
+    /// Which of the answer's Chats are forums, and the Topics it describes.
+    pub forums: RawForums,
+}
+
+/// The most other parts an album has: Telegram's albums have at most 10
+/// messages.
+pub const MAX_ALBUM_OTHERS: usize = 9;
+
+/// What reading one message is when the Chat doesn't have it.
+pub fn no_such_message(id: i32) -> TgError {
+    TgError::InvalidInput(format!(
+        "no message {id} in this chat (deleted, never there, or the id is from another chat)"
+    ))
+}
+
+/// Message `id` of `chat` alone, as a page of one (marked `target`), with
+/// one `getMessages` call for the ids around it ([`super::view::album_ids`]):
+/// an album's messages have consecutive ids, so its other parts are among
+/// them. When the message is in an album it gets `album_message_ids` (the
+/// other parts, oldest first) and, when it has no text of its own,
+/// `album_caption`: the text of the part that carries the album's caption.
+/// Messages of other Chats and other albums are left out; `id` missing from
+/// this Chat is [`no_such_message`]. Nothing is marked read.
+pub async fn read_one<G, Fut>(
+    chat: ChatRef,
+    id: i32,
+    known: KnownHashes<'_>,
+    get_messages: G,
+) -> Result<MessagePage, TgError>
+where
+    G: FnOnce(Vec<i32>) -> Fut,
+    Fut: Future<Output = Result<AlbumAnswer, TgError>>,
+{
+    let answer = get_messages(super::view::album_ids(id)).await?;
+    let mut ours: Vec<RawAlbumPart> = answer
+        .messages
+        .into_iter()
+        .filter(|part| part.found.chat == chat.chat())
+        .collect();
+    ours.sort_by_key(|part| part.found.message.id);
+    ours.dedup_by_key(|part| part.found.message.id);
+    let at = ours
+        .iter()
+        .position(|part| part.found.message.id == id)
+        .ok_or_else(|| no_such_message(id))?;
+    let asked = ours.remove(at);
+    let others: Vec<RawHistoryMessage> = match asked.grouped_id {
+        Some(group) => ours
+            .into_iter()
+            .filter(|part| part.grouped_id == Some(group))
+            .map(|part| part.found.message)
+            .take(MAX_ALBUM_OTHERS)
+            .collect(),
+        None => Vec::new(),
+    };
+    let issuer = Issuer::new(&answer.peers, known).in_forums(&answer.forums);
+    let message = &asked.found.message;
+    let album_caption = if message.text.trim().is_empty() {
+        others
+            .iter()
+            .find(|m| !m.text.trim().is_empty())
+            .map(|m| m.text.clone())
+    } else {
+        None
+    };
+    let one = ChatMessage {
+        target: true,
+        album_message_ids: asked
+            .grouped_id
+            .map(|_| others.iter().map(|m| m.id).collect()),
+        album_caption,
+        ..issuer.message(chat, message)
+    };
+    Ok(MessagePage::new(issuer.chat_id(chat), vec![one]).with_topics(chat, &answer.forums))
+}
+
 /// The message at `at` among the messages a `messages.getMessages` /
 /// `channels.getMessages` call for its id found (`found_at` says where each
 /// one is). Outside channels the id counts across the Account's private
@@ -1033,6 +1148,9 @@ impl<'a> Issuer<'a> {
             thread_root: false,
             comments: m.comments,
             post_author: m.post_author.clone(),
+            text_truncated: false,
+            album_message_ids: None,
+            album_caption: None,
         }
     }
 }
@@ -1838,6 +1956,124 @@ mod tests {
                 "{bad:?}: {page:?}"
             );
             assert!(sent.is_empty(), "nothing is asked of Telegram");
+        }
+    }
+
+    /// [`read_one`] of message `id` in `chat`, Telegram's answer being
+    /// `parts` (message, its Chat, its album), with the ids it asked for.
+    fn read_one_of(
+        chat: ChatId,
+        id: i32,
+        parts: &[(ChatId, RawHistoryMessage, Option<i64>)],
+    ) -> (Result<MessagePage, TgError>, Vec<i32>) {
+        let mut asked = Vec::new();
+        let page = futures_executor(read_one(chat.into(), id, &unknown, |ids| {
+            asked = ids.clone();
+            std::future::ready(Ok(AlbumAnswer {
+                messages: parts
+                    .iter()
+                    .filter(|(_, m, _)| ids.contains(&m.id))
+                    .map(|(c, m, g)| RawAlbumPart {
+                        found: RawFoundMessage {
+                            chat: *c,
+                            message: m.clone(),
+                        },
+                        grouped_id: *g,
+                    })
+                    .collect(),
+                ..AlbumAnswer::default()
+            }))
+        }));
+        (page, asked)
+    }
+
+    fn captioned(id: i32, text: &str) -> RawHistoryMessage {
+        RawHistoryMessage {
+            text: text.into(),
+            ..msg(id, id)
+        }
+    }
+
+    #[test]
+    fn one_message_is_that_message_alone_from_one_call() {
+        let chat = ChatId::Channel(7);
+        let parts = [
+            (chat, msg(19, 19), None),
+            (chat, msg(20, 20), None),
+            (chat, msg(21, 21), None),
+        ];
+        let (page, asked) = read_one_of(chat, 20, &parts);
+        let page = page.unwrap();
+        assert_eq!(
+            asked,
+            (11..=29).collect::<Vec<_>>(),
+            "one call, its album's reach"
+        );
+        assert_eq!(page_ids(&page), [20], "no neighbours");
+        let one = &page.messages[0];
+        assert!(one.target);
+        assert_eq!(one.text, "m20");
+        assert_eq!(one.album_message_ids, None);
+        assert_eq!(one.album_caption, None);
+        assert_eq!(page.next_before_id, None);
+        assert_eq!(page.next_after_id, None);
+    }
+
+    #[test]
+    fn an_album_part_gets_the_captions_part_elsewhere_and_its_other_parts() {
+        let chat = ChatId::Channel(7);
+        let album = Some(42);
+        let parts = [
+            (chat, captioned(9, "an earlier album"), Some(41)),
+            (chat, captioned(10, ""), Some(41)),
+            (chat, captioned(11, ""), album),
+            (chat, captioned(12, "the album's caption"), album),
+            (chat, captioned(13, ""), album),
+            (chat, captioned(14, "not in the album"), None),
+        ];
+        let page = read_one_of(chat, 13, &parts).0.unwrap();
+        let one = &page.messages[0];
+        assert_eq!(page_ids(&page), [13]);
+        assert_eq!(one.text, "");
+        assert_eq!(one.album_caption.as_deref(), Some("the album's caption"));
+        assert_eq!(one.album_message_ids, Some(vec![11, 12]));
+        // The part that carries the caption has it as its text.
+        let page = read_one_of(chat, 12, &parts).0.unwrap();
+        let one = &page.messages[0];
+        assert_eq!(one.text, "the album's caption");
+        assert_eq!(one.album_caption, None);
+        assert_eq!(one.album_message_ids, Some(vec![11, 13]));
+    }
+
+    #[test]
+    fn an_album_without_a_caption_has_only_its_parts() {
+        let chat = ChatId::Channel(7);
+        let parts = [
+            (chat, captioned(3, ""), Some(5)),
+            (chat, captioned(4, ""), Some(5)),
+        ];
+        let page = read_one_of(chat, 3, &parts).0.unwrap();
+        assert_eq!(page.messages[0].album_caption, None);
+        assert_eq!(page.messages[0].album_message_ids, Some(vec![4]));
+    }
+
+    #[test]
+    fn a_missing_message_is_an_error_and_another_chats_is_missing() {
+        let chat = ChatId::User(5);
+        let other = ChatId::User(6);
+        // Outside channels getMessages ids are the Account's: 30 is another
+        // Chat's message.
+        let parts = [(chat, msg(29, 29), None), (other, msg(30, 30), None)];
+        for id in [30, 31] {
+            match read_one_of(chat, id, &parts).0 {
+                Err(TgError::InvalidInput(e)) => {
+                    assert!(
+                        e.starts_with(&format!("no message {id} in this chat")),
+                        "{e}"
+                    )
+                }
+                other => panic!("{other:?}"),
+            }
         }
     }
 

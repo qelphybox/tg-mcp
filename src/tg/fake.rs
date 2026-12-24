@@ -37,7 +37,7 @@ use super::{
         Role,
     },
     messages::{
-        HistoryAnswer, HistoryQuery, HistoryRequest, MediaKind, MediaSummary, MessageAnswer,
+        self, HistoryAnswer, HistoryQuery, HistoryRequest, MediaKind, MediaSummary, MessageAnswer,
         MessageAt, MessageLink, MessagePage, MessageRequest, RawHistoryMessage, Unread,
         comments_off, read_history,
     },
@@ -2533,6 +2533,51 @@ impl Telegram for FakeTelegram {
         let mut history = self.data.messages.get(&chat).cloned().unwrap_or_default();
         history.extend(self.inbox.read(self.data.account.id, chat));
         self.history_page(id, &history, &query).await
+    }
+
+    /// The same one getMessages call as the Live client, answered by
+    /// [`get_message`] for each id (arrived messages included), each
+    /// message's album its [`FakePicture`]'s.
+    async fn read_message(&self, id: ChatRef, message_id: i32) -> Result<MessagePage, TgError> {
+        self.flood()?;
+        self.check_hash(id)?;
+        let chat = id.chat();
+        if !self.knows(chat) {
+            return Err(TgError::InvalidInput(format!(
+                "{chat} is not one of your chats; chat ids come from list_chats"
+            )));
+        }
+        let mut histories = self.data.messages.clone();
+        histories
+            .entry(chat)
+            .or_default()
+            .extend(self.inbox.read(self.data.account.id, chat));
+        let peers = self.peers();
+        self.remember(&peers);
+        let mut page = messages::read_one(id, message_id, &|chat| self.known(chat), |ids| {
+            let found = ids
+                .iter()
+                .flat_map(|&id| get_message(&histories, chat, &MessageRequest { id }))
+                .map(|found| messages::RawAlbumPart {
+                    grouped_id: fake_picture_entry(&self.data, found.chat, found.message.id)
+                        .and_then(|p| p.grouped_id),
+                    found,
+                })
+                .collect();
+            // getMessages answers describe no Topics.
+            let forums = self.forums_described(&[chat], std::iter::empty());
+            std::future::ready(Ok(messages::AlbumAnswer {
+                messages: found,
+                peers: peers.clone(),
+                forums,
+            }))
+        })
+        .await?;
+        topics::complete(&mut page, |ids| {
+            std::future::ready(self.topics_by_id(chat, &ids))
+        })
+        .await?;
+        Ok(page)
     }
 
     async fn get_chat_info(&self, id: ChatRef) -> Result<ChatInfo, TgError> {

@@ -1183,6 +1183,121 @@ impl Peer for TgClient {
             .map(Some)
     }
 
+    /// Each photo uploaded (`messages.uploadMedia`, as `sendMultiMedia`
+    /// takes only media Telegram already has), then one
+    /// `messages.sendMultiMedia`.
+    async fn send_album(
+        &self,
+        test_account: i64,
+        place: PeerPlace,
+        photos: &[PeerFile],
+        caption_at: usize,
+        caption: &str,
+    ) -> Result<Option<Vec<i32>>> {
+        let (peer, topic) = self.place(test_account, place).await?;
+        let mut multi_media = Vec::with_capacity(photos.len());
+        for (i, photo) in photos.iter().enumerate() {
+            let mut stream = std::io::Cursor::new(photo.bytes.as_slice());
+            let uploaded = self
+                .client
+                .upload_stream(&mut stream, photo.bytes.len(), photo.name.to_string())
+                .await
+                .with_context(|| format!("uploading {}", photo.name))?;
+            let media = self
+                .client
+                .invoke(&tl::functions::messages::UploadMedia {
+                    business_connection_id: None,
+                    peer: peer.clone(),
+                    media: tl::types::InputMediaUploadedPhoto {
+                        spoiler: false,
+                        live_photo: false,
+                        file: uploaded.raw,
+                        stickers: None,
+                        ttl_seconds: None,
+                        video: None,
+                    }
+                    .into(),
+                })
+                .await
+                .map_err(|e| telegram(e, "messages.uploadMedia"))?;
+            let tl::enums::MessageMedia::Photo(tl::types::MessageMediaPhoto {
+                photo: Some(tl::enums::Photo::Photo(photo_held)),
+                ..
+            }) = media
+            else {
+                bail!("Telegram kept {} as no photo", photo.name);
+            };
+            multi_media.push(tl::enums::InputSingleMedia::Media(
+                tl::types::InputSingleMedia {
+                    media: tl::types::InputMediaPhoto {
+                        spoiler: false,
+                        live_photo: false,
+                        id: tl::types::InputPhoto {
+                            id: photo_held.id,
+                            access_hash: photo_held.access_hash,
+                            file_reference: photo_held.file_reference,
+                        }
+                        .into(),
+                        ttl_seconds: None,
+                        video: None,
+                    }
+                    .into(),
+                    random_id: random_id(),
+                    message: if i == caption_at {
+                        caption.to_string()
+                    } else {
+                        String::new()
+                    },
+                    entities: None,
+                },
+            ));
+        }
+        let random_ids: Vec<i64> = multi_media
+            .iter()
+            .map(|tl::enums::InputSingleMedia::Media(m)| m.random_id)
+            .collect();
+        let updates = self
+            .client
+            .invoke(&tl::functions::messages::SendMultiMedia {
+                silent: true,
+                background: false,
+                clear_draft: false,
+                noforwards: false,
+                update_stickersets_order: false,
+                invert_media: false,
+                allow_paid_floodskip: false,
+                peer,
+                reply_to: topic.map(|top| {
+                    tl::types::InputReplyToMessage {
+                        reply_to_msg_id: top,
+                        top_msg_id: Some(top),
+                        reply_to_peer_id: None,
+                        quote_text: None,
+                        quote_entities: None,
+                        quote_offset: None,
+                        monoforum_peer_id: None,
+                        todo_item_id: None,
+                        poll_option: None,
+                    }
+                    .into()
+                }),
+                multi_media,
+                schedule_date: None,
+                send_as: None,
+                quick_reply_shortcut: None,
+                effect: None,
+                allow_paid_stars: None,
+            })
+            .await
+            .map_err(|e| telegram(e, "messages.sendMultiMedia"))?;
+        random_ids
+            .iter()
+            .map(|&r| sent_id(&updates, r))
+            .collect::<Option<Vec<i32>>>()
+            .context("Telegram's answer to the Peer's album names no id for every part")
+            .map(Some)
+    }
+
     async fn post_clip(&self, test_account: i64, clip: Clip) -> Result<Option<i32>> {
         let peer = self.test_account_peer(test_account).await?;
         let bytes = clip.bytes();

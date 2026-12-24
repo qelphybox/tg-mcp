@@ -329,6 +329,20 @@ pub trait Peer: Party {
         file: &PeerFile,
     ) -> Result<Option<i32>>;
 
+    /// Sends `photos` in `place` as one album, `caption` on the part at
+    /// `caption_at` only (as an app does when the caption is typed under
+    /// another photo than the first); the parts' ids as the Peer sees them,
+    /// oldest first, or `None` where the world takes no messages at run
+    /// time.
+    async fn send_album(
+        &self,
+        test_account: i64,
+        place: PeerPlace,
+        photos: &[PeerFile],
+        caption_at: usize,
+        caption: &str,
+    ) -> Result<Option<Vec<i32>>>;
+
     /// Sends `file` to the Test account in A; the message's id as the Peer
     /// sees it, or `None` where the world takes no messages at run time.
     async fn send_file(&self, test_account: i64, file: &PeerFile) -> Result<Option<i32>>;

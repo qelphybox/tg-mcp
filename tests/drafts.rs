@@ -97,10 +97,10 @@ fn data() -> FakeData {
 /// A server with `data` and a client whose Grant has `scope`.
 async fn client_with(data: FakeData, scope: &str) -> (common::TestServer, Client) {
     let server = start_with(vec![data]).await;
-    let consent: &[(&str, &str)] = if scope == "read write" {
-        &[("scope", "write"), ("decision", "allow")]
-    } else {
-        &[("decision", "allow")]
+    let consent: &[(&str, &str)] = match scope {
+        "read write" => &[("scope", "write"), ("decision", "allow")],
+        "read draft" => &[("scope", "draft"), ("decision", "allow")],
+        _ => &[("decision", "allow")],
     };
     let (_, tokens) = server.login_scoped(Some(scope), consent).await;
     assert_eq!(tokens["scope"], scope);
@@ -108,8 +108,9 @@ async fn client_with(data: FakeData, scope: &str) -> (common::TestServer, Client
     (server, client)
 }
 
+/// A `draft` Grant: what save_draft needs (ADR-0011).
 async fn drafter() -> (common::TestServer, Client) {
-    client_with(data(), "read write").await
+    client_with(data(), "read draft").await
 }
 
 async fn call(client: &Client, tool: &str, arguments: Value) -> Result<Value, rmcp::ServiceError> {
@@ -467,9 +468,9 @@ async fn a_read_grant_lists_get_drafts_but_not_save_draft_and_may_not_call_it() 
         json!({ "chat_id": id(ALICE), "text": "x" }),
     )
     .await
-    .expect_err("needs write");
+    .expect_err("needs draft");
     assert!(
-        refused.to_string().contains("needs the `write` Scope"),
+        refused.to_string().contains("needs the `draft` Scope"),
         "{refused}"
     );
     assert_eq!(

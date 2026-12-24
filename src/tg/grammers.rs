@@ -41,7 +41,7 @@ use super::{
         Role,
     },
     messages::{
-        HistoryAnswer, HistoryQuery, HistoryRequest, MessageAnswer, MessageAt, MessageLink,
+        self, HistoryAnswer, HistoryQuery, HistoryRequest, MessageAnswer, MessageAt, MessageLink,
         MessagePage, MessageRequest, RawHistoryMessage, RawReaction, Reaction, SERVICE_TEXT,
         Unread, comments_off, read_history,
     },
@@ -756,6 +756,16 @@ impl Telegram for LiveClient {
         )
         .await?;
         topics::complete(&mut page, |ids| self.topics_by_id(peer, id.chat(), ids)).await?;
+        Ok(page)
+    }
+
+    async fn read_message(&self, id: ChatRef, message_id: i32) -> Result<MessagePage, TgError> {
+        let peer = self.resolve(id).await?;
+        let mut page = messages::read_one(id, message_id, &|chat| self.cached(chat), |ids| {
+            self.get_album_parts(&peer, id.chat(), ids)
+        })
+        .await?;
+        topics::complete(&mut page, |ids| self.topics_by_id(&peer, id.chat(), ids)).await?;
         Ok(page)
     }
 
@@ -2298,6 +2308,24 @@ impl LiveClient {
         })
     }
 
+    /// One `channels.getMessages` / `messages.getMessages` call for `ids`,
+    /// each message with the Chat it is in and its album (#189).
+    async fn get_album_parts(
+        &self,
+        peer: &tl::enums::InputPeer,
+        chat: ChatId,
+        ids: Vec<i32>,
+    ) -> Result<messages::AlbumAnswer, TgError> {
+        let (messages, users, chats) = self.fetch_messages(peer, chat, ids).await?;
+        let forums = raw_forums(&chats, Vec::new());
+        let peers = self.described(users, chats);
+        Ok(messages::AlbumAnswer {
+            messages: messages.into_iter().filter_map(raw_album_part).collect(),
+            peers,
+            forums,
+        })
+    }
+
     /// The same call as [`Self::get_message`], each message reduced to its
     /// media and that media's file (#36).
     async fn get_media_message(
@@ -3531,6 +3559,18 @@ fn raw_view_message(message: tl::enums::Message) -> Option<RawViewMessage> {
         }),
         tl::enums::Message::Empty(_) => None,
     }
+}
+
+/// A message, the Chat it is in and its album (`grouped_id`).
+fn raw_album_part(message: tl::enums::Message) -> Option<messages::RawAlbumPart> {
+    let grouped_id = match &message {
+        tl::enums::Message::Message(m) => m.grouped_id,
+        _ => None,
+    };
+    Some(messages::RawAlbumPart {
+        found: raw_found_message(message)?,
+        grouped_id,
+    })
 }
 
 /// A search result: the message and the Chat it is in.
@@ -4901,6 +4941,31 @@ mod tests {
             assert_eq!(found.media, history.media, "{media:?}");
             assert_eq!(found.file, media::file(media.as_ref()));
         }
+    }
+
+    #[test]
+    fn an_album_part_is_the_found_message_with_its_album() {
+        let channel = tl::enums::Peer::Channel(tl::types::PeerChannel { channel_id: 5 });
+        let tl::enums::Message::Message(mut m) = tl_message(32, channel, None) else {
+            unreachable!()
+        };
+        m.grouped_id = Some(-5_000_000_000_189);
+        m.message = "the album's caption".into();
+        let message = tl::enums::Message::Message(m);
+        let part = raw_album_part(message.clone()).unwrap();
+        assert_eq!(part.grouped_id, Some(-5_000_000_000_189));
+        assert_eq!(part.found.chat, ChatId::Channel(5));
+        // The very message get_messages and a reply chain see.
+        assert_eq!(
+            part.found.message,
+            raw_found_message(message).unwrap().message
+        );
+        assert_eq!(part.found.message.text, "the album's caption");
+        let empty = tl::enums::Message::Empty(tl::types::MessageEmpty {
+            id: 33,
+            peer_id: None,
+        });
+        assert!(raw_album_part(empty).is_none());
     }
 
     #[test]

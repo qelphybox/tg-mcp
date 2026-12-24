@@ -26,7 +26,7 @@ use tg_mcp::{
         fake::FakeData,
         fake::FakeProfile,
         fake::{FakeAudience, FakeRead},
-        fake::{FakeChatFolder, FakeTopic},
+        fake::{FakeChatFolder, FakePicture, FakeTopic},
         fake::{FakeMember, FakeMembers},
         members::{MemberDetail, Role},
         messages::{Media, MediaKind, RawHistoryMessage, Reaction},
@@ -108,6 +108,14 @@ pub const FAKE_PUBLIC: ChatId = ChatId::Channel(9004);
 /// A public channel Telegram recommends for [`FAKE_PUBLIC`] (`similar`).
 pub const FAKE_SIMILAR: ChatId = ChatId::Channel(9005);
 
+/// `one-message`'s long post in the forum's General Topic (#189).
+pub const FAKE_ONE_LONG: i32 = 20;
+/// `one-message`'s album there, oldest first; the caption is on
+/// [`fixtures::one_message::CAPTION_AT`].
+pub const FAKE_ONE_ALBUM: [i32; 3] = [21, 22, 23];
+/// Its album id.
+const FAKE_ONE_GROUP: i64 = 189;
+
 fn summary(id: ChatId, title: &str, kind: ChatKind) -> ChatSummary {
     ChatSummary {
         id: id.to_string(),
@@ -187,10 +195,33 @@ fn s22_files(first_id: i32) -> Vec<(RawHistoryMessage, Option<Vec<u8>>)> {
         .collect()
 }
 
+/// `one-message`'s long post and album in the forum's General Topic, sent
+/// by the Test account itself.
+fn one_message_posts() -> Vec<RawHistoryMessage> {
+    use fixtures::one_message::{CAPTION_AT, FAKE_MARKER, caption, long_post};
+    let mut posts = vec![message(FAKE_ONE_LONG, &long_post(FAKE_MARKER), None, None)];
+    posts.extend(FAKE_ONE_ALBUM.iter().enumerate().map(|(i, &id)| {
+        let text = if i == CAPTION_AT {
+            caption(FAKE_MARKER)
+        } else {
+            String::new()
+        };
+        RawHistoryMessage {
+            media: Some(Media {
+                width: Some(64),
+                height: Some(64),
+                ..Media::from(MediaKind::Photo)
+            }),
+            ..message(id, &text, None, None)
+        }
+    }));
+    posts
+}
+
 /// Message ids of private chats and basic groups are one sequence per
 /// account, as on Telegram: A has 1 and `s22`'s files 6 to 11, B 2, G 3 to
 /// 5, 12 (G's unread mention, #162); Saved Messages 13; the forum (a
-/// channel) counts on its own.
+/// channel) counts on its own: `one-message`'s posts are 20 to 23.
 /// The Test account with the fixtures `cargo accept fixtures` makes on real
 /// Telegram: A (the Peer's chat), B, the forum with Releases, G with 👍 only,
 /// the Chat folder Work, and Saved Messages.
@@ -216,6 +247,17 @@ pub fn test_account_with_fixtures() -> FakeData {
             summary(FAKE_G, fixtures::G, ChatKind::Group),
         ])
         .with_messages(peer, a)
+        .with_pictures(
+            FAKE_FORUM,
+            FAKE_ONE_ALBUM
+                .iter()
+                .map(|&message_id| FakePicture {
+                    message_id,
+                    grouped_id: Some(FAKE_ONE_GROUP),
+                    sizes: None,
+                })
+                .collect(),
+        )
         // The fake takes no forwards at run time: `saved` finds this one,
         // the Peer's fixture message saved from A.
         .with_messages(
@@ -243,7 +285,10 @@ pub fn test_account_with_fixtures() -> FakeData {
                     Some(FAKE_RELEASES),
                     None,
                 ),
-            ],
+            ]
+            .into_iter()
+            .chain(one_message_posts())
+            .collect(),
         )
         .with_topics(
             FAKE_FORUM,
@@ -925,6 +970,18 @@ impl Peer for FakeParty {
     }
 
     async fn send_file_to(&self, _: i64, _: PeerPlace, _: &PeerFile) -> Result<Option<i32>> {
+        Ok(None)
+    }
+
+    /// Nor albums: `one-message`'s album in the forum is the seeded one.
+    async fn send_album(
+        &self,
+        _: i64,
+        _: PeerPlace,
+        _: &[PeerFile],
+        _: usize,
+        _: &str,
+    ) -> Result<Option<Vec<i32>>> {
         Ok(None)
     }
 

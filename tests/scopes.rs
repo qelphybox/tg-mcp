@@ -1,7 +1,8 @@
-//! Scopes (ADR-0010): `read`, or `read write`. Asked for at `/authorize`,
-//! chosen on Consent with one switch that is never on when the page opens,
-//! carried by the Grant through its Tokens. Grants stored with `draft`,
-//! `send` or `organize` are read-only and told to connect again.
+//! Scopes (ADR-0011): `read`, `read draft` or `read write`. Asked for at
+//! `/authorize`, chosen on Consent with three radio buttons, Read only
+//! selected when the page opens, carried by the Grant through its Tokens.
+//! Grants stored with `draft` before 0.5.0 are `draft` again; those stored
+//! with `send` or `organize` and no `draft` are read-only and told to connect again.
 
 mod common;
 
@@ -12,6 +13,8 @@ use serde_json::{Value, json};
 
 const ALLOW: (&str, &str) = ("decision", "allow");
 const WRITE: (&str, &str) = ("scope", "write");
+const DRAFT: (&str, &str) = ("scope", "draft");
+const READ: (&str, &str) = ("scope", "read");
 
 type Client = RunningService<RoleClient, ClientConfig>;
 
@@ -73,20 +76,24 @@ async fn the_token_response_says_what_consent_granted() {
         // Claude Code and others that ask for nothing, or for read.
         (None, &[ALLOW][..], "read"),
         (Some("read"), &[ALLOW], "read"),
-        // Writing asked for, and left off or turned on by the user.
+        // Writing asked for, and the user leaves Read only or picks a level.
+        (Some("read write"), &[READ, ALLOW], "read"),
         (Some("read write"), &[ALLOW], "read"),
+        (Some("read write"), &[DRAFT, ALLOW], "read draft"),
         (Some("read write"), &[WRITE, ALLOW], "read write"),
-        // Turned on by the user though the app didn't ask.
+        (Some("read draft"), &[DRAFT, ALLOW], "read draft"),
+        // Picked by the user though the app didn't ask.
         (None, &[WRITE, ALLOW], "read write"),
+        (None, &[DRAFT, ALLOW], "read draft"),
         // Old names from cached metadata still log in.
         (Some("read draft send organize"), &[ALLOW], "read"),
-        (Some("draft"), &[WRITE, ALLOW], "read write"),
-        // A hand-made or old form gets no more than the switch.
+        (Some("send"), &[WRITE, ALLOW], "read write"),
+        // A hand-made or old form gets no more than it names.
         (
             Some("send"),
             &[
                 ("scope", "send"),
-                ("scope", "draft"),
+                ("scope", "organize"),
                 ("chat", "chat:8"),
                 ALLOW,
             ],
@@ -102,15 +109,15 @@ async fn the_token_response_says_what_consent_granted() {
 }
 
 #[tokio::test]
-async fn consent_opens_with_one_write_switch_off_whatever_was_asked() {
+async fn consent_opens_with_read_only_selected_whatever_was_asked() {
     let server = start(vec![account(42, "Alice")]).await;
     let client_id = server.register().await;
     for asked in [
         None,
         Some("read"),
-        Some("write"),
-        Some("read write"),
         Some("draft"),
+        Some("write"),
+        Some("read draft write"),
         Some("send organize"),
         Some("read draft send organize"),
     ] {
@@ -119,18 +126,22 @@ async fn consent_opens_with_one_write_switch_off_whatever_was_asked() {
             .await;
         assert_eq!(
             html.matches(r#"name="scope""#).count(),
-            1,
+            3,
             "{asked:?}: {html}"
         );
-        assert!(
-            html.contains(r#"<input type="checkbox" class="write" name="scope" value="write">"#),
-            "{asked:?}: {html}"
-        );
+        for radio in [
+            r#"<input type="radio" class="level" name="scope" value="read" checked>"#,
+            r#"<input type="radio" class="level" name="scope" value="draft">"#,
+            r#"<input type="radio" class="level" name="scope" value="write">"#,
+        ] {
+            assert!(html.contains(radio), "{asked:?} {radio}: {html}");
+        }
+        assert_eq!(html.matches(" checked").count(), 1, "{asked:?}: {html}");
         assert!(
             html.contains(r#"<span class="read-only">read-only </span>"#),
             "{asked:?}: {html}"
         );
-        for gone in [r#"value="draft""#, r#"value="send""#, "consent/chats"] {
+        for gone in [r#"value="send""#, "consent/chats", r#"type="checkbox""#] {
             assert!(!html.contains(gone), "{asked:?} {gone}: {html}");
         }
     }
@@ -184,10 +195,14 @@ async fn refresh_keeps_the_grants_scopes_and_never_upgrades() {
     assert_eq!(wider["scope"], "read");
     let again = refresh(&server, &client_id, &wider, "draft send").await;
     assert_eq!(again["scope"], "read");
+
+    let (client_id, tokens) = server.login_scoped(Some("draft"), &[DRAFT, ALLOW]).await;
+    let wider = refresh(&server, &client_id, &tokens, "read write").await;
+    assert_eq!(wider["scope"], "read draft");
 }
 
 #[tokio::test]
-async fn both_metadata_documents_advertise_read_and_write() {
+async fn both_metadata_documents_advertise_read_draft_and_write() {
     let server = start(vec![account(42, "Alice")]).await;
     for path in [
         "/.well-known/oauth-protected-resource/mcp",
@@ -195,7 +210,11 @@ async fn both_metadata_documents_advertise_read_and_write() {
     ] {
         let (status, body) = json(server.get(path, None).await).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["scopes_supported"], json!(["read", "write"]), "{path}");
+        assert_eq!(
+            body["scopes_supported"],
+            json!(["read", "draft", "write"]),
+            "{path}"
+        );
     }
 }
 
@@ -250,14 +269,21 @@ async fn mcp_tells_each_grant_its_own_scopes() {
         read_prompts
     );
 
-    // Every write tool refused to the reader, naming `write`.
+    // Every write tool refused to the reader, naming the Scope it needs.
     for name in WRITE_TOOLS {
         let refused = reader
             .call_tool(rmcp::model::CallToolRequestParams::new(name))
             .await
             .expect_err(name);
+        let scope = if name == "save_draft" {
+            "draft"
+        } else {
+            "write"
+        };
         assert!(
-            refused.to_string().contains("needs the `write` Scope"),
+            refused
+                .to_string()
+                .contains(&format!("needs the `{scope}` Scope")),
             "{name}: {refused}"
         );
     }
@@ -265,15 +291,88 @@ async fn mcp_tells_each_grant_its_own_scopes() {
     writer.cancel().await.unwrap();
 }
 
-/// A Grant stored before ADR-0010 with `draft` and `send` and a sealed Send
-/// allow-list: it keeps reading, lists no write tool, every write call and
-/// its `instructions` say to connect again, and a refresh says `read`.
+/// A draft Grant sees the read tools and `save_draft`, nothing else; it
+/// writes a Draft, and a send is refused as drafts-only and sends nothing.
+#[tokio::test]
+async fn a_draft_grant_writes_drafts_and_never_sends() {
+    let server = start(vec![account(42, "Alice")]).await;
+    let (_, reader) = server.login_scoped(None, &[ALLOW]).await;
+    let (_, drafter) = server.login_scoped(Some("write"), &[DRAFT, ALLOW]).await;
+    assert_eq!(drafter["scope"], "read draft");
+    let reader = server.mcp(reader["access_token"].as_str().unwrap()).await;
+    let drafter = server.mcp(drafter["access_token"].as_str().unwrap()).await;
+
+    let said = instructions(&drafter);
+    assert!(said.contains("Drafts-only access"), "{said}");
+    let mut names = tool_names(&drafter).await;
+    assert!(names.contains(&"save_draft".to_string()));
+    names.retain(|name| name != "save_draft");
+    assert_eq!(
+        names,
+        tool_names(&reader).await,
+        "save_draft is the only addition"
+    );
+
+    let saved_messages = tg_mcp::tg::fake::fake_issued_id(tg_mcp::tg::chats::ChatId::User(42));
+    let args = json!({ "chat_id": saved_messages, "text": "hi" });
+    let done = drafter
+        .call_tool(
+            rmcp::model::CallToolRequestParams::new("save_draft")
+                .with_arguments(args.as_object().unwrap().clone()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(done.structured_content.unwrap()["status"], "saved");
+    for name in ["send_message", "react", "mark_read"] {
+        let refused = drafter
+            .call_tool(
+                rmcp::model::CallToolRequestParams::new(name)
+                    .with_arguments(args.as_object().unwrap().clone()),
+            )
+            .await
+            .expect_err(name);
+        assert!(
+            refused
+                .to_string()
+                .contains("This connection is drafts-only"),
+            "{name}: {refused}"
+        );
+    }
+    assert!(server.connector.sent().of(42).is_empty());
+    reader.cancel().await.unwrap();
+    drafter.cancel().await.unwrap();
+}
+
+/// A Grant stored with `draft` before 0.5.0 (`read draft send` in the
+/// database) writes Drafts again without reconnecting, and never sends.
+#[tokio::test]
+async fn a_draft_grant_from_before_0_5_0_writes_drafts_again() {
+    let server = start(vec![account(42, "Alice")]).await;
+    let (client_id, tokens) = server.login_scoped(None, &[ALLOW]).await;
+    sqlx::query("UPDATE grants SET scopes = 'read draft send', send_allow_list = ?")
+        .bind(vec![9u8; 536])
+        .execute(&server.pool)
+        .await
+        .unwrap();
+    let old = server.mcp(tokens["access_token"].as_str().unwrap()).await;
+    let names = tool_names(&old).await;
+    assert!(names.contains(&"save_draft".to_string()), "{names:?}");
+    assert!(!names.contains(&"send_message".to_string()), "{names:?}");
+    assert!(instructions(&old).contains("Drafts-only access"));
+    old.cancel().await.unwrap();
+    let refreshed = refresh(&server, &client_id, &tokens, "read write").await;
+    assert_eq!(refreshed["scope"], "read draft");
+}
+
+/// A Grant stored before ADR-0010 with `send` (and no `draft`) and a sealed
+/// Send allow-list: it keeps reading, lists no write tool, every write call
+/// and its `instructions` say to connect again, and a refresh says `read`.
 #[tokio::test]
 async fn a_grant_from_before_write_reads_only_and_is_told_to_connect_again() {
     let server = start(vec![account(42, "Alice")]).await;
     let (client_id, tokens) = server.login_scoped(None, &[ALLOW]).await;
     // As 0.4.0 stored a `send` Grant: its Scopes and a sealed list.
-    sqlx::query("UPDATE grants SET scopes = 'read draft send', send_allow_list = ?")
+    sqlx::query("UPDATE grants SET scopes = 'read send', send_allow_list = ?")
         .bind(vec![9u8; 536])
         .execute(&server.pool)
         .await
@@ -294,7 +393,7 @@ async fn a_grant_from_before_write_reads_only_and_is_told_to_connect_again() {
         assert!(
             refused
                 .to_string()
-                .contains("made before tg-mcp had it (it was granted `draft`, `send` or `organize`), so it is read-only now: the user connects again"),
+                .contains("made before tg-mcp had it (it was granted `send` or `organize`), so it is read-only now: the user connects again"),
             "{name}: {refused}"
         );
     }
