@@ -5,7 +5,10 @@
 //!   and sends it at once (ADR-0008) to any Chat it can name, never the same
 //!   text to the same Chat twice within a minute of a send
 //!   ([`crate::recent_sends`]);
-//! - `react` and `mark_read` (#47).
+//! - `react` and `mark_read` (#47), which also clears unread mentions and
+//!   reactions (#209);
+//! - `edit_message` and `pin_message` (#209): a change to a message already
+//!   there, never a new one.
 //!
 //! No rule of ours says which Chats: Telegram's own refusals (privacy
 //! settings, membership, slow mode, `PEER_FLOOD`) are reported as they come.
@@ -13,7 +16,7 @@
 //! Whether a human approves each call is the MCP client's business: the
 //! annotations ask clients to, and nothing here relies on it. Each spends the
 //! Account's Writes budget; only a sent message counts against the Chat's
-//! Send cap. Logs carry ids only.
+//! Send cap. Logs carry ids only, never a message's text.
 
 use rmcp::{
     ErrorData,
@@ -33,6 +36,7 @@ use crate::{
         Telegram, TgError,
         chats::{CHAT_REF_MAX_LEN, CHAT_REF_PATTERN, ChatRef, rfc3339},
         compose::{self, MAX_INPUT_CHARS},
+        edit::{EditMessage, PinMessage},
         mark_read::MarkRead,
         markdown::TextFormat,
         reactions::{self, MAX_EMOJI_CHARS, NewReaction},
@@ -154,6 +158,10 @@ pub struct MarkReadParams {
     /// `topics`; General is 1). Omit for the whole chat.
     #[schemars(range(min = 1))]
     pub topic: Option<i32>,
+    /// Also clear the chat's (or the Topic's) unread mentions of the user.
+    pub mentions: Option<bool>,
+    /// Also clear the unread reactions to the user's messages there.
+    pub reactions: Option<bool>,
 }
 
 /// mark_read's answer.
@@ -168,6 +176,84 @@ pub struct MarkReadResult {
     /// The last message marked read; absent: everything up to the latest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub up_to: Option<i32>,
+    /// true: the unread mentions there were cleared.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mentions: bool,
+    /// true: the unread reactions there were cleared.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reactions: bool,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EditMessageParams {
+    /// A chat id exactly as list_chats or find_chats gave it.
+    #[schemars(length(max = CHAT_REF_MAX_LEN), regex(pattern = CHAT_REF_PATTERN))]
+    pub chat_id: String,
+    /// The user's own message to edit, an id from get_messages.
+    #[schemars(range(min = 1))]
+    pub message_id: i32,
+    /// The new text, 1 to 4096 characters once formatted.
+    #[schemars(length(min = 1, max = MAX_INPUT_CHARS))]
+    pub text: String,
+    /// `markdown` (default) or `plain`.
+    pub format: Option<TextFormat>,
+}
+
+/// What edit_message did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EditStatus {
+    /// The message reads the new text now, marked edited.
+    Edited,
+    /// It already read so: nothing changed.
+    Unchanged,
+}
+
+/// edit_message's answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct EditResult {
+    pub status: EditStatus,
+    /// The chat, as given.
+    #[schemars(length(max = CHAT_REF_MAX_LEN))]
+    pub chat_id: String,
+    pub message_id: i32,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PinMessageParams {
+    /// A chat id exactly as list_chats or find_chats gave it.
+    #[schemars(length(max = CHAT_REF_MAX_LEN), regex(pattern = CHAT_REF_PATTERN))]
+    pub chat_id: String,
+    /// The message to pin or unpin, an id from get_messages.
+    #[schemars(range(min = 1))]
+    pub message_id: i32,
+    /// true: unpin it instead. Default false.
+    pub unpin: Option<bool>,
+    /// true: notify the chat's members of the pin. Default false: silent.
+    pub notify: Option<bool>,
+}
+
+/// What pin_message did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PinStatus {
+    /// The message is pinned.
+    Pinned,
+    /// The message is not pinned.
+    Unpinned,
+}
+
+/// pin_message's answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct PinResult {
+    pub status: PinStatus,
+    /// The chat, as given.
+    #[schemars(length(max = CHAT_REF_MAX_LEN))]
+    pub chat_id: String,
+    pub message_id: i32,
+    /// `pinned`: whether the chat's members were notified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notified: Option<bool>,
 }
 
 /// The sending tools of the `write` Scope.
@@ -177,7 +263,7 @@ impl TgMcp {
         title = "Send message",
         description = "Send a message as the user: `text` into one chat (`chat_id` as list_chats \
 or find_chats gave it, passed verbatim), where everyone in it reads it as written by the user. \
-It is sent at once, and can't be edited or deleted afterwards. Telegram may refuse a chat (the \
+It is sent at once, and can't be deleted afterwards (edit_message changes its text). Telegram may refuse a chat (the \
 person's privacy settings, not a member, slow mode): an error says why. A recipient who charges \
 Stars per message, or takes messages only from Premium users, is refused: this server never pays, \
 nothing is sent; offer save_draft instead. `format` is `markdown` (default): \
@@ -331,10 +417,15 @@ get_messages gave it). The unread counter clears on all the account's devices, a
 private chat the other person sees their messages as read. In a forum (get_chat_info lists its \
 `topics`) `topic` marks only that Topic read (General is 1), up to its latest message or \
 `up_to`; without `topic` the whole chat. `topic` on a chat that is no forum, or a Topic it \
-doesn't have, is an error. Marking read again changes nothing. Counts \
-against the account's writes budget. Returns the `chat_id`, and the `topic` and `up_to` it \
-marked read (no `up_to`: up to the latest message). An error that says to retry in N s means \
-nothing was marked: never retry it on your own; tell the user.",
+doesn't have, is an error. `mentions: true` also clears the chat's (or the Topic's) unread \
+mentions of the user, and `reactions: true` the unread reactions to the user's messages there \
+(list_chats `unread_mentions` / `unread_reactions` drop to 0; get_messages `unread` reads them \
+first). Marking read again changes nothing. Counts against the account's writes budget, at \
+least once more for each of `mentions` and `reactions`. Returns the `chat_id`, the `topic` and \
+`up_to` it marked read (no `up_to`: up to the latest message), and `mentions` / `reactions: \
+true` when it cleared them. An error that says to retry in N s means nothing more was marked \
+(with `mentions` or `reactions` the chat itself may already be read): never retry it on your \
+own; tell the user.",
         annotations(
             title = "Mark as read",
             read_only_hint = false,
@@ -364,6 +455,8 @@ nothing was marked: never retry it on your own; tell the user.",
                 chat,
                 up_to: params.up_to,
                 topic: params.topic,
+                mentions: params.mentions.unwrap_or(false),
+                reactions: params.reactions.unwrap_or(false),
             })
             .await
             .map_err(tool_error)?;
@@ -372,12 +465,147 @@ nothing was marked: never retry it on your own; tell the user.",
             chat = %marked.chat,
             topic = marked.topic,
             up_to = marked.up_to,
+            mentions = marked.mentions,
+            reactions = marked.reactions,
             "chat marked read"
         );
         Ok(Json(MarkReadResult {
             chat_id: chat.to_string(),
             topic: marked.topic,
             up_to: marked.up_to,
+            mentions: marked.mentions,
+            reactions: marked.reactions,
+        }))
+    }
+
+    #[tool(
+        title = "Edit message",
+        description = "Edit the text of one of the user's own messages: message `message_id` (as \
+get_messages gave it, `outgoing: true`) of one chat (`chat_id` as list_chats or find_chats gave \
+it, passed verbatim) reads `text` from now on, and everyone in the chat sees it marked edited. \
+Text messages only: a message with media keeps its caption and media, and is an error. Same \
+`format` and limit as send_message: `markdown` (default) or `plain`, 1 to 4096 characters once \
+formatted, never split. Telegram decides what may be edited: another person's message, a \
+message older than Telegram's edit window (about two days) or a chat the user can't edit in \
+is an error that says what happened, and nothing is changed. The same text again changes \
+nothing and is no error (`status: \"unchanged\"`). Not a new message: counts against the \
+account's writes budget, not the chat's limit of messages. Returns `status` (`edited` or \
+`unchanged`), the `chat_id` and `message_id`. An error that says to retry in N s means nothing \
+was changed: never retry it on your own; tell the user.",
+        annotations(
+            title = "Edit message",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
+    )]
+    async fn edit_message(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(params): Parameters<EditMessageParams>,
+    ) -> Result<Json<EditResult>, ErrorData> {
+        let invalid = |msg: String| ErrorData::invalid_params(msg, None);
+        let chat: ChatRef = params
+            .chat_id
+            .parse()
+            .map_err(|e: TgError| invalid(e.to_string()))?;
+        if params.message_id < 1 {
+            return Err(invalid("message_id must be a positive id".into()));
+        }
+        let text = compose::prepare_message(&params.text, params.format.unwrap_or_default())
+            .map_err(tool_error)?;
+        let caller = caller(&parts)?;
+        let edited = telegram(&parts)?
+            .edit_message(EditMessage {
+                chat,
+                message_id: params.message_id,
+                text,
+            })
+            .await
+            .map_err(tool_error)?;
+        // Ids only: never the text.
+        tracing::info!(
+            grant_id = %caller.grant_id,
+            chat = %edited.chat,
+            message_id = edited.message_id,
+            changed = edited.changed,
+            "message edited"
+        );
+        Ok(Json(EditResult {
+            status: if edited.changed {
+                EditStatus::Edited
+            } else {
+                EditStatus::Unchanged
+            },
+            chat_id: chat.to_string(),
+            message_id: edited.message_id,
+        }))
+    }
+
+    #[tool(
+        title = "Pin message",
+        description = "Pin a message as the user: message `message_id` (as get_messages gave \
+it) of one chat (`chat_id` as list_chats or find_chats gave it, passed verbatim) becomes one of \
+the chat's pinned messages; `unpin: true` unpins it instead. Silent by default: `notify: true` \
+notifies the chat's members, only when the user asked for it. In a private chat it is pinned \
+for both sides. In groups and channels Telegram decides who may pin: without that right, or \
+for a message the chat doesn't have, an error says what happened, and nothing is changed. \
+Pinning what is pinned, or unpinning what isn't, changes nothing and is no error. Counts \
+against the account's writes budget, not the chat's limit of messages. get_messages \
+`pinned_only: true` lists the pinned messages. Returns `status` (`pinned` or `unpinned`), the \
+`chat_id`, `message_id` and, when pinned, whether it `notified`. An error that says to retry in \
+N s means nothing was changed: never retry it on your own; tell the user.",
+        annotations(
+            title = "Pin message",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
+    )]
+    async fn pin_message(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(params): Parameters<PinMessageParams>,
+    ) -> Result<Json<PinResult>, ErrorData> {
+        let invalid = |msg: String| ErrorData::invalid_params(msg, None);
+        let chat: ChatRef = params
+            .chat_id
+            .parse()
+            .map_err(|e: TgError| invalid(e.to_string()))?;
+        if params.message_id < 1 {
+            return Err(invalid("message_id must be a positive id".into()));
+        }
+        let unpin = params.unpin.unwrap_or(false);
+        let notify = params.notify.unwrap_or(false);
+        let caller = caller(&parts)?;
+        let pinned = telegram(&parts)?
+            .pin_message(PinMessage {
+                chat,
+                message_id: params.message_id,
+                unpin,
+                notify,
+            })
+            .await
+            .map_err(tool_error)?;
+        tracing::info!(
+            grant_id = %caller.grant_id,
+            chat = %pinned.chat,
+            message_id = pinned.message_id,
+            pinned = pinned.pinned,
+            notify,
+            "message pin written"
+        );
+        Ok(Json(PinResult {
+            status: if pinned.pinned {
+                PinStatus::Pinned
+            } else {
+                PinStatus::Unpinned
+            },
+            chat_id: chat.to_string(),
+            message_id: pinned.message_id,
+            notified: pinned.pinned.then_some(notify),
         }))
     }
 }

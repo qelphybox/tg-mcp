@@ -23,6 +23,7 @@ use super::{
     compose,
     download::{self, FileError, FilePart, FileRequest, MediaFile, RawMediaMessage},
     drafts::{self, Drafts, DraftsAnswer, NewDraft, RawDraft, SavedDraft},
+    edit::{self, EditMessage, Edited, PinMessage, Pinned},
     find::{
         self, FindRequest, FindSource, FoundAnswer, FoundChats, InvitePreview, RawInvite, Resolved,
     },
@@ -194,6 +195,9 @@ pub struct FakeData {
     /// (`messages.getUnreadReactions`).
     #[serde(default)]
     pub unread_reactions: std::collections::HashMap<ChatId, Vec<i32>>,
+    /// Chats where the Account may not pin (`CHAT_ADMIN_REQUIRED`).
+    #[serde(default)]
+    pub no_pin_rights: Vec<ChatId>,
     /// Who read and who reacted to messages (#164), by Chat.
     #[serde(default)]
     pub audiences: std::collections::HashMap<ChatId, Vec<FakeAudience>>,
@@ -384,6 +388,8 @@ pub struct FakeSentMessage {
     pub reply_to: Option<i32>,
     pub text: FormattedText,
     pub random_id: i64,
+    /// Its text was edited (`messages.editMessage`).
+    pub edited: bool,
 }
 
 /// Telegram's sent messages as the fake models them, shared by every Grant
@@ -573,8 +579,79 @@ impl FakeSent {
             reply_to,
             text,
             random_id,
+            edited: false,
         });
         Ok(id)
+    }
+
+    /// Replaces the text of the Account's message `id` of `chat`: `None`
+    /// when it sent no such message at run time, else whether the text
+    /// changed (the same text is Telegram's `MESSAGE_NOT_MODIFIED`).
+    fn edit(&self, account: i64, chat: ChatId, id: i32, text: FormattedText) -> Option<bool> {
+        let mut state = self.state();
+        let message = state
+            .sent
+            .get_mut(&account)?
+            .iter_mut()
+            .find(|m| m.chat == chat && m.id == id)?;
+        if message.text == text {
+            return Some(false);
+        }
+        message.text = text;
+        message.edited = true;
+        Some(true)
+    }
+}
+
+/// One Account's pinned messages by Chat ([`peer_key`]) and message, with
+/// whether the pin notified.
+type AccountPins = std::collections::BTreeMap<(i64, i32), bool>;
+
+/// The pinned messages as the fake models them (`messages.updatePinnedMessage`),
+/// shared by every Grant like Telegram is.
+#[derive(Debug, Default)]
+pub struct FakePins {
+    /// Each Account's pinned messages.
+    state: Mutex<std::collections::HashMap<i64, AccountPins>>,
+    /// How many `messages.updatePinnedMessage` reached Telegram, per Account.
+    calls: Mutex<std::collections::HashMap<i64, usize>>,
+}
+
+impl FakePins {
+    /// Whether message `message_id` of `chat` is pinned, and if so whether
+    /// its pin notified.
+    pub fn on(&self, account: i64, chat: ChatId, message_id: i32) -> Option<bool> {
+        self.state
+            .lock()
+            .unwrap()
+            .get(&account)?
+            .get(&(peer_key(chat), message_id))
+            .copied()
+    }
+
+    /// How many pins and unpins of the Account reached Telegram.
+    pub fn calls(&self, account: i64) -> usize {
+        self.calls
+            .lock()
+            .unwrap()
+            .get(&account)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn set(&self, account: i64, chat: ChatId, message_id: i32, pin: Option<bool>) {
+        *self.calls.lock().unwrap().entry(account).or_default() += 1;
+        let mut state = self.state.lock().unwrap();
+        let mine = state.entry(account).or_default();
+        let key = (peer_key(chat), message_id);
+        match pin {
+            Some(notify) => {
+                mine.insert(key, notify);
+            }
+            None => {
+                mine.remove(&key);
+            }
+        }
     }
 }
 
@@ -1039,6 +1116,7 @@ impl FakeData {
             allowed_reactions: Default::default(),
             unread_mentions: Default::default(),
             unread_reactions: Default::default(),
+            no_pin_rights: Vec::new(),
             audiences: Default::default(),
             invites: Vec::new(),
             resolve_flood_wait: None,
@@ -1079,6 +1157,12 @@ impl FakeData {
     /// The Account's messages `ids` of `chat` have reactions it hasn't seen.
     pub fn with_unread_reactions(mut self, chat: ChatId, ids: &[i32]) -> Self {
         self.unread_reactions.insert(chat, ids.to_vec());
+        self
+    }
+
+    /// The Account may not pin in `chat`.
+    pub fn with_no_pin_rights(mut self, chat: ChatId) -> Self {
+        self.no_pin_rights.push(chat);
         self
     }
 
@@ -1515,6 +1599,7 @@ pub struct FakeTelegram {
     sent: Arc<FakeSent>,
     reactions: Arc<FakeReactions>,
     reads: Arc<FakeReads>,
+    pins: Arc<FakePins>,
 }
 
 /// Telegram's transcription service as the fake models it
@@ -2032,6 +2117,7 @@ impl FakeTelegram {
             sent: Arc::default(),
             reactions: Arc::default(),
             reads: Arc::default(),
+            pins: Arc::default(),
         }
     }
 
@@ -2053,6 +2139,11 @@ impl FakeTelegram {
     /// Where what this Account marked read is kept.
     pub fn reads(&self) -> &Arc<FakeReads> {
         &self.reads
+    }
+
+    /// Where this Account's pins are kept.
+    pub fn pins(&self) -> &Arc<FakePins> {
+        &self.pins
     }
 
     /// The transcription service this Account's transcriptions go to.
@@ -2131,13 +2222,46 @@ impl FakeTelegram {
         }
     }
 
-    /// `chat`'s unseen mentions or reactions.
-    fn unread_ids(&self, chat: ChatId, kind: Unread) -> &[i32] {
+    /// `chat`'s unseen mentions or reactions: the seeded ones, but those a
+    /// `mark_read` with `mentions` / `reactions` cleared (of the whole Chat,
+    /// or of the Topic the message is in).
+    fn unread_ids(&self, chat: ChatId, kind: Unread) -> Vec<i32> {
         let all = match kind {
             Unread::Mentions => &self.data.unread_mentions,
             Unread::Reactions => &self.data.unread_reactions,
         };
-        all.get(&chat).map_or(&[], Vec::as_slice)
+        let cleared: Vec<Option<i32>> = self
+            .reads
+            .of(self.data.account.id)
+            .into_iter()
+            .filter(|r| {
+                r.chat == chat
+                    && match kind {
+                        Unread::Mentions => r.mentions,
+                        Unread::Reactions => r.reactions,
+                    }
+            })
+            .map(|r| r.topic)
+            .collect();
+        let topic = |id: i32| {
+            self.data
+                .messages
+                .get(&chat)
+                .into_iter()
+                .flatten()
+                .find(|m| m.id == id)
+                .map(|m| topic_of(m.topic))
+        };
+        all.get(&chat)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|id| {
+                !cleared
+                    .iter()
+                    .any(|t| t.is_none_or(|t| topic(*id) == Some(t)))
+            })
+            .collect()
     }
 
     /// A page of `history`, `id`'s messages (all of them, or a thread), as
@@ -3141,9 +3265,90 @@ impl Telegram for FakeTelegram {
             chat,
             topic: read.topic,
             up_to,
+            mentions: read.mentions,
+            reactions: read.reactions,
         };
         self.reads.mark(self.data.account.id, marked);
         Ok(marked)
+    }
+
+    /// Like the Live client: the message read first (only the Account's own
+    /// text message is edited), then one `messages.editMessage`. The fake
+    /// edits only what the Account sent at run time; its seeded history is
+    /// older than Telegram's edit window, so an own seeded message is
+    /// `MESSAGE_EDIT_TIME_EXPIRED`.
+    async fn edit_message(&self, edit: EditMessage) -> Result<Edited, TgError> {
+        let chat = self.own_chat(edit.chat)?;
+        let account = self.data.account.id;
+        let sent_here = self
+            .sent
+            .of(account)
+            .into_iter()
+            .any(|m| m.chat == chat && m.id == edit.message_id);
+        if !sent_here {
+            let request = MessageRequest {
+                id: edit.message_id,
+            };
+            let found = get_message(&self.data.messages, chat, &request)
+                .into_iter()
+                .find(|found| found.chat == chat)
+                .ok_or_else(|| edit::no_such_message(chat, edit.message_id))?;
+            edit::editable(chat, &found.message)?;
+            self.writes_flood()?;
+            return Err(edit::edit_time_expired(chat, edit.message_id));
+        }
+        self.writes_flood()?;
+        let changed = self
+            .sent
+            .edit(account, chat, edit.message_id, edit.text)
+            .unwrap_or(false);
+        Ok(Edited {
+            chat,
+            message_id: edit.message_id,
+            changed,
+        })
+    }
+
+    /// Like the Live client: one `messages.updatePinnedMessage`, refused
+    /// where the Account may not pin or for a message the Chat doesn't
+    /// have (seeded, or sent at run time).
+    async fn pin_message(&self, pin: PinMessage) -> Result<Pinned, TgError> {
+        self.check_hash(pin.chat)?;
+        let account = self.data.account.id;
+        // A Chat the Account may not pin in may be one it isn't in.
+        if self.data.no_pin_rights.contains(&pin.chat.chat()) {
+            self.writes_flood()?;
+            return Err(edit::no_right_to_pin(
+                pin.chat.chat(),
+                "CHAT_ADMIN_REQUIRED",
+                pin.unpin,
+            ));
+        }
+        let chat = self.own_chat(pin.chat)?;
+        self.writes_flood()?;
+        let request = MessageRequest { id: pin.message_id };
+        let exists = get_message(&self.data.messages, chat, &request)
+            .iter()
+            .any(|found| found.chat == chat)
+            || self
+                .sent
+                .of(account)
+                .iter()
+                .any(|m| m.chat == chat && m.id == pin.message_id);
+        if !exists {
+            return Err(edit::no_such_message(chat, pin.message_id));
+        }
+        self.pins.set(
+            account,
+            chat,
+            pin.message_id,
+            (!pin.unpin).then_some(pin.notify),
+        );
+        Ok(Pinned {
+            chat,
+            message_id: pin.message_id,
+            pinned: !pin.unpin,
+        })
     }
 }
 
@@ -4081,6 +4286,8 @@ struct FakeTelegramSide {
     reactions: Arc<FakeReactions>,
     /// What every Account marked read.
     reads: Arc<FakeReads>,
+    /// Every Account's pinned messages.
+    pins: Arc<FakePins>,
     /// Each Grant's [`FolderCache`], kept like `known`.
     folder_caches: Mutex<std::collections::HashMap<String, Arc<FolderCache>>>,
     /// The folder requests answered, for every Grant, in order.
@@ -4152,6 +4359,11 @@ impl FakeConnector {
     /// What every Account marked read, for all of its Grants.
     pub fn reads(&self) -> Arc<FakeReads> {
         self.telegram.reads.clone()
+    }
+
+    /// Every Account's pinned messages, kept by Telegram for all of its Grants.
+    pub fn pins(&self) -> Arc<FakePins> {
+        self.telegram.pins.clone()
     }
 
     /// The folder requests Telegram answered since the last call, in order.
@@ -4310,6 +4522,7 @@ impl Connector for FakeConnector {
             sent: self.telegram.sent.clone(),
             reactions: self.telegram.reactions.clone(),
             reads: self.telegram.reads.clone(),
+            pins: self.telegram.pins.clone(),
         }))
     }
 

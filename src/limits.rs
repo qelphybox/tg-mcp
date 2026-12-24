@@ -55,7 +55,9 @@ pub enum MethodClass {
     Transcribe,
     /// Requests that change the Account (ADR-0005): `messages.saveDraft`,
     /// `messages.sendMessage`, `messages.sendReaction`, `messages.readHistory`,
-    /// `channels.readHistory`, `messages.readDiscussion` (a forum Topic read).
+    /// `channels.readHistory`, `messages.readDiscussion` (a forum Topic read),
+    /// `messages.readMentions`, `messages.readReactions`,
+    /// `messages.editMessage`, `messages.updatePinnedMessage`.
     /// They also spend the Writes budget and never wait inside a call; a new
     /// write method belongs here.
     Writes,
@@ -86,7 +88,11 @@ impl MethodClass {
             | "messages.sendReaction"
             | "messages.readHistory"
             | "channels.readHistory"
-            | "messages.readDiscussion" => Self::Writes,
+            | "messages.readDiscussion"
+            | "messages.readMentions"
+            | "messages.readReactions"
+            | "messages.editMessage"
+            | "messages.updatePinnedMessage" => Self::Writes,
             _ if method.starts_with("upload.") => Self::Files,
             _ => Self::Default,
         }
@@ -1149,6 +1155,10 @@ mod tests {
             "messages.readHistory",
             "channels.readHistory",
             "messages.readDiscussion",
+            "messages.readMentions",
+            "messages.readReactions",
+            "messages.editMessage",
+            "messages.updatePinnedMessage",
         ] {
             assert_eq!(MethodClass::of(write), MethodClass::Writes, "{write}");
             assert_eq!(is_send(write), write == "messages.sendMessage", "{write}");

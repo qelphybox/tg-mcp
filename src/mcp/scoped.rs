@@ -195,7 +195,13 @@ mod tests {
         Scopes::from_stored("read send organize")
     }
 
-    const WRITE_TOOLS: [&str; 3] = ["send_message", "react", "mark_read"];
+    const WRITE_TOOLS: [&str; 5] = [
+        "send_message",
+        "react",
+        "mark_read",
+        "edit_message",
+        "pin_message",
+    ];
 
     #[test]
     fn every_tool_needs_read_but_save_draft_and_the_write_tools() {
@@ -433,7 +439,7 @@ mod tests {
         assert!(write.iter().any(|t| t.name == "save_draft"));
         assert!(draft.iter().any(|t| t.name == "save_draft"));
         assert!(!draft.iter().any(|t| t.name == "send_message"));
-        assert_eq!(write.len(), read.len() + 4);
+        assert_eq!(write.len(), read.len() + WRITE_TOOLS.len() + 1);
         assert_eq!(draft.len(), read.len() + 1);
         assert_eq!(predated, read);
 

@@ -29,7 +29,7 @@ pub const SCENARIO: Scenario = Scenario {
 const SEND_TOOLS: [&str; 4] = ["send_message", "react", "mark_read", "save_draft"];
 
 /// What a `write` Grant is told it can do (§56 step 1).
-const SEND_INSTRUCTIONS: &str = "you can read chats, messages and media, and, in any of the user's chats, send messages, react to messages, mark chats as read and write Drafts";
+const SEND_INSTRUCTIONS: &str = "you can read chats, messages and media, and, in any of the user's chats, send messages, edit the user's own messages, react to and pin messages, mark chats (and their mentions and reactions) as read and write Drafts";
 
 /// The Markdown of §56 step 2.
 const FORMATTED: &str = "**§56** check: _at once_, see [the spec](https://modelcontextprotocol.io)";
@@ -105,7 +105,7 @@ async fn s56(run: &mut Run, sent: &mut Sent) -> Result<()> {
     let send = description(&listed, "send_message")?;
     ensure!(
         send.starts_with("Send a message as the user: `text` into one chat (")
-            && send.contains("It is sent at once, and can't be edited or deleted afterwards."),
+            && send.contains("It is sent at once, and can't be deleted afterwards (edit_message changes its text)."),
         "send_message's description: {send}"
     );
     let react = description(&listed, "react")?;

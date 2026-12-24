@@ -232,6 +232,21 @@ pub trait Driver: Party {
     /// The Test account's own reaction on message `id` of `chat`, if any.
     async fn my_reaction(&self, chat: &str, id: i64) -> Result<Option<String>>;
 
+    /// Whether message `id` of `chat` is pinned, as Telegram flags it, or
+    /// `None` where the world can't tell.
+    async fn pinned(&self, chat: &str, id: i64) -> Result<Option<bool>> {
+        let _ = (chat, id);
+        Ok(None)
+    }
+
+    /// The id of the newest of `chat`'s latest service messages that say
+    /// message `id` was pinned, or `None` where there is none or the world
+    /// keeps none. (Telegram flags none of them `silent`, notifying or not.)
+    async fn pin_notice(&self, chat: &str, id: i64) -> Result<Option<i32>> {
+        let _ = (chat, id);
+        Ok(None)
+    }
+
     /// How far the Test account has read `chat`, or its forum `topic`.
     async fn read_state(&self, chat: &str, topic: Option<i32>) -> Result<ReadState>;
 
@@ -272,6 +287,12 @@ pub trait Peer: Party {
     /// Whether the Test account's latest messages to the Peer (in A) include
     /// one reading exactly `text`.
     async fn received_from_test_account(&self, test_account: i64, text: &str) -> Result<bool>;
+
+    /// The newest of the Test account's latest messages to the Peer (in A)
+    /// reading exactly `text`: whether the Peer sees it marked edited, or
+    /// `None` when there is none.
+    async fn edited_from_test_account(&self, test_account: i64, text: &str)
+    -> Result<Option<bool>>;
 
     /// Writes plain `text` in `place`; the message's id as the Peer sees it,
     /// or `None` where the world takes no messages at run time.

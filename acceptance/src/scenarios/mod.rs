@@ -5,6 +5,7 @@ use crate::run::Scenario;
 mod audience;
 mod bot_commands;
 mod counts;
+mod edit_pin_read;
 mod login;
 mod login_peer;
 mod one_member;
@@ -56,6 +57,7 @@ pub static ALL: &[Scenario] = &[
     unread::SCENARIO,
     wait::SCENARIO,
     write::SCENARIO,
+    edit_pin_read::SCENARIO,
     // Last: it deletes every connection of the Test account on the server.
     s60::SCENARIO,
     smoke::SCENARIO,

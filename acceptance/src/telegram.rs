@@ -901,6 +901,33 @@ impl Driver for TgClient {
             .and_then(|m| chosen_reaction(m.reactions.as_ref())))
     }
 
+    async fn pinned(&self, chat: &str, id: i64) -> Result<Option<bool>> {
+        let id = i32::try_from(id).context("a message id out of range")?;
+        let found = self.messages(input_peer(chat)?, &[id]).await?;
+        Ok(Some(found.iter().any(|m| m.id == id && m.pinned)))
+    }
+
+    async fn pin_notice(&self, chat: &str, id: i64) -> Result<Option<i32>> {
+        let id = i32::try_from(id).context("a message id out of range")?;
+        Ok(self
+            .history(input_peer(chat)?, 10)
+            .await?
+            .into_iter()
+            .find_map(|m| match m {
+                tl::enums::Message::Service(m)
+                    if matches!(m.action, tl::enums::MessageAction::PinMessage)
+                        && matches!(
+                            &m.reply_to,
+                            Some(tl::enums::MessageReplyHeader::Header(h))
+                                if h.reply_to_msg_id == Some(id)
+                        ) =>
+                {
+                    Some(m.id)
+                }
+                _ => None,
+            }))
+    }
+
     async fn read_state(&self, chat: &str, topic: Option<i32>) -> Result<ReadState> {
         let peer = input_peer(chat)?;
         let Some(topic) = topic else {
@@ -1401,6 +1428,20 @@ impl Peer for TgClient {
         Ok(self.history(peer, 20).await?.iter().any(|m| match m {
             tl::enums::Message::Message(m) => !m.out && m.message == text,
             _ => false,
+        }))
+    }
+
+    async fn edited_from_test_account(
+        &self,
+        test_account: i64,
+        text: &str,
+    ) -> Result<Option<bool>> {
+        let peer = self.test_account_peer(test_account).await?;
+        Ok(self.history(peer, 20).await?.iter().find_map(|m| match m {
+            tl::enums::Message::Message(m) if !m.out && m.message == text => {
+                Some(m.edit_date.is_some())
+            }
+            _ => None,
         }))
     }
 }
