@@ -1319,6 +1319,25 @@ impl Peer for TgClient {
         }))
     }
 
+    async fn newest_pin_notice(&self, test_account: i64) -> Result<Option<PinNotice>> {
+        let peer = self.test_account_peer(test_account).await?;
+        Ok(self
+            .history(peer, 10)
+            .await?
+            .into_iter()
+            .find_map(|m| match m {
+                tl::enums::Message::Service(m)
+                    if !m.out && matches!(m.action, tl::enums::MessageAction::PinMessage) =>
+                {
+                    Some(PinNotice {
+                        id: m.id,
+                        silent: m.silent,
+                    })
+                }
+                _ => None,
+            }))
+    }
+
     async fn edited_from_test_account(
         &self,
         test_account: i64,

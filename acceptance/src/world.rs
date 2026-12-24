@@ -302,6 +302,14 @@ pub trait Peer: Party {
     async fn edited_from_test_account(&self, test_account: i64, text: &str)
     -> Result<Option<bool>>;
 
+    /// The newest service message in A, as the Peer holds it, that says the
+    /// Test account pinned a message, or `None` where there is none or the
+    /// world keeps none.
+    async fn newest_pin_notice(&self, test_account: i64) -> Result<Option<PinNotice>> {
+        let _ = test_account;
+        Ok(None)
+    }
+
     /// Writes plain `text` in `place`; the message's id as the Peer sees it,
     /// or `None` where the world takes no messages at run time.
     async fn post(&self, test_account: i64, place: PeerPlace, text: &str) -> Result<Option<i32>>;
