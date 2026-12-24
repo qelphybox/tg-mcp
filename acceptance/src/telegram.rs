@@ -21,8 +21,8 @@ use crate::{
     blocked,
     config::{self, App},
     world::{
-        Clip, Driver, EntityKind, OutboxRead, Party, Peer, PeerFile, PeerPlace, PinNotice,
-        PublicBot, ReadState, SeenDraft, SeenEntity, SeenMessage, UnreadCounts,
+        Clip, Driver, EntityKind, OutboxRead, Party, Peer, PeerFile, PeerPlace, PublicBot,
+        ReadState, SeenDraft, SeenEntity, SeenMessage, UnreadCounts,
     },
 };
 
@@ -907,7 +907,7 @@ impl Driver for TgClient {
         Ok(Some(found.iter().any(|m| m.id == id && m.pinned)))
     }
 
-    async fn pin_notice(&self, chat: &str, id: i64) -> Result<Option<PinNotice>> {
+    async fn pin_notice(&self, chat: &str, id: i64) -> Result<Option<i32>> {
         let id = i32::try_from(id).context("a message id out of range")?;
         Ok(self
             .history(input_peer(chat)?, 10)
@@ -922,10 +922,7 @@ impl Driver for TgClient {
                                 if h.reply_to_msg_id == Some(id)
                         ) =>
                 {
-                    Some(PinNotice {
-                        id: m.id,
-                        silent: m.silent,
-                    })
+                    Some(m.id)
                 }
                 _ => None,
             }))
@@ -1317,25 +1314,6 @@ impl Peer for TgClient {
             tl::enums::Message::Message(m) => !m.out && m.message == text,
             _ => false,
         }))
-    }
-
-    async fn newest_pin_notice(&self, test_account: i64) -> Result<Option<PinNotice>> {
-        let peer = self.test_account_peer(test_account).await?;
-        Ok(self
-            .history(peer, 10)
-            .await?
-            .into_iter()
-            .find_map(|m| match m {
-                tl::enums::Message::Service(m)
-                    if !m.out && matches!(m.action, tl::enums::MessageAction::PinMessage) =>
-                {
-                    Some(PinNotice {
-                        id: m.id,
-                        silent: m.silent,
-                    })
-                }
-                _ => None,
-            }))
     }
 
     async fn edited_from_test_account(

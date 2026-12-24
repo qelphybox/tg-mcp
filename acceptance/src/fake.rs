@@ -39,8 +39,8 @@ use crate::{
     fixtures,
     invariants::{LogSource, Observed},
     world::{
-        Driver, EntityKind, Party, Peer, PeerFile, PeerPlace, PinNotice, PublicBot, ReadState,
-        SeenDraft, SeenEntity, SeenMessage, Server, World,
+        Driver, EntityKind, Party, Peer, PeerFile, PeerPlace, PublicBot, ReadState, SeenDraft,
+        SeenEntity, SeenMessage, Server, World,
     },
 };
 use tg_mcp::tg::markdown::EntityKind as Markdown;
@@ -794,18 +794,11 @@ impl Driver for FakeParty {
     }
 
     /// The fake keeps no service messages: a pinned message stands for its
-    /// own notice, silent unless the pin notified.
-    async fn pin_notice(&self, chat: &str, id: i64) -> Result<Option<PinNotice>> {
+    /// own notice.
+    async fn pin_notice(&self, chat: &str, id: i64) -> Result<Option<i32>> {
         let chat = parse_chat(chat)?;
         let id = i32::try_from(id)?;
-        Ok(self
-            .connector
-            .pins()
-            .on(self.account, chat, id)
-            .map(|notified| PinNotice {
-                id,
-                silent: !notified,
-            }))
+        Ok(self.connector.pins().on(self.account, chat, id).map(|_| id))
     }
 
     async fn pinned(&self, chat: &str, id: i64) -> Result<Option<bool>> {

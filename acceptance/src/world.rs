@@ -87,15 +87,6 @@ pub struct SeenMessage {
     pub reply_to: Option<i32>,
 }
 
-/// Telegram's service message "pinned «…»" in a chat, read by the Driver.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PinNotice {
-    /// The service message's id.
-    pub id: i32,
-    /// Sent without a notification.
-    pub silent: bool,
-}
-
 /// How far the Test account has read a chat (or a forum Topic).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReadState {
@@ -248,9 +239,10 @@ pub trait Driver: Party {
         Ok(None)
     }
 
-    /// The newest of `chat`'s latest service messages that say message `id`
-    /// was pinned, or `None` where there is none or the world keeps none.
-    async fn pin_notice(&self, chat: &str, id: i64) -> Result<Option<PinNotice>> {
+    /// The id of the newest of `chat`'s latest service messages that say
+    /// message `id` was pinned, or `None` where there is none or the world
+    /// keeps none. (Telegram flags none of them `silent`, notifying or not.)
+    async fn pin_notice(&self, chat: &str, id: i64) -> Result<Option<i32>> {
         let _ = (chat, id);
         Ok(None)
     }
@@ -301,14 +293,6 @@ pub trait Peer: Party {
     /// `None` when there is none.
     async fn edited_from_test_account(&self, test_account: i64, text: &str)
     -> Result<Option<bool>>;
-
-    /// The newest service message in A, as the Peer holds it, that says the
-    /// Test account pinned a message, or `None` where there is none or the
-    /// world keeps none.
-    async fn newest_pin_notice(&self, test_account: i64) -> Result<Option<PinNotice>> {
-        let _ = test_account;
-        Ok(None)
-    }
 
     /// Writes plain `text` in `place`; the message's id as the Peer sees it,
     /// or `None` where the world takes no messages at run time.

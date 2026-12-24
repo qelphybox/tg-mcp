@@ -15,7 +15,7 @@ use super::util::{messages_from, refused, stops_everything};
 use crate::{
     fixtures::{Fixtures, PUBLIC_CHANNEL},
     run::{McpSession, Run, Scenario},
-    world::{PeerPlace, PinNotice, UnreadCounts},
+    world::{PeerPlace, UnreadCounts},
 };
 
 pub const SCENARIO: Scenario = Scenario {
@@ -160,33 +160,43 @@ async fn edit_pin_read(run: &mut Run, undo: &mut Undo) -> Result<()> {
     );
     run.passed("edit_message in A: Telegram holds the new text, the Peer reads it marked edited; the same text again is `unchanged`, no error");
 
-    // 2. Pin it silently and unpin it; then pin it notifying, and unpin it:
-    // what Telegram holds of each pin tells them apart.
-    let quiet = pin_and_unpin(run, &writer, &a, id, false, undo).await?;
-    let loud = pin_and_unpin(run, &writer, &a, id, true, undo).await?;
-    // Where the world keeps the pins' service messages, the silent one is
-    // flagged silent and the notifying one isn't, for one side or the other.
-    let told_apart = [(quiet.driver, loud.driver), (quiet.peer, loud.peer)]
-        .iter()
-        .any(|pair| matches!(pair, (Some(q), Some(l)) if q.silent && !l.silent));
-    let kept = quiet.driver.is_some() || quiet.peer.is_some();
+    // 2. Pin it silently and unpin it, as Telegram flags it. Telegram flags
+    // no pin's service message silent, notifying or not (seen on the Test
+    // account), so whether it notified is a Human check: the message is
+    // pinned silently again and left for it.
+    let notice = pin(run, &writer, &a, id).await?;
+    if let Some(n) = notice {
+        undo.sent.push(i64::from(n));
+    }
+    let unpinned = writer
+        .call(
+            "pin_message",
+            json!({ "chat_id": a, "message_id": id, "unpin": true }),
+        )
+        .await?;
     ensure!(
-        !kept || told_apart,
-        "Telegram doesn't tell the silent pin from the notifying one: the Driver's notices \
-         {:?} / {:?}, the Peer's {:?} / {:?}",
-        quiet.driver,
-        loud.driver,
-        quiet.peer,
-        loud.peer
+        unpinned == json!({ "status": "unpinned", "chat_id": a, "message_id": id }),
+        "pin_message unpin answered {unpinned}"
     );
+    ensure!(
+        run.world.driver.pinned(&a, id).await? != Some(true),
+        "after unpinning, Telegram still flags {id} pinned"
+    );
+    let again = pin(run, &writer, &a, id).await?;
+    // Left for the Human check: the message and its pin.
+    undo.sent.retain(|m| *m != id);
     run.passed(format!(
-        "pin_message in A: pinned and unpinned as Telegram flags it, silently by default and notifying with notify: true{}",
-        if kept {
-            " (the pins' service messages say which was silent)"
+        "pin_message in A: pinned (notified: false) and unpinned as Telegram flags it{}, then pinned silently again for the Human check",
+        if again.is_some() {
+            ", each pin's service message in A"
         } else {
             ""
         }
     ));
+    run.human(
+        "Chat A (the Test account) on the Peer's phone: is the latest \"§edit after\" message pinned, and did both of its pins arrive without a notification (no sound, no banner; only the \"pinned\" line in the chat)?",
+        "yes (then unpin it and delete it and the pinned lines)",
+    );
 
     // 3. The Peer mentions the Test account in G; mark_read mentions clears it.
     run.world.driver.see_unread(&g).await?;
@@ -347,75 +357,32 @@ async fn counts(session: &McpSession, g: &str) -> Result<UnreadCounts> {
     bail!("G is not in list_chats")
 }
 
-/// What Telegram held of one pin: its service message as the Driver and
-/// as the Peer hold it.
-struct PinSeen {
-    driver: Option<PinNotice>,
-    peer: Option<PinNotice>,
-}
-
-/// Pins message `id` of `a` (notifying or not), checks the answer and that
-/// Telegram flags it pinned, reads its service message, and unpins it.
-async fn pin_and_unpin(
-    run: &Run,
-    writer: &McpSession,
-    a: &str,
-    id: i64,
-    notify: bool,
-    undo: &mut Undo,
-) -> Result<PinSeen> {
-    let before = run
-        .world
-        .peer
-        .newest_pin_notice(run.world.test_account)
-        .await?;
+/// Pins message `id` of `a` silently, checks the answer and that Telegram
+/// flags it pinned; its service message as the Driver holds it.
+async fn pin(run: &Run, writer: &McpSession, a: &str, id: i64) -> Result<Option<i32>> {
     let pinned = writer
-        .call(
-            "pin_message",
-            json!({ "chat_id": a, "message_id": id, "notify": notify }),
-        )
+        .call("pin_message", json!({ "chat_id": a, "message_id": id }))
         .await?;
     ensure!(
-        pinned == json!({ "status": "pinned", "chat_id": a, "message_id": id, "notified": notify }),
-        "pin_message notify {notify} answered {pinned}"
+        pinned == json!({ "status": "pinned", "chat_id": a, "message_id": id, "notified": false }),
+        "pin_message answered {pinned}"
     );
     let flag = run.world.driver.pinned(a, id).await?;
     ensure!(
         flag != Some(false),
         "after pin_message, Telegram doesn't flag {id} pinned"
     );
-    let mut driver = None;
-    let mut peer = None;
+    let mut notice = None;
     for _ in 0..10 {
-        driver = run.world.driver.pin_notice(a, id).await?;
-        peer = run
-            .world
-            .peer
-            .newest_pin_notice(run.world.test_account)
-            .await?
-            .filter(|n| before.is_none_or(|b| n.id > b.id));
-        if driver.is_some() && (peer.is_some() || flag.is_none()) {
+        notice = run.world.driver.pin_notice(a, id).await?;
+        if notice.is_some() || flag.is_none() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
-    if let Some(n) = driver {
-        // Deleting it for everyone takes the Peer's copy too.
-        undo.sent.push(i64::from(n.id));
-    }
-    let unpinned = writer
-        .call(
-            "pin_message",
-            json!({ "chat_id": a, "message_id": id, "unpin": true }),
-        )
-        .await?;
     ensure!(
-        unpinned == json!({ "status": "unpinned", "chat_id": a, "message_id": id }),
-        "pin_message unpin answered {unpinned}"
+        flag.is_none() || notice.is_some(),
+        "Telegram holds no service message for the pin of {id} in A"
     );
-    ensure!(
-        run.world.driver.pinned(a, id).await? != Some(true),
-        "after unpinning, Telegram still flags {id} pinned"
-    );
-    Ok(PinSeen { driver, peer })
+    Ok(notice)
 }
