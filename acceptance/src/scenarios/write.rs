@@ -25,7 +25,7 @@ use crate::{
 
 pub const SCENARIO: Scenario = Scenario {
     id: "write",
-    title: "Two Scopes: one write switch, off; a write Grant sends, reacts and marks read in A; a read Grant is refused every write tool",
+    title: "Write: Consent offers Read only / Drafts / Write, Read only selected; a write Grant sends, reacts and marks read in A; a read Grant is refused every write tool",
     run: |run| Box::pin(write_cleaning_up(run)),
 };
 
