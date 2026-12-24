@@ -8,6 +8,7 @@ mod counts;
 mod login;
 mod login_peer;
 mod one_member;
+mod one_message;
 mod public_posts;
 mod public_search;
 mod resolve;
@@ -36,6 +37,7 @@ pub static ALL: &[Scenario] = &[
     audience::SCENARIO,
     bot_commands::SCENARIO,
     one_member::SCENARIO,
+    one_message::SCENARIO,
     counts::SCENARIO,
     s22::SCENARIO,
     s42::SCENARIO,

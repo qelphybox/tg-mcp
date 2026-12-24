@@ -269,6 +269,9 @@ mod tests {
         ChatMessage {
             comments: None,
             post_author: None,
+            text_truncated: false,
+            album_message_ids: None,
+            album_caption: None,
             id,
             date: String::new(),
             sender: None,

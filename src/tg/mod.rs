@@ -152,6 +152,18 @@ pub trait Telegram: Send + Sync + 'static {
         query: messages::HistoryQuery,
     ) -> Result<messages::MessagePage, TgError>;
 
+    /// Message `message_id` of `chat` alone, its text whole
+    /// ([`messages::read_one`]): one `getMessages` call for the ids around
+    /// it, so a message in an album also names the album's other messages
+    /// and, when it has none of its own, the album's caption. Not in this
+    /// Chat is [`TgError::InvalidInput`] ([`messages::no_such_message`]).
+    /// Nothing is marked read.
+    async fn read_message(
+        &self,
+        chat: chats::ChatRef,
+        message_id: i32,
+    ) -> Result<messages::MessagePage, TgError>;
+
     /// The comments of channel `chat`'s post `post`: the replies to its copy
     /// in the channel's discussion group (`messages.getDiscussionMessage`), paged
     /// newest first like a history with `query`'s `limit` and `before_id`
