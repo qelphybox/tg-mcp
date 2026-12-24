@@ -29,7 +29,14 @@ pub const SCENARIO: Scenario = Scenario {
 };
 
 /// Every tool of the `write` Scope.
-const WRITE_TOOLS: [&str; 4] = ["save_draft", "send_message", "react", "mark_read"];
+const WRITE_TOOLS: [&str; 6] = [
+    "save_draft",
+    "send_message",
+    "react",
+    "mark_read",
+    "edit_message",
+    "pin_message",
+];
 
 /// What the run changed in A, undone at the end.
 #[derive(Default)]

@@ -2,7 +2,9 @@
 //! independent of grammers/TL: `messages.readHistory` (users and basic
 //! groups), `channels.readHistory` (supergroups and channels) or, for one
 //! Topic, `messages.readDiscussion`. Telegram then clears the unread counter
-//! on all the Account's devices.
+//! on all the Account's devices. With `mentions` / `reactions` (#209) it
+//! also clears the unread mentions (`messages.readMentions`) and unread
+//! reactions (`messages.readReactions`) there, which list_chats counts.
 
 use super::chats::{ChatId, ChatRef};
 
@@ -13,6 +15,10 @@ pub struct MarkRead {
     pub chat: ChatRef,
     pub up_to: Option<i32>,
     pub topic: Option<i32>,
+    /// Also clear the unread mentions there.
+    pub mentions: bool,
+    /// Also clear the unread reactions there.
+    pub reactions: bool,
 }
 
 /// What was marked read.
@@ -22,4 +28,8 @@ pub struct MarkedRead {
     pub topic: Option<i32>,
     /// The last message marked read; `None`: everything up to the latest.
     pub up_to: Option<i32>,
+    /// The unread mentions were cleared.
+    pub mentions: bool,
+    /// The unread reactions were cleared.
+    pub reactions: bool,
 }

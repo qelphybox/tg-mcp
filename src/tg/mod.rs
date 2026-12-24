@@ -16,6 +16,7 @@ pub mod counts;
 pub mod document;
 pub mod download;
 pub mod drafts;
+pub mod edit;
 pub mod fake;
 pub mod find;
 pub mod folders;
@@ -330,7 +331,26 @@ pub trait Telegram: Send + Sync + 'static {
     /// Writes, not counted against the Chat's Send cap. `topic` on a Chat
     /// that is no forum, or a Topic it doesn't have, is
     /// [`TgError::InvalidInput`].
+    ///
+    /// With `mentions` / `reactions` it also clears the Chat's (or the
+    /// Topic's) unread mentions (`messages.readMentions`) and unread
+    /// reactions (`messages.readReactions`), each a write of its own.
     async fn mark_read(&self, read: mark_read::MarkRead) -> Result<mark_read::MarkedRead, TgError>;
+
+    /// Replace the text of the Account's own message (`messages.editMessage`,
+    /// method class Writes, not counted against the Chat's Send cap): a text
+    /// message only, never a caption or media. The same text again is
+    /// `changed: false`, no error. Another's message, a media message, a
+    /// message past Telegram's edit window or a message the Chat doesn't
+    /// have is [`TgError::InvalidInput`] saying nothing changed.
+    async fn edit_message(&self, edit: edit::EditMessage) -> Result<edit::Edited, TgError>;
+
+    /// Pin or unpin one message (`messages.updatePinnedMessage`, method
+    /// class Writes, not counted against the Chat's Send cap), silently
+    /// unless `notify`; in a private chat for both sides. No right to pin
+    /// there, or a message the Chat doesn't have, is
+    /// [`TgError::InvalidInput`] saying nothing changed.
+    async fn pin_message(&self, pin: edit::PinMessage) -> Result<edit::Pinned, TgError>;
 }
 
 /// Turns a Grant opened with a valid Token into a Live client for its Account.

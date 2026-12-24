@@ -15,7 +15,14 @@ const WRITE: (&str, &str) = ("scope", "write");
 
 type Client = RunningService<RoleClient, ClientConfig>;
 
-const WRITE_TOOLS: [&str; 4] = ["mark_read", "react", "save_draft", "send_message"];
+const WRITE_TOOLS: [&str; 6] = [
+    "edit_message",
+    "mark_read",
+    "pin_message",
+    "react",
+    "save_draft",
+    "send_message",
+];
 
 async fn refresh(
     server: &common::TestServer,

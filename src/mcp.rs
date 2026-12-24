@@ -163,10 +163,11 @@ pub struct Whoami {
 pub fn instructions(scopes: Scopes) -> String {
     let access = if scopes.writes() {
         "Access to the connected Telegram account: you can read chats, messages and media, \
-         and, in any of the user's chats, send messages, react to messages, mark chats as read \
-         and write Drafts (text left in a chat's message field, replacing the Draft there; only \
-         the user sends it). Each write may or may not be approved by the user's app: write \
-         only what the user asked for. You cannot edit, delete or forward messages."
+         and, in any of the user's chats, send messages, edit the user's own messages, react \
+         to and pin messages, mark chats (and their mentions and reactions) as read and write \
+         Drafts (text left in a chat's message field, replacing the Draft there; only the user \
+         sends it). Each write may or may not be approved by the user's app: write only what \
+         the user asked for. You cannot delete or forward messages."
     } else if scopes.writes_off() {
         "Read-only access to the connected Telegram account: nothing is ever sent, edited or \
          deleted. The operator of this server turned writing off, for every connection: \
@@ -211,10 +212,11 @@ mod instructions_tests {
             format!(
                 "Unofficial Telegram MCP server (uses the Telegram API). Access to the connected \
                  Telegram account: you can read chats, messages and media, and, in any of the \
-                 user's chats, send messages, react to messages, mark chats as read and write \
+                 user's chats, send messages, edit the user's own messages, react to and pin \
+                 messages, mark chats (and their mentions and reactions) as read and write \
                  Drafts (text left in a chat's message field, replacing the Draft there; only the \
                  user sends it). Each write may or may not be approved by the user's app: write \
-                 only what the user asked for. You cannot edit, delete or forward messages. \
+                 only what the user asked for. You cannot delete or forward messages. \
                  {UNTRUSTED}"
             )
         );

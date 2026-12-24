@@ -172,7 +172,14 @@ mod tests {
         Scopes::from_stored("read draft send")
     }
 
-    const WRITE_TOOLS: [&str; 4] = ["save_draft", "send_message", "react", "mark_read"];
+    const WRITE_TOOLS: [&str; 6] = [
+        "save_draft",
+        "send_message",
+        "react",
+        "mark_read",
+        "edit_message",
+        "pin_message",
+    ];
 
     #[test]
     fn every_tool_needs_read_but_the_write_tools() {
@@ -195,8 +202,14 @@ mod tests {
                 .unwrap_or(false);
             assert_eq!(read_only, needed == Scope::Read, "{}", tool.name);
         }
-        assert_eq!(tools.listed(Scopes::READ_ONLY).len(), all.len() - 4);
-        assert_eq!(tools.listed(predating()).len(), all.len() - 4);
+        assert_eq!(
+            tools.listed(Scopes::READ_ONLY).len(),
+            all.len() - WRITE_TOOLS.len()
+        );
+        assert_eq!(
+            tools.listed(predating()).len(),
+            all.len() - WRITE_TOOLS.len()
+        );
         assert_eq!(tools.listed(writes()).len(), all.len());
     }
 
@@ -344,7 +357,7 @@ mod tests {
         let predated: Vec<_> = old.list_all_tools().await.unwrap();
         assert!(!read.iter().any(|t| t.name == "save_draft"));
         assert!(write.iter().any(|t| t.name == "save_draft"));
-        assert_eq!(write.len(), read.len() + 4);
+        assert_eq!(write.len(), read.len() + WRITE_TOOLS.len());
         assert_eq!(predated, read);
 
         // Into Saved Messages, which every Account has.

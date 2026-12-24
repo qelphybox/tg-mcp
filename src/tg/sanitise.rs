@@ -28,6 +28,7 @@ use super::{
     document::{self, Document},
     download::{FileError, FilePart, FileRequest, MediaFile},
     drafts::{Draft, DraftChat, Drafts, NewDraft, SavedDraft},
+    edit::{EditMessage, Edited, PinMessage, Pinned},
     find::{FoundChat, FoundChats, InvitePreview},
     folders::ChatFolder,
     mark_read::{MarkRead, MarkedRead},
@@ -873,6 +874,16 @@ impl Telegram for Sanitised {
     /// Ids only.
     async fn mark_read(&self, read: MarkRead) -> Result<MarkedRead, TgError> {
         self.0.mark_read(read).await
+    }
+
+    /// Ids and whether it changed: nothing to sanitise.
+    async fn edit_message(&self, edit: EditMessage) -> Result<Edited, TgError> {
+        self.0.edit_message(edit).await
+    }
+
+    /// Ids only.
+    async fn pin_message(&self, pin: PinMessage) -> Result<Pinned, TgError> {
+        self.0.pin_message(pin).await
     }
 }
 

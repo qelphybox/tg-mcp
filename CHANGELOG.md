@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Edit, pin, and mark mentions and reactions read** (#209, wave 1 of #94). Three writes, all under the `write` Scope, each spending the writes budget and never the Send cap; `FLOOD_WAIT` is honoured, never retried around. `edit_message` replaces the text of one of the account's own messages within Telegram's edit window (`messages.editMessage`; same formatting and 4096-character limit as `send_message`; text messages only, media and captions stay as they are; the same text again is `unchanged`, no error). `pin_message` pins or (`unpin: true`) unpins a message (`messages.updatePinnedMessage`), silent unless `notify: true`, for both sides in a private chat. `mark_read` gains `mentions: true` and `reactions: true` (with `topic` in a forum), clearing the chat's unread mentions and reactions (`messages.readMentions` / `messages.readReactions`) so `list_chats`' `unread_mentions` / `unread_reactions` drop to 0. Telegram's refusals (not the author, edit window expired, a media message, no right to pin, no such message) are invalid-params errors that say what happened and that nothing changed. Acceptance scenario `edit-pin-read`.
+
 ## 0.6.0
 
 ### Added

@@ -32,18 +32,20 @@ use crate::{
         chats::{ChatId, ChatKind, ChatSummary},
         fake::{FIRST_SENT_ID, FakeData, FakeTopic, fake_issued_id},
         mark_read::MarkedRead,
-        messages::RawHistoryMessage,
+        messages::{MediaKind, RawHistoryMessage},
     },
 };
 
 const ME: i64 = 42;
-/// With messages 5 and 6.
+/// With messages 5 and 6 from Alice, and the Account's own 8 (text) and
+/// 9 (a photo) from before the server ran.
 const ALICE: ChatId = ChatId::User(101);
 /// With message 7.
 const BOB: ChatId = ChatId::User(102);
-/// A forum: General (1) with message 5, Releases (10) with messages 10 and 12.
+/// A forum: General (1) with message 5, Releases (10) with messages 10 and 12;
+/// 5 and 10 mention the Account unseen, and 12 has reactions it hasn't seen.
 const FORUM: ChatId = ChatId::Channel(505);
-/// A channel whose admins allow only 👍.
+/// A channel whose admins allow only 👍, where the Account may not pin.
 const STRICT: ChatId = ChatId::Channel(506);
 /// A group with reactions off.
 const QUIET: ChatId = ChatId::Chat(507);
@@ -97,7 +99,22 @@ fn data() -> FakeData {
         chat(STRICT, ChatKind::Channel),
         chat(QUIET, ChatKind::Group),
     ])
-    .with_messages(ALICE, vec![raw(5, None), raw(6, None)])
+    .with_messages(
+        ALICE,
+        vec![
+            raw(5, None),
+            raw(6, None),
+            RawHistoryMessage {
+                out: true,
+                ..raw(8, None)
+            },
+            RawHistoryMessage {
+                out: true,
+                media: Some(MediaKind::Photo.into()),
+                ..raw(9, None)
+            },
+        ],
+    )
     .with_messages(BOB, vec![raw(7, None)])
     .with_messages(
         FORUM,
@@ -111,6 +128,9 @@ fn data() -> FakeData {
     .with_messages(QUIET, vec![raw(4, None)])
     .with_allowed_reactions(STRICT, &["👍"])
     .with_allowed_reactions(QUIET, &[])
+    .with_no_pin_rights(STRICT)
+    .with_unread_mentions(FORUM, &[5, 10])
+    .with_unread_reactions(FORUM, &[12])
 }
 
 type Client = RunningService<RoleClient, ClientConfig>;
@@ -589,17 +609,23 @@ async fn a_chat_is_marked_read_up_to_its_latest_message_or_up_to() {
             MarkedRead {
                 chat: ALICE,
                 topic: None,
-                up_to: None
+                up_to: None,
+                mentions: false,
+                reactions: false,
             },
             MarkedRead {
                 chat: ALICE,
                 topic: None,
-                up_to: Some(5)
+                up_to: Some(5),
+                mentions: false,
+                reactions: false,
             },
             MarkedRead {
                 chat: ALICE,
                 topic: None,
-                up_to: Some(5)
+                up_to: Some(5),
+                mentions: false,
+                reactions: false,
             },
         ]
     );
@@ -696,6 +722,251 @@ async fn both_are_listed_as_bounded_idempotent_writes_others_see() {
     assert_eq!(
         input["properties"]["chat_id"]["maxLength"],
         crate::tg::chats::CHAT_REF_MAX_LEN,
+        "{input}"
+    );
+}
+
+async fn edit(
+    server: &Server,
+    chat: ChatId,
+    message_id: i32,
+    text: &str,
+) -> Result<Value, (i32, String)> {
+    call(
+        server,
+        "edit_message",
+        json!({ "chat_id": fake_issued_id(chat), "message_id": message_id, "text": text }),
+    )
+    .await
+}
+
+async fn pin(
+    server: &Server,
+    chat: ChatId,
+    message_id: i32,
+    extra: Value,
+) -> Result<Value, (i32, String)> {
+    let mut arguments = json!({ "chat_id": fake_issued_id(chat), "message_id": message_id });
+    arguments
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    call(server, "pin_message", arguments).await
+}
+
+/// The refusal says nothing changed.
+fn unchanged(result: Result<Value, (i32, String)>, says: &str) {
+    let msg = invalid_params(result);
+    assert!(msg.contains(says), "{msg}");
+    assert!(msg.contains("nothing was changed"), "{msg}");
+}
+
+#[tokio::test]
+async fn an_own_message_is_edited_formatted_and_the_same_text_is_a_no_op() {
+    let server = sending().await;
+    send_text(&server, ALICE, "first").await.unwrap();
+    let edited = edit(&server, ALICE, FIRST_SENT_ID, "**second**")
+        .await
+        .unwrap();
+    assert_eq!(
+        edited,
+        json!({
+            "status": "edited",
+            "chat_id": fake_issued_id(ALICE),
+            "message_id": FIRST_SENT_ID,
+        })
+    );
+    let held = server.connector.sent().of(ME);
+    assert_eq!(held.len(), 1, "an edit is no new message");
+    assert_eq!(held[0].text.text, "second");
+    assert_eq!(
+        held[0].text.entities.len(),
+        1,
+        "bold, as send_message formats it"
+    );
+    assert!(held[0].edited);
+
+    let again = edit(&server, ALICE, FIRST_SENT_ID, "**second**")
+        .await
+        .unwrap();
+    assert_eq!(again["status"], "unchanged", "{again}");
+
+    // The same limit as send_message, checked before Telegram.
+    let msg = invalid_params(edit(&server, ALICE, FIRST_SENT_ID, &"x".repeat(4097)).await);
+    assert!(msg.contains("Telegram takes at most 4096"), "{msg}");
+    assert_eq!(server.connector.sent().of(ME)[0].text.text, "second");
+}
+
+#[tokio::test]
+async fn an_edit_telegram_refuses_says_what_happened_and_that_nothing_changed() {
+    let server = sending().await;
+    unchanged(
+        edit(&server, ALICE, 5, "mine now").await,
+        "was not sent by this account",
+    );
+    unchanged(edit(&server, ALICE, 8, "too late").await, "too old to edit");
+    unchanged(edit(&server, ALICE, 9, "a caption").await, "carries media");
+    unchanged(
+        edit(&server, ALICE, 99, "nowhere").await,
+        "message 99 is not a message of user:101",
+    );
+    assert!(server.connector.sent().of(ME).is_empty());
+}
+
+#[tokio::test]
+async fn a_pin_is_silent_unless_asked_and_unpins_again() {
+    let server = sending().await;
+    let pinned = pin(&server, ALICE, 5, json!({})).await.unwrap();
+    assert_eq!(
+        pinned,
+        json!({
+            "status": "pinned",
+            "chat_id": fake_issued_id(ALICE),
+            "message_id": 5,
+            "notified": false,
+        })
+    );
+    assert_eq!(server.connector.pins().on(ME, ALICE, 5), Some(false));
+    let loud = pin(&server, ALICE, 6, json!({ "notify": true }))
+        .await
+        .unwrap();
+    assert_eq!(loud["notified"], true, "{loud}");
+    assert_eq!(server.connector.pins().on(ME, ALICE, 6), Some(true));
+
+    let unpinned = pin(&server, ALICE, 5, json!({ "unpin": true }))
+        .await
+        .unwrap();
+    assert_eq!(
+        unpinned,
+        json!({ "status": "unpinned", "chat_id": fake_issued_id(ALICE), "message_id": 5 })
+    );
+    assert_eq!(server.connector.pins().on(ME, ALICE, 5), None);
+    // Again: no error.
+    pin(&server, ALICE, 5, json!({ "unpin": true }))
+        .await
+        .unwrap();
+
+    // A message sent at run time is pinned like any other.
+    send_text(&server, ALICE, "pin me").await.unwrap();
+    pin(&server, ALICE, FIRST_SENT_ID, json!({})).await.unwrap();
+    assert_eq!(server.connector.pins().calls(ME), 5);
+}
+
+#[tokio::test]
+async fn a_pin_telegram_refuses_says_what_happened_and_that_nothing_changed() {
+    let server = sending().await;
+    unchanged(
+        pin(&server, STRICT, 3, json!({})).await,
+        "no right to pin messages in channel:506",
+    );
+    unchanged(
+        pin(&server, ALICE, 99, json!({})).await,
+        "message 99 is not a message of user:101",
+    );
+    assert_eq!(server.connector.pins().calls(ME), 0);
+}
+
+/// FORUM's counts in list_chats.
+async fn forum_counts(server: &Server) -> (Value, Value) {
+    let page = call(server, "list_chats", json!({ "limit": 100 }))
+        .await
+        .unwrap();
+    let forum = page["chats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == json!(fake_issued_id(FORUM)))
+        .cloned()
+        .unwrap();
+    (
+        forum.get("unread_mentions").cloned().unwrap_or(json!(0)),
+        forum.get("unread_reactions").cloned().unwrap_or(json!(0)),
+    )
+}
+
+#[tokio::test]
+async fn mark_read_clears_mentions_and_reactions_in_the_topic_or_the_chat() {
+    let server = sending().await;
+    assert_eq!(forum_counts(&server).await, (json!(2), json!(1)));
+
+    // Only the Releases Topic's mention (10); General's (5) stays.
+    let topic = mark_read(&server, FORUM, json!({ "topic": 10, "mentions": true }))
+        .await
+        .unwrap();
+    assert_eq!(
+        topic,
+        json!({
+            "chat_id": fake_issued_id(FORUM),
+            "topic": 10,
+            "up_to": 12,
+            "mentions": true,
+        })
+    );
+    assert_eq!(forum_counts(&server).await, (json!(1), json!(1)));
+
+    let all = mark_read(
+        &server,
+        FORUM,
+        json!({ "mentions": true, "reactions": true }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        all,
+        json!({ "chat_id": fake_issued_id(FORUM), "mentions": true, "reactions": true })
+    );
+    assert_eq!(forum_counts(&server).await, (json!(0), json!(0)));
+    let unread = call(
+        &server,
+        "get_messages",
+        json!({ "chat_id": fake_issued_id(FORUM), "unread": "mentions" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(unread["messages"], json!([]), "{unread}");
+}
+
+#[tokio::test]
+async fn edit_and_pin_need_write_and_are_bounded_undoable_writes() {
+    for scopes in [Scopes::READ_ONLY, Scopes::from_stored("read draft send")] {
+        let server = server(scopes).await;
+        let tools = server.client.list_all_tools().await.unwrap();
+        assert!(
+            !tools
+                .iter()
+                .any(|t| t.name == "edit_message" || t.name == "pin_message")
+        );
+        let msg = invalid_params(edit(&server, ALICE, 8, "x").await);
+        assert!(
+            msg.contains("edit_message needs the `write` Scope"),
+            "{msg}"
+        );
+        let msg = invalid_params(pin(&server, ALICE, 5, json!({})).await);
+        assert!(msg.contains("pin_message needs the `write` Scope"), "{msg}");
+        assert_eq!(server.connector.pins().calls(ME), 0);
+    }
+
+    let server = sending().await;
+    let tools = server.client.list_all_tools().await.unwrap();
+    for name in ["edit_message", "pin_message"] {
+        let tool = tools.iter().find(|t| t.name == name).expect(name);
+        let hints = tool.annotations.as_ref().unwrap();
+        assert_eq!(hints.read_only_hint, Some(false), "{name}");
+        assert_eq!(hints.destructive_hint, Some(false), "{name}");
+        assert_eq!(hints.open_world_hint, Some(true), "{name}");
+        assert!(tool.output_schema.is_some(), "{name}");
+        let input = serde_json::to_value(&*tool.input_schema).unwrap();
+        assert_eq!(
+            input["properties"]["chat_id"]["maxLength"],
+            crate::tg::chats::CHAT_REF_MAX_LEN,
+            "{input}"
+        );
+    }
+    let edit = tools.iter().find(|t| t.name == "edit_message").unwrap();
+    let input = serde_json::to_value(&*edit.input_schema).unwrap();
+    assert_eq!(
+        input["properties"]["text"]["maxLength"],
+        crate::tg::compose::MAX_INPUT_CHARS,
         "{input}"
     );
 }

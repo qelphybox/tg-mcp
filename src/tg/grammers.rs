@@ -25,6 +25,7 @@ use super::{
     counts::{self, Counted, MessageCounts, RawCounter},
     download::{self, FileError, FilePart, FileRequest, MediaFile, RawMediaMessage},
     drafts::{self, Drafts, DraftsAnswer, NewDraft, RawDraft, SavedDraft},
+    edit::{self, EditMessage, Edited, PinMessage, Pinned},
     find::{
         self, FindRequest, FindSource, FoundAnswer, FoundChats, InvitePreview, QUERY_TOO_SHORT,
         RawInvite, Resolved,
@@ -1397,8 +1398,140 @@ impl Telegram for LiveClient {
             chat: id,
             up_to,
             topic,
+            mentions,
+            reactions,
         } = read;
         let peer = self.resolve(id).await?;
+        let chat = id.chat();
+        let marked = self.read_history(id, &peer, up_to, topic).await?;
+        if mentions {
+            self.read_unread(&peer, chat, topic, Unread::Mentions)
+                .await?;
+        }
+        if reactions {
+            self.read_unread(&peer, chat, topic, Unread::Reactions)
+                .await?;
+        }
+        Ok(MarkedRead {
+            mentions,
+            reactions,
+            ..marked
+        })
+    }
+
+    async fn edit_message(&self, edit: EditMessage) -> Result<Edited, TgError> {
+        let EditMessage {
+            chat: id,
+            message_id,
+            text,
+        } = edit;
+        let peer = self.resolve(id).await?;
+        let chat = id.chat();
+        // Read first (method class Default): what isn't the Account's own text
+        // message is refused before it spends a write.
+        let found = self
+            .get_message(&peer, chat, MessageRequest { id: message_id })
+            .await?
+            .messages
+            .into_iter()
+            .find(|found| found.chat == chat && found.message.id == message_id)
+            .ok_or_else(|| edit::no_such_message(chat, message_id))?;
+        edit::editable(chat, &found.message)?;
+        // Telegram's "nothing changed": the message already read so.
+        let unchanged = std::sync::atomic::AtomicBool::new(false);
+        let answer = self
+            .call_refusing(
+                &tl::functions::messages::EditMessage {
+                    no_webpage: false,
+                    invert_media: false,
+                    peer,
+                    id: message_id,
+                    message: Some(text.text),
+                    media: None,
+                    reply_markup: None,
+                    // Always sent: an empty list clears the old formatting.
+                    entities: Some(text.entities.into_iter().map(message_entity).collect()),
+                    schedule_date: None,
+                    schedule_repeat_period: None,
+                    quick_reply_shortcut_id: None,
+                    rich_message: None,
+                },
+                Some(chat),
+                |err| match edit_refusal(err, chat, message_id)? {
+                    EditRefusal::Unchanged => {
+                        unchanged.store(true, std::sync::atomic::Ordering::SeqCst);
+                        Some(TgError::Upstream("message unchanged".into()))
+                    }
+                    EditRefusal::Refused(err) => Some(err),
+                },
+            )
+            .await;
+        let changed = match answer {
+            Ok(_) => true,
+            Err(_) if unchanged.load(std::sync::atomic::Ordering::SeqCst) => false,
+            Err(err) => return Err(err),
+        };
+        Ok(Edited {
+            chat,
+            message_id,
+            changed,
+        })
+    }
+
+    async fn pin_message(&self, pin: PinMessage) -> Result<Pinned, TgError> {
+        let PinMessage {
+            chat: id,
+            message_id,
+            unpin,
+            notify,
+        } = pin;
+        let peer = self.resolve(id).await?;
+        let chat = id.chat();
+        // Telegram's "nothing changed": the message already was so.
+        let unchanged = std::sync::atomic::AtomicBool::new(false);
+        let answer = self
+            .call_refusing(
+                &tl::functions::messages::UpdatePinnedMessage {
+                    silent: !notify,
+                    unpin,
+                    // In a private chat: for both sides, as Telegram's apps do.
+                    pm_oneside: false,
+                    peer,
+                    id: message_id,
+                },
+                Some(chat),
+                |err| {
+                    if err.is("CHAT_NOT_MODIFIED") || err.is("MESSAGE_NOT_MODIFIED") {
+                        unchanged.store(true, std::sync::atomic::Ordering::SeqCst);
+                        return Some(TgError::Upstream("pin unchanged".into()));
+                    }
+                    pin_refusal(err, chat, message_id, unpin)
+                },
+            )
+            .await;
+        match answer {
+            Ok(_) => {}
+            Err(_) if unchanged.load(std::sync::atomic::Ordering::SeqCst) => {}
+            Err(err) => return Err(err),
+        }
+        Ok(Pinned {
+            chat,
+            message_id,
+            pinned: !unpin,
+        })
+    }
+}
+
+impl LiveClient {
+    /// `mark_read`'s reading of the history: the whole Chat, or one Topic.
+    async fn read_history(
+        &self,
+        id: ChatRef,
+        peer: &tl::enums::InputPeer,
+        up_to: Option<i32>,
+        topic: Option<i32>,
+    ) -> Result<MarkedRead, TgError> {
+        let peer = peer.clone();
         let chat = id.chat();
         if let Some(topic) = topic {
             self.require_forum(id).await?;
@@ -1425,6 +1558,8 @@ impl Telegram for LiveClient {
                 chat,
                 topic: Some(topic),
                 up_to: Some(up_to),
+                mentions: false,
+                reactions: false,
             });
         }
         // 0: up to the latest message.
@@ -1453,7 +1588,124 @@ impl Telegram for LiveClient {
             chat,
             topic: None,
             up_to,
+            mentions: false,
+            reactions: false,
         })
+    }
+
+    /// Clears `chat`'s (or its Topic's) unread mentions or reactions
+    /// (`messages.readMentions` / `messages.readReactions`). Telegram answers
+    /// with an `offset` while some are left; it is asked again, a few times
+    /// at most, each a write.
+    async fn read_unread(
+        &self,
+        peer: &tl::enums::InputPeer,
+        chat: ChatId,
+        topic: Option<i32>,
+        kind: Unread,
+    ) -> Result<(), TgError> {
+        const MAX_CALLS: usize = 5;
+        for _ in 0..MAX_CALLS {
+            let refusal = |err: &InvocationError| topic_refusal(topic, err);
+            let tl::enums::messages::AffectedHistory::History(affected) = match kind {
+                Unread::Mentions => {
+                    self.call_refusing(
+                        &tl::functions::messages::ReadMentions {
+                            peer: peer.clone(),
+                            top_msg_id: topic,
+                        },
+                        Some(chat),
+                        refusal,
+                    )
+                    .await?
+                }
+                Unread::Reactions => {
+                    self.call_refusing(
+                        &tl::functions::messages::ReadReactions {
+                            peer: peer.clone(),
+                            top_msg_id: topic,
+                            saved_peer_id: None,
+                        },
+                        Some(chat),
+                        refusal,
+                    )
+                    .await?
+                }
+            };
+            if affected.offset <= 0 {
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What Telegram's refusal of a `messages.editMessage` means.
+#[derive(Debug)]
+enum EditRefusal {
+    /// `MESSAGE_NOT_MODIFIED`: the message already read so. Not an error.
+    Unchanged,
+    /// The caller's to know, saying nothing changed.
+    Refused(TgError),
+}
+
+/// Telegram's refusals of a `messages.editMessage` of message `message_id`
+/// of `chat`. Only error codes are quoted, never Telegram's text.
+fn edit_refusal(err: &InvocationError, chat: ChatId, message_id: i32) -> Option<EditRefusal> {
+    let InvocationError::Rpc(rpc) = err else {
+        return None;
+    };
+    let code = rpc.name.as_str();
+    let refused = |err: TgError| Some(EditRefusal::Refused(err));
+    match code {
+        "MESSAGE_NOT_MODIFIED" => Some(EditRefusal::Unchanged),
+        "MESSAGE_AUTHOR_REQUIRED" => refused(edit::not_the_author(chat, message_id)),
+        "MESSAGE_EDIT_TIME_EXPIRED" => refused(edit::edit_time_expired(chat, message_id)),
+        "MESSAGE_ID_INVALID" | "MSG_ID_INVALID" => refused(edit::no_such_message(chat, message_id)),
+        "MESSAGE_EMPTY" => refused(TgError::InvalidInput(
+            "a message needs text (MESSAGE_EMPTY): nothing was changed".into(),
+        )),
+        "MESSAGE_TOO_LONG" => refused(TgError::InvalidInput(format!(
+            "Telegram refused the new text as too long (MESSAGE_TOO_LONG): it counts some \
+             characters double; shorten it below {} characters. Nothing was changed",
+            compose::MAX_TEXT_CHARS
+        ))),
+        "ENTITY_BOUNDS_INVALID" | "ENTITY_TEXTURL_INVALID" | "ENTITIES_TOO_LONG" => {
+            refused(TgError::InvalidInput(format!(
+                "Telegram refused the formatting ({code}): fix the Markdown, or pass format \
+                 \"plain\". Nothing was changed"
+            )))
+        }
+        "CHAT_WRITE_FORBIDDEN"
+        | "CHAT_ADMIN_REQUIRED"
+        | "CHAT_RESTRICTED"
+        | "USER_BANNED_IN_CHANNEL"
+        | "TOPIC_CLOSED" => refused(edit::cant_edit(chat, code)),
+        _ => None,
+    }
+}
+
+/// Telegram's refusals of a `messages.updatePinnedMessage` of message
+/// `message_id` of `chat`. Only error codes are quoted.
+fn pin_refusal(
+    err: &InvocationError,
+    chat: ChatId,
+    message_id: i32,
+    unpin: bool,
+) -> Option<TgError> {
+    let InvocationError::Rpc(rpc) = err else {
+        return None;
+    };
+    let code = rpc.name.as_str();
+    match code {
+        "MESSAGE_ID_INVALID" | "MSG_ID_INVALID" => Some(edit::no_such_message(chat, message_id)),
+        "CHAT_ADMIN_REQUIRED"
+        | "PIN_RESTRICTED"
+        | "CHAT_WRITE_FORBIDDEN"
+        | "CHAT_RESTRICTED"
+        | "USER_BANNED_IN_CHANNEL"
+        | "RIGHT_FORBIDDEN" => Some(edit::no_right_to_pin(chat, code, unpin)),
+        _ => None,
     }
 }
 
@@ -5292,8 +5544,12 @@ mod tests {
             method_class::<messages::ReadHistory>(),
             method_class::<channels::ReadHistory>(),
             method_class::<messages::ReadDiscussion>(),
+            method_class::<messages::ReadMentions>(),
+            method_class::<messages::ReadReactions>(),
+            method_class::<messages::EditMessage>(),
+            method_class::<messages::UpdatePinnedMessage>(),
         ];
-        assert_eq!(writes, [MethodClass::Writes; 6]);
+        assert_eq!(writes, [MethodClass::Writes; 10]);
     }
 
     #[test]
@@ -8625,7 +8881,9 @@ mod react_tests {
             live.mark_read(MarkRead {
                 chat: at(USER),
                 up_to: None,
-                topic: None
+                topic: None,
+                mentions: false,
+                reactions: false,
             })
             .await,
             Err(TgError::WritesLimited {
@@ -8643,6 +8901,8 @@ mod react_tests {
             chat: at(chat),
             up_to,
             topic: None,
+            mentions: false,
+            reactions: false,
         };
         assert!(live.mark_read(read(USER, None)).await.is_err());
         assert!(live.mark_read(read(USER, Some(40))).await.is_err());
@@ -8683,6 +8943,8 @@ mod react_tests {
             chat: at(FORUM),
             up_to,
             topic: Some(10),
+            mentions: false,
+            reactions: false,
         };
         assert!(live.mark_read(read(Some(12))).await.is_err());
         // Up to the latest: the Topic's top message, asked for first.
@@ -8720,11 +8982,268 @@ mod react_tests {
             live.mark_read(MarkRead {
                 chat: at(USER),
                 up_to: None,
-                topic: Some(1)
+                topic: Some(1),
+                mentions: false,
+                reactions: false,
             })
             .await,
             Err(TgError::InvalidInput(msg)) if msg.contains("is not a forum")
         ));
         assert_eq!(sent(&live).len(), before);
+    }
+}
+
+/// Editing, pinning, and clearing unread mentions and reactions (#209): what
+/// each sends, that each is one write never retried, and Telegram's
+/// refusals as what happened and that nothing changed.
+#[cfg(test)]
+mod edit_tests {
+    use grammers_client::tl::Serializable;
+
+    use super::*;
+    use crate::{
+        limits::WriteLimit,
+        sessions::{TokenTtl, Vault},
+    };
+
+    const USER: ChatId = ChatId::User(7);
+    const FORUM: ChatId = ChatId::Channel(5);
+
+    async fn cold_client() -> (LiveClient, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open_path(&dir.path().join("vault.db"), TokenTtl::default())
+            .await
+            .unwrap();
+        let issued = vault.create_grant("client", 42, b"").await.unwrap();
+        let grant = vault.open(issued.access.expose()).await.unwrap();
+        (offline_live(grant, Arc::new(SessionStore::new())), dir)
+    }
+
+    fn sent(live: &LiveClient) -> Vec<Vec<u8>> {
+        live.sent.lock().unwrap().clone()
+    }
+
+    fn at(chat: ChatId) -> ChatRef {
+        ChatRef::new(chat, Some(99))
+    }
+
+    fn user_peer() -> tl::enums::InputPeer {
+        tl::enums::InputPeer::User(tl::types::InputPeerUser {
+            user_id: 7,
+            access_hash: 99,
+        })
+    }
+
+    fn forum_peer() -> tl::enums::InputPeer {
+        tl::enums::InputPeer::Channel(tl::types::InputPeerChannel {
+            channel_id: 5,
+            access_hash: 99,
+        })
+    }
+
+    fn pin(message_id: i32, unpin: bool, notify: bool) -> PinMessage {
+        PinMessage {
+            chat: at(USER),
+            message_id,
+            unpin,
+            notify,
+        }
+    }
+
+    fn refused<T: std::fmt::Debug>(result: Result<T, TgError>, says: &str) {
+        match result {
+            Err(TgError::InvalidInput(msg)) => {
+                assert!(msg.contains(says), "{msg}");
+                assert!(msg.contains("nothing was changed"), "{msg}");
+            }
+            other => panic!("expected {says}, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pin_is_silent_unless_asked_and_for_both_sides() {
+        let (live, _dir) = cold_client().await;
+        let _ = live.pin_message(pin(5, false, false)).await;
+        let _ = live.pin_message(pin(5, false, true)).await;
+        let _ = live.pin_message(pin(5, true, false)).await;
+        let update = |silent, unpin| {
+            tl::functions::messages::UpdatePinnedMessage {
+                silent,
+                unpin,
+                pm_oneside: false,
+                peer: user_peer(),
+                id: 5,
+            }
+            .to_bytes()
+        };
+        assert_eq!(
+            sent(&live),
+            [
+                update(true, false),
+                update(false, false),
+                update(true, true)
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pin_already_so_is_no_error_and_refusals_say_nothing_changed() {
+        let (live, _dir) = cold_client().await;
+        type Pin = tl::functions::messages::UpdatePinnedMessage;
+        live.answers.lock().unwrap().extend([
+            rpc::<Pin>(400, "CHAT_NOT_MODIFIED"),
+            rpc::<Pin>(400, "CHAT_ADMIN_REQUIRED"),
+            rpc::<Pin>(400, "PIN_RESTRICTED"),
+            rpc::<Pin>(400, "MESSAGE_ID_INVALID"),
+            rpc::<Pin>(420, "FLOOD_WAIT_30"),
+        ]);
+        assert_eq!(
+            live.pin_message(pin(5, false, false)).await.unwrap(),
+            Pinned {
+                chat: USER,
+                message_id: 5,
+                pinned: true
+            }
+        );
+        refused(
+            live.pin_message(pin(5, false, false)).await,
+            "no right to pin messages in user:7: Telegram refused it (CHAT_ADMIN_REQUIRED)",
+        );
+        refused(
+            live.pin_message(pin(5, true, false)).await,
+            "no right to unpin messages in user:7: Telegram refused it (PIN_RESTRICTED)",
+        );
+        refused(
+            live.pin_message(pin(6, false, false)).await,
+            "message 6 is not a message of user:7",
+        );
+        assert!(matches!(
+            live.pin_message(pin(5, false, false)).await,
+            Err(TgError::FloodWait {
+                seconds: 30,
+                class: MethodClass::Writes
+            })
+        ));
+        assert_eq!(sent(&live).len(), 5, "each asked once, never retried");
+    }
+
+    #[test]
+    fn an_edit_to_the_same_text_is_no_error_and_refusals_say_nothing_changed() {
+        type Edit = tl::functions::messages::EditMessage;
+        let refusal = |code: &str| edit_refusal(&rpc::<Edit>(400, code), USER, 5);
+        assert!(matches!(
+            refusal("MESSAGE_NOT_MODIFIED"),
+            Some(EditRefusal::Unchanged)
+        ));
+        for (code, says) in [
+            ("MESSAGE_AUTHOR_REQUIRED", "was not sent by this account"),
+            ("MESSAGE_EDIT_TIME_EXPIRED", "too old to edit"),
+            ("MESSAGE_ID_INVALID", "message 5 is not a message of user:7"),
+            ("MESSAGE_TOO_LONG", "too long (MESSAGE_TOO_LONG)"),
+            (
+                "ENTITY_BOUNDS_INVALID",
+                "formatting (ENTITY_BOUNDS_INVALID)",
+            ),
+            ("CHAT_WRITE_FORBIDDEN", "can't edit messages in user:7"),
+        ] {
+            match refusal(code) {
+                Some(EditRefusal::Refused(TgError::InvalidInput(msg))) => {
+                    assert!(msg.contains(says), "{code}: {msg}");
+                    assert!(msg.to_lowercase().contains("nothing was changed"), "{msg}");
+                }
+                other => panic!("{code}: {other:?}"),
+            }
+        }
+        // A flood is the limiter's, never a refusal.
+        assert!(edit_refusal(&rpc::<Edit>(420, "FLOOD_WAIT_9"), USER, 5).is_none());
+    }
+
+    #[tokio::test]
+    async fn an_edit_reads_the_message_first_and_writes_nothing_when_that_fails() {
+        let (live, _dir) = cold_client().await;
+        let edit = EditMessage {
+            chat: at(USER),
+            message_id: 5,
+            text: crate::tg::markdown::FormattedText::new(
+                "new",
+                crate::tg::markdown::TextFormat::Plain,
+            ),
+        };
+        assert!(live.edit_message(edit).await.is_err());
+        assert_eq!(
+            sent(&live),
+            [tl::functions::messages::GetMessages {
+                id: vec![tl::enums::InputMessage::Id(tl::types::InputMessageId {
+                    id: 5
+                })]
+            }
+            .to_bytes()]
+        );
+    }
+
+    #[tokio::test]
+    async fn mentions_and_reactions_are_read_with_their_own_calls_in_the_topic() {
+        let (live, _dir) = cold_client().await;
+        let _ = live
+            .read_unread(&user_peer(), USER, None, Unread::Mentions)
+            .await;
+        let _ = live
+            .read_unread(&forum_peer(), FORUM, Some(10), Unread::Reactions)
+            .await;
+        assert_eq!(
+            sent(&live),
+            [
+                tl::functions::messages::ReadMentions {
+                    peer: user_peer(),
+                    top_msg_id: None
+                }
+                .to_bytes(),
+                tl::functions::messages::ReadReactions {
+                    peer: forum_peer(),
+                    top_msg_id: Some(10),
+                    saved_peer_id: None
+                }
+                .to_bytes(),
+            ]
+        );
+        type Read = tl::functions::messages::ReadMentions;
+        live.answers
+            .lock()
+            .unwrap()
+            .push_back(rpc::<Read>(400, "TOPIC_ID_INVALID"));
+        assert!(matches!(
+            live.read_unread(&forum_peer(), FORUM, Some(99), Unread::Mentions)
+                .await,
+            Err(TgError::InvalidInput(msg)) if msg.contains("topic 99 is not a Topic")
+        ));
+    }
+
+    #[tokio::test]
+    async fn edits_and_pins_spend_the_writes_budget_but_not_the_chats_send_cap() {
+        let (live, _dir) = cold_client().await;
+        // More than the Send cap of 5 a minute, all to one chat.
+        for n in 0..20 {
+            assert!(matches!(
+                live.pin_message(pin(n + 1, false, false)).await,
+                Err(TgError::Upstream(_))
+            ));
+        }
+        assert_eq!(sent(&live).len(), 20);
+        assert!(matches!(
+            live.pin_message(pin(21, false, false)).await,
+            Err(TgError::WritesLimited {
+                limit: WriteLimit::Account,
+                ..
+            })
+        ));
+        assert!(matches!(
+            live.read_unread(&user_peer(), USER, None, Unread::Mentions)
+                .await,
+            Err(TgError::WritesLimited {
+                limit: WriteLimit::Account,
+                ..
+            })
+        ));
+        assert_eq!(sent(&live).len(), 20, "refused at home");
     }
 }

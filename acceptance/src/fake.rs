@@ -305,6 +305,8 @@ pub fn test_account_with_fixtures() -> FakeData {
             },
         ])
         .with_recommendations(FAKE_PUBLIC, vec![FAKE_SIMILAR])
+        // Like Telegram's own channel: the Test account may not pin there.
+        .with_no_pin_rights(FAKE_PUBLIC)
         .with_messages(
             FAKE_PUBLIC,
             (1..=3)
@@ -791,6 +793,14 @@ impl Driver for FakeParty {
         Ok(self.connector.reactions().on(self.account, chat, id))
     }
 
+    async fn pinned(&self, chat: &str, id: i64) -> Result<Option<bool>> {
+        let chat = parse_chat(chat)?;
+        let id = i32::try_from(id)?;
+        Ok(Some(
+            self.connector.pins().on(self.account, chat, id).is_some(),
+        ))
+    }
+
     /// The last `mark_read` of the chat (or Topic); "up to the latest" reads
     /// as `i32::MAX`, the fake having no newest message to name. The fake
     /// keeps no unread badge.
@@ -862,6 +872,23 @@ impl Peer for FakeParty {
             .of(test_account)
             .iter()
             .any(|m| m.chat == peer && m.text.text == text))
+    }
+
+    /// What the Test account sent at run time, edited or not.
+    async fn edited_from_test_account(
+        &self,
+        test_account: i64,
+        text: &str,
+    ) -> Result<Option<bool>> {
+        let peer = ChatId::User(self.account);
+        Ok(self
+            .connector
+            .sent()
+            .of(test_account)
+            .iter()
+            .rev()
+            .find(|m| m.chat == peer && m.text.text == text)
+            .map(|m| m.edited))
     }
 
     async fn post(
