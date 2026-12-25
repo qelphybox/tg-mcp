@@ -91,7 +91,14 @@ async fn scopes(run: &mut Run, restart: &dyn Restart) -> Result<()> {
     let newest = latest(&reader, &a, 1).await?;
 
     refuse(run, &reader, &a, "save_draft", "needs the `draft` Scope, which this connection was not granted (it has: read). The user connects again and chooses Drafts or Write").await?;
-    run.passed("`read`: the read tools only; save_draft refused, naming `draft`");
+    let told = instructions(&reader)?;
+    ensure!(
+        told.contains("connect again and tick Bots") && !told.contains("@BotFather"),
+        "a `read` Grant is told: {told}"
+    );
+    run.passed(
+        "`read`: the read tools only; save_draft refused, naming `draft`; told how to get bots",
+    );
 
     let drafter = run.login(&["draft"]).await?;
     check_grant(&drafter, "read draft", &drafting).await?;
@@ -108,7 +115,24 @@ async fn scopes(run: &mut Run, restart: &dyn Restart) -> Result<()> {
     let bots = run.login(&["bots"]).await?;
     check_grant(&bots, "read bots", &botting).await?;
     refuse(run, &bots, &a, "save_draft", "needs the `draft` Scope, which this connection was not granted (it has: read bots). The user connects again and chooses Drafts or Write").await?;
-    run.passed("`read bots`: the read tools and the bot tools; save_draft refused, naming `draft`");
+    let told = instructions(&bots)?;
+    let mut at = 0;
+    for step in [
+        "list_bots",
+        "@BotFather",
+        "turn on Serverless",
+        "CLI Access",
+        "connect_bot",
+        "never in this chat",
+        "run_bot",
+        "deploy_bot",
+    ] {
+        let found = told[at..]
+            .find(step)
+            .with_context(|| format!("a `read bots` Grant isn't told {step:?} in order: {told}"))?;
+        at += found + step.len();
+    }
+    run.passed("`read bots`: the read tools and the bot tools; save_draft refused, naming `draft`; told the bot steps in order, @BotFather before any code");
 
     let both = run.login(&["draft", "bots"]).await?;
     check_grant(&both, "read draft bots", &drafting_botting).await?;
@@ -174,6 +198,11 @@ async fn scopes(run: &mut Run, restart: &dyn Restart) -> Result<()> {
         sorted(limited_bots.tools().await?) == read_tools,
         "under drafts, the `bots` Grant lists {:?}",
         limited_bots.tools().await?
+    );
+    let told = instructions(&limited_bots)?;
+    ensure!(
+        !told.contains("Bots") && !told.contains("bots"),
+        "under drafts, the `bots` Grant is told: {told}"
     );
     let limited_drafter = run.reopen(Who::TestAccount, &drafter).await?;
     ensure!(
@@ -314,4 +343,12 @@ async fn consent(run: &mut Run, tick: &[&str]) -> Result<(Vec<String>, McpSessio
     let grant = flow.token(&code).await?;
     let session = run.open_session(Who::TestAccount, grant).await?;
     Ok((boxes.into_iter().map(|(v, _)| v).collect(), session))
+}
+
+/// The `instructions` of the server's `initialize` answer.
+fn instructions(session: &McpSession) -> Result<String> {
+    Ok(session.initialize_result()?["instructions"]
+        .as_str()
+        .context("the server gives no instructions")?
+        .to_string())
 }

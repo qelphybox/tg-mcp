@@ -16,6 +16,15 @@
 
 - **Bots on Serverless, beta: `read_bot`, `run_bot`, `deploy_bot`, `migrate_bot`** (#220, part of #213). Under the `bots` Scope, for the bots you connect: `deploy_bot` takes plain JS and HTML files (no build; `handlers/`, `endpoints/`, `tasks/`, `lib/`, `schema.js`, `static/`; at most 50 files, 256 KiB each, 1 MiB a call) and cron schedules for `tasks/` modules (by name, 5 fields, UTC, at most 20), merges them into what is deployed (`delete` and `remove_schedules` take away), sends only what changed with the revision it read, uploads static files only when they changed, and points the webhook at the handlers; nothing different is `unchanged`, with no call. It returns the revision, the changes, pending database changes and the bot's `t.me` link. A bot changed since it was read is never overwritten ("read_bot again"). `read_bot` lists what is deployed, schedules with their next run, and reads a module's text; `run_bot` runs one module without deploying (value or error and logs, at most 32 KiB); `migrate_bot` applies `schema.js`'s database changes. Deploying, running and migrating spend the writes budget; Telegram's `retry_after` is reported, never retried around; a revoked token answers with a fresh replace link; an answer the server doesn't know is an error, never "done". Code, logs and run values are never logged. Acceptance scenario `bot-deploy`, run daily with `bot-token`.
 
+- **The agent is told the steps for a new bot** (#213). With `bots`, the server's `instructions` give the order of the steps:
+  1. check `list_bots`;
+  2. guide the user through @BotFather (create or pick the bot, turn on Serverless or request access and wait, copy the token from CLI Access), before any code;
+  3. send the `connect_bot` link, where the user pastes the token on our page, never in the chat;
+  4. write the code, try it with `run_bot` and deploy it with `deploy_bot`;
+  5. send the bot's link.
+
+  Without `bots`, the `instructions` say that the user connects again and ticks Bots. If the operator turned bots off (`TG_MCP_WRITES=drafts|off`), they say nothing about bots.
+
 ### Self-hosting
 
 - **`TG_MCP_WRITES=drafts` and `off` also turn bots off** (#218), with no separate switch. Under `drafts`, Consent offers Read and Drafts, a `bots` asked for or ticked is dropped, and connections with Bots or Write work without bots while it is set (a bot tool is refused saying the operator turned bots off); under `off`, Read only, as before.
