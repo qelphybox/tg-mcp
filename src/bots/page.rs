@@ -66,7 +66,7 @@ async fn show(State(auth): State<Arc<AuthState>>, Path(link): Path<String>) -> R
     };
     let bot = match live(&auth, &view.grant_id, view.replacing).await {
         Ok(bot) => bot,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     form(StatusCode::OK, &link, &view, bot.as_ref(), None)
 }
@@ -95,7 +95,7 @@ async fn paste(
     };
     let old = match live(&auth, &lease.grant_id, lease.replacing).await {
         Ok(bot) => bot,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let retry = |status, message: String| form(status, &link, &view, old.as_ref(), Some(message));
 
@@ -194,16 +194,16 @@ async fn live(
     auth: &AuthState,
     grant_id: &crate::sessions::GrantId,
     replacing: Option<i64>,
-) -> Result<Option<StoredBot>, Response> {
+) -> Result<Option<StoredBot>, Box<Response>> {
     match auth.vault.grant_exists(grant_id).await {
         Ok(true) => {}
         Ok(false) => {
             auth.bots.links.revoke_grant(grant_id);
-            return Err(bare(StatusCode::NOT_FOUND));
+            return Err(Box::new(bare(StatusCode::NOT_FOUND)));
         }
         Err(err) => {
             tracing::error!(error = %err, "checking a connect link's grant failed");
-            return Err(bare(StatusCode::SERVICE_UNAVAILABLE));
+            return Err(Box::new(bare(StatusCode::SERVICE_UNAVAILABLE)));
         }
     }
     let Some(bot_id) = replacing else {
@@ -211,7 +211,7 @@ async fn live(
     };
     auth.vault.bot(grant_id, bot_id).await.map_err(|err| {
         tracing::error!(error = %err, "reading a bot failed");
-        bare(StatusCode::SERVICE_UNAVAILABLE)
+        Box::new(bare(StatusCode::SERVICE_UNAVAILABLE))
     })
 }
 
