@@ -214,6 +214,9 @@ mod tests {
         "pin_message",
     ];
 
+    /// The tools of `bots` (#219).
+    const BOT_TOOLS: [&str; 3] = ["connect_bot", "list_bots", "forget_bot"];
+
     #[test]
     fn every_tool_needs_read_but_save_draft_and_the_write_tools() {
         let tools = TgMcp::scoped_tools();
@@ -225,22 +228,37 @@ mod tests {
                 Scope::Draft
             } else if WRITE_TOOLS.contains(&tool.name.as_ref()) {
                 Scope::Write
+            } else if BOT_TOOLS.contains(&tool.name.as_ref()) {
+                Scope::Bots
             } else {
                 Scope::Read
             };
             assert_eq!(tools.required[tool.name.as_ref()], needed, "{}", tool.name);
-            // `draft` and `write` are exactly the tools that aren't read-only.
+            // `draft` and `write` are exactly the tools that aren't read-only;
+            // of `bots`, list_bots only reads.
             let read_only = tool
                 .annotations
                 .as_ref()
                 .and_then(|a| a.read_only_hint)
                 .unwrap_or(false);
-            assert_eq!(read_only, needed == Scope::Read, "{}", tool.name);
+            assert_eq!(
+                read_only,
+                needed == Scope::Read || tool.name == "list_bots",
+                "{}",
+                tool.name
+            );
         }
-        let writing = WRITE_TOOLS.len() + 1;
+        let writing = WRITE_TOOLS.len() + 1 + BOT_TOOLS.len();
         assert_eq!(tools.listed(Scopes::READ_ONLY).len(), all.len() - writing);
         assert_eq!(tools.listed(predating()).len(), all.len() - writing);
-        assert_eq!(tools.listed(drafts()).len(), all.len() - WRITE_TOOLS.len());
+        assert_eq!(
+            tools.listed(drafts()).len(),
+            all.len() - WRITE_TOOLS.len() - BOT_TOOLS.len()
+        );
+        assert_eq!(
+            tools.listed(Scopes::READ_BOTS).len(),
+            all.len() - WRITE_TOOLS.len() - 1
+        );
         assert_eq!(tools.listed(writes()).len(), all.len());
     }
 
@@ -432,11 +450,11 @@ mod tests {
         assert_eq!(names(writes().under(Writes::Drafts)), ["drafts", "reads"]);
         assert_eq!(names(Scopes::READ_BOTS.under(Writes::Drafts)), ["reads"]);
         assert_eq!(names(writes().under(Writes::Off)), ["reads"]);
-        // The real bots router is empty until #219: a bots Grant lists what a reader lists.
+        // The real bots router: a bots Grant lists the reader's tools and the bot tools.
         let real = TgMcp::scoped_tools();
         assert_eq!(
             real.listed(Scopes::READ_BOTS).len(),
-            real.listed(Scopes::READ_ONLY).len()
+            real.listed(Scopes::READ_ONLY).len() + BOT_TOOLS.len()
         );
     }
 
@@ -535,6 +553,7 @@ mod tests {
             account_id: grant.account_id,
             scopes,
             telegram: FakeConnector::default().connect(grant).await.unwrap(),
+            session_key: None,
         };
 
         let links = Arc::new(MediaLinks::new("http://127.0.0.1"));
@@ -563,6 +582,7 @@ mod tests {
                 .await
                 .unwrap();
         });
+        crate::serverless::install_crypto_provider();
         let transport = StreamableHttpClientTransport::from_uri(format!("http://{addr}/mcp"));
         let client = ClientConfig::default()
             .serve(transport)
@@ -586,7 +606,10 @@ mod tests {
         assert!(write.iter().any(|t| t.name == "save_draft"));
         assert!(draft.iter().any(|t| t.name == "save_draft"));
         assert!(!draft.iter().any(|t| t.name == "send_message"));
-        assert_eq!(write.len(), read.len() + WRITE_TOOLS.len() + 1);
+        assert_eq!(
+            write.len(),
+            read.len() + WRITE_TOOLS.len() + 1 + BOT_TOOLS.len()
+        );
         assert_eq!(draft.len(), read.len() + 1);
         assert_eq!(predated, read);
 

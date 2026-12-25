@@ -22,6 +22,9 @@ pub const PEER_SESSION: &str = "TG_ACCEPT_PEER_SESSION";
 /// with its own speech-to-text (#59): `cargo run --features stt`, or the
 /// file mounted into the container, as `TG_MCP_STT_MODEL`.
 pub const STT_MODEL: &str = "TG_ACCEPT_STT_MODEL";
+/// Optional, for the bot scenarios (#219): the test bot's Serverless CLI
+/// token. The bot's id is the digits of its `app<id>` part.
+pub const BOT_TOKEN: &str = "TG_ACCEPT_BOT_TOKEN";
 
 /// Every key, in the order the setup wizard asks for them.
 pub const KEYS: &[&str] = &[
@@ -171,6 +174,8 @@ pub struct AcceptConfig {
     pub peer_session: Zeroizing<Vec<u8>>,
     /// [`STT_MODEL`], when set.
     pub stt_model: Option<std::path::PathBuf>,
+    /// [`BOT_TOKEN`], when set.
+    pub bot_token: Option<Zeroizing<String>>,
 }
 
 impl fmt::Debug for AcceptConfig {
@@ -180,6 +185,7 @@ impl fmt::Debug for AcceptConfig {
             .field("test_account", &self.test_account)
             .field("peer_account", &self.peer_account)
             .field("stt_model", &self.stt_model)
+            .field("bot_token", &self.bot_token.as_ref().map(|_| "<set>"))
             .finish_non_exhaustive()
     }
 }
@@ -208,6 +214,7 @@ impl AcceptConfig {
             stt_model: get(STT_MODEL)?
                 .filter(|v| !v.trim().is_empty())
                 .map(|v| std::path::PathBuf::from(v.as_str())),
+            bot_token: get(BOT_TOKEN)?.map(|t| Zeroizing::new(t.trim().to_string())),
         })
     }
 }
@@ -262,6 +269,7 @@ mod tests {
             driver_session: Zeroizing::new(b"session-secret".to_vec()),
             peer_session: Zeroizing::new(b"session-secret".to_vec()),
             stt_model: None,
+            bot_token: Some(Zeroizing::new("app9:bot-secret".into())),
         };
         let shown = format!("{config:?}");
         assert!(!shown.contains("secret"), "{shown}");

@@ -654,6 +654,11 @@ pub async fn run(world: Arc<World>, scenarios: &[&Scenario]) -> Report {
         &marker(&run_id),
         &texts,
         &world.account_names,
+        &world
+            .bot
+            .as_ref()
+            .map(|bot| invariants::bot_token(&bot.token))
+            .unwrap_or_default(),
     );
     let mut notes = Vec::new();
     if let Err(e) = world.driver.end_server_sessions(started - 60).await {

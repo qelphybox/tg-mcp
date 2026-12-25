@@ -62,8 +62,16 @@ A kind of access a Grant has, a flag (ADR-0012): `read` (always) covers every to
 _Avoid_: permission, role, right, mode, allow-list
 
 **Bots**:
-The `bots` Scope's reach (#213, ADR-0012): deploying and running the bots the user connects on Telegram Serverless, each reached only through a token the user pastes on a separate one-time page, never in the chat, sealed with the Grant's Session key. Nothing in the user's Chats: a deployed bot answers people as the bot, not as the user. Its tools come in #219 and #220; until then the `bots` Scope gates an empty router.
+The `bots` Scope's reach (#213, ADR-0012): deploying and running the bots the user connects on Telegram Serverless, each reached only through a token the user pastes on a separate one-time page, never in the chat, sealed with the Grant's Session key. Nothing in the user's Chats: a deployed bot answers people as the bot, not as the user. Beta: Telegram's Serverless protocol is undocumented. Tools: `connect_bot`, `list_bots`, `forget_bot` (#219); deploying and running come in #220.
 _Avoid_: bot access, Serverless scope
+
+**Bot token**:
+A bot's Telegram Serverless CLI token, `app<id>:<secret>`, copied from CLI Access in @BotFather (#219). The user pastes it on a Connect link's page, never in the chat; the server checks it with Telegram (`GET /get`), finds which bot it is with the probe run (`api.getMe()` in `POST /run`, which deploys nothing), and stores it sealed with the Grant's Session key, one row per Grant and bot, at most 10 per Grant. The agent never sees it. Revoking the Grant erases it; the bot keeps running in Telegram. Logs carry the bot id and `app<id>`, never the secret part.
+_Avoid_: bot API token (that is the `123:ABC` token of the Bot API, a different one), CLI secret
+
+**Connect link**:
+A one-time link to the page where the user pastes a Bot token, made by `connect_bot` (with `bot_id`: a replace link, which accepts only that bot's token and keeps the old one until the new one passed every check). In memory only, like a Media link, holding the Grant's Session key: 15 minutes, at most 3 open per Grant, used up by one successful paste, gone on restart or revoke; afterwards a bare 404.
+_Avoid_: paste link, token link
 
 **Writes budget**:
 How many writes (Drafts, sent messages, reactions, marking as read) an Account may make in any 10 minutes, 20 by default, on top of the request budget every call to Telegram shares. A write over it fails at once with the wait; it never waits or queues.

@@ -45,6 +45,10 @@ jobs:
       TG_ACCEPT_CLOUD_PASSWORD: ${{ secrets.TG_ACCEPT_CLOUD_PASSWORD }}
       TG_ACCEPT_DRIVER_SESSION: ${{ secrets.TG_ACCEPT_DRIVER_SESSION }}
       TG_ACCEPT_PEER_SESSION: ${{ secrets.TG_ACCEPT_PEER_SESSION }}
+      # The test bot (#219, ADR-0012): its Serverless CLI token, for
+      # `bot-token`. The harness pastes it nowhere unless the probe run's
+      # getMe is the token's own app id.
+      TG_ACCEPT_BOT_TOKEN: ${{ secrets.TG_ACCEPT_BOT_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

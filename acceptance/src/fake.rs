@@ -18,6 +18,7 @@ use tg_mcp::{
     auth::clients::ClientRegistry,
     config::Config,
     db,
+    serverless::{Serverless, fake::FakeServerless},
     sessions::{TokenTtl, Vault},
     tg::{
         Account, FakeConnector, FakeLogin, FakePassword, LoggedIn, Login, LoginAttempt, LoginState,
@@ -40,7 +41,7 @@ use crate::{
     invariants::{LogSource, Observed},
     world::{
         Driver, EntityKind, Party, Peer, PeerFile, PeerPlace, PublicBot, ReadState, Restart,
-        SeenDraft, SeenEntity, SeenMessage, Server, World,
+        SeenDraft, SeenEntity, SeenMessage, Server, TestBot, World,
     },
 };
 use tg_mcp::tg::markdown::EntityKind as Markdown;
@@ -86,6 +87,8 @@ pub struct FakeWorldBuilder {
     driver_accepts: bool,
     driver_claims: i64,
     misses_bold: bool,
+    /// The test bot's token names another app id than its bot's (the guard).
+    bot_mismatch: bool,
 }
 
 /// The fake fixtures' chat ids.
@@ -99,6 +102,14 @@ pub const FAKE_AUDIENCE_A: i32 = 6;
 pub const FAKE_AUDIENCE_G: i32 = 5;
 /// The Peer's message saved from A to Saved Messages.
 pub const FAKE_SAVED_FROM_A: i32 = 13;
+/// The fake test bot (#219), hosted by the fake Serverless: its CLI token,
+/// id and username.
+pub const FAKE_TEST_BOT_TOKEN: &str = "app7000001:fake-serverless-secret-of-the-test-bot";
+pub const FAKE_TEST_BOT_ID: i64 = 7_000_001;
+pub const FAKE_TEST_BOT_USERNAME: &str = "tgmcp_accept_bot";
+/// A token whose app id (7000002) isn't its bot's id (7000001).
+pub const FAKE_MISMATCHED_BOT_TOKEN: &str = "app7000002:fake-serverless-secret-of-the-test-bot";
+
 /// The fake @BotFather (its real id).
 pub const FAKE_BOT: ChatId = ChatId::User(93_372_553);
 /// The Peer's message in G that mentions the Test account, unseen.
@@ -452,6 +463,7 @@ impl Default for FakeWorldBuilder {
             driver_accepts: true,
             driver_claims: TEST_ACCOUNT,
             misses_bold: false,
+            bot_mismatch: false,
         }
     }
 }
@@ -475,6 +487,13 @@ impl FakeWorldBuilder {
     /// Telegram had lost it.
     pub fn driver_misses_bold(mut self) -> Self {
         self.misses_bold = true;
+        self
+    }
+
+    /// The test bot's token is `app7000002:…`, while `getMe` says bot
+    /// 7000001: the `bot-token` guard must refuse it.
+    pub fn bot_token_of_another_app(mut self) -> Self {
+        self.bot_mismatch = true;
         self
     }
 
@@ -528,7 +547,17 @@ impl FakeWorldBuilder {
             accepted,
             connector: connector.clone(),
         });
-        let (server, keep, observed, restart) = serve(login, connector.clone()).await?;
+        let serverless = FakeServerless::start().await?;
+        let bot_token = if self.bot_mismatch {
+            FAKE_MISMATCHED_BOT_TOKEN
+        } else {
+            FAKE_TEST_BOT_TOKEN
+        };
+        serverless.add_bot(bot_token, FAKE_TEST_BOT_ID, FAKE_TEST_BOT_USERNAME);
+        let client = serverless.client();
+        let (server, mut keep, observed, restart) =
+            serve(login, connector.clone(), client.clone()).await?;
+        keep.push(Box::new(serverless));
         Ok(FakeWorld {
             world: Arc::new(World {
                 name: "fake",
@@ -549,6 +578,10 @@ impl FakeWorldBuilder {
                 observed: Some(observed),
                 restart: Some(restart),
                 account_names,
+                bot: Some(TestBot {
+                    token: Zeroizing::new(bot_token.into()),
+                    serverless: client,
+                }),
                 _keep: keep,
             }),
             connector,
@@ -595,6 +628,8 @@ struct FakeServer {
     dir: tempfile::TempDir,
     login: Arc<dyn Login>,
     connector: FakeConnector,
+    /// The fake Serverless the server checks bot tokens with.
+    serverless: Serverless,
     /// The running server's shutdown, and the task serving it.
     running: tokio::sync::Mutex<(CancellationToken, tokio::task::JoinHandle<()>)>,
 }
@@ -615,6 +650,7 @@ impl FakeServer {
             login: self.login.clone(),
             connector: Arc::new(self.connector.clone()),
             stt: None,
+            serverless: self.serverless.clone(),
         };
         let shutdown = CancellationToken::new();
         let app = tg_mcp::app(&config, deps, shutdown.clone());
@@ -681,6 +717,7 @@ fn fake_config(base: &str, env: &[(&str, &str)]) -> Result<Config> {
 async fn serve(
     login: Arc<dyn Login>,
     connector: FakeConnector,
+    serverless: Serverless,
 ) -> Result<(Server, Keep, Observed, Arc<dyn Restart>)> {
     let dir = tempfile::tempdir()?;
     let log = capture_logs();
@@ -694,6 +731,7 @@ async fn serve(
         dir,
         login,
         connector,
+        serverless,
         running: tokio::sync::Mutex::new((CancellationToken::new(), tokio::spawn(async {}))),
     };
     *server.running.get_mut() = server.serve(listener, &[]).await?;

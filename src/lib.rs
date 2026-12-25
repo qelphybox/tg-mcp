@@ -2,6 +2,7 @@
 //! writing when a Grant has the `write` Scope (ADR-0010).
 
 pub mod auth;
+pub mod bots;
 pub mod config;
 pub mod db;
 pub mod icon;
@@ -10,6 +11,7 @@ pub mod links;
 pub mod mcp;
 pub mod recent_sends;
 pub mod scope;
+pub mod serverless;
 pub mod sessions;
 pub mod stats;
 pub mod stt;
@@ -42,6 +44,9 @@ pub struct Deps {
     pub connector: Arc<dyn Connector>,
     /// The server's own speech-to-text (#59), when it is on.
     pub stt: Option<Arc<stt::Stt>>,
+    /// Telegram Serverless (#219): [`serverless::Serverless::telegram`], or
+    /// a local stand-in in tests.
+    pub serverless: serverless::Serverless,
 }
 
 /// Build the whole HTTP surface. `shutdown` ends open MCP streams on graceful shutdown.
@@ -49,6 +54,7 @@ pub struct Deps {
 /// Serve it with `into_make_service_with_connect_info::<SocketAddr>()`: the rate
 /// limits of the OAuth endpoints need the peer address.
 pub fn app(config: &Config, deps: Deps, shutdown: CancellationToken) -> Router {
+    serverless::install_crypto_provider();
     let links = Arc::new(MediaLinks::new(&config.base_url()));
     let auth = Arc::new(
         AuthState::new(
@@ -60,7 +66,8 @@ pub fn app(config: &Config, deps: Deps, shutdown: CancellationToken) -> Router {
             links.clone(),
             config.oauth_limits,
         )
-        .with_writes(config.writes),
+        .with_writes(config.writes)
+        .with_serverless(deps.serverless),
     );
     // One duplicate guard for every MCP session: it is per Account.
     let recent_sends = Arc::new(RecentSends::default());
@@ -68,13 +75,18 @@ pub fn app(config: &Config, deps: Deps, shutdown: CancellationToken) -> Router {
     spawn_stats(&auth);
 
     let stt = deps.stt;
-    let mcp = StreamableHttpService::new(
-        move || Ok(TgMcp::new(links.clone(), recent_sends.clone(), stt.clone())),
-        Arc::new(LocalSessionManager::default()),
-        StreamableHttpServerConfig::default()
-            .with_allowed_hosts(config.allowed_hosts())
-            .with_cancellation_token(shutdown),
-    );
+    let bots = auth.bots.clone();
+    let mcp =
+        StreamableHttpService::new(
+            move || {
+                Ok(TgMcp::new(links.clone(), recent_sends.clone(), stt.clone())
+                    .with_bots(bots.clone()))
+            },
+            Arc::new(LocalSessionManager::default()),
+            StreamableHttpServerConfig::default()
+                .with_allowed_hosts(config.allowed_hosts())
+                .with_cancellation_token(shutdown),
+        );
     let mcp = Router::new()
         .nest_service("/mcp", mcp)
         .layer(middleware::from_fn_with_state(
@@ -101,7 +113,9 @@ pub fn app(config: &Config, deps: Deps, shutdown: CancellationToken) -> Router {
         .layer(cors)
         // Media links are for curl in an agent's shell, never for a page:
         // merged after the CORS layer, so no browser may read them cross-origin.
-        .merge(links::router(auth))
+        .merge(links::router(auth.clone()))
+        // The Connect link page is a page for the user's own browser.
+        .merge(bots::router(auth))
 }
 
 /// The hourly `stats` line ([`stats`]), with what exists right now read from `auth`.

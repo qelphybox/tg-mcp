@@ -34,7 +34,7 @@ pub fn esc(s: &str) -> String {
     out
 }
 
-fn page(status: StatusCode, title: &str, body: &str) -> Response {
+pub(crate) fn page(status: StatusCode, title: &str, body: &str) -> Response {
     page_with_csp(status, title, body, CSP)
 }
 

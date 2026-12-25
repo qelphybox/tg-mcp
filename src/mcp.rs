@@ -316,6 +316,9 @@ pub struct TgMcp {
     /// The server's own speech-to-text (#59): get_media `transcribe` falls
     /// back to it when Telegram can't. One per server.
     stt: Option<Arc<Stt>>,
+    /// Bot tokens and Connect links (#219), for the `bots` tools. One per
+    /// server, shared with the paste page.
+    bots: Option<Arc<crate::bots::Bots>>,
 }
 
 impl TgMcp {
@@ -361,7 +364,14 @@ impl TgMcp {
             links,
             recent_sends: Arc::default(),
             stt: None,
+            bots: None,
         }
+    }
+
+    /// The bot tools keep tokens and Connect links in `bots`.
+    pub fn with_bots(mut self, bots: Arc<crate::bots::Bots>) -> Self {
+        self.bots = Some(bots);
+        self
     }
 }
 

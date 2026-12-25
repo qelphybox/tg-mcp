@@ -88,6 +88,24 @@ pub fn written(run_marker: &str, texts: &[String]) -> Vec<Needle> {
     needles
 }
 
+/// A bot token and its secret part (after `app<id>:`), as needles. Never
+/// printed: a hit names the label only.
+pub fn bot_token(token: &str) -> Vec<Needle> {
+    let mut needles = vec![Needle {
+        label: "the test bot's token".into(),
+        bytes: token.as_bytes().to_vec(),
+    }];
+    if let Some((_, secret)) = token.split_once(':')
+        && secret.len() >= 8
+    {
+        needles.push(Needle {
+            label: "the test bot's token's secret part".into(),
+            bytes: secret.as_bytes().to_vec(),
+        });
+    }
+    needles
+}
+
 /// Account names to keep out of the database (too short ones are skipped).
 pub fn names(names: &[String]) -> Vec<Needle> {
     names
@@ -160,14 +178,21 @@ pub fn check_all(
     marker: &str,
     texts: &[String],
     account_names: &[String],
+    secrets: &[Needle],
 ) -> Vec<(String, Check)> {
     const LOG_TEXTS: &str = "server logs: nothing the run wrote";
     const LOG_TOKENS: &str = "server logs: no `tgm_` value";
     const DB_TEXTS: &str = "database: nothing the run wrote";
     const DB_NAMES: &str = "database: no Test account name";
+    const LOG_SECRETS: &str = "server logs: no bot token, nor its secret part";
+    const DB_SECRETS: &str = "database: no bot token, nor its secret part";
     let Some(observed) = observed else {
         let why = "the server runs elsewhere (--target): no logs or database to read";
-        return [LOG_TEXTS, LOG_TOKENS, DB_TEXTS, DB_NAMES]
+        let mut skipped = vec![LOG_TEXTS, LOG_TOKENS, DB_TEXTS, DB_NAMES];
+        if !secrets.is_empty() {
+            skipped.extend([LOG_SECRETS, DB_SECRETS]);
+        }
+        return skipped
             .into_iter()
             .map(|c| (c.to_string(), Check::Skipped(why.into())))
             .collect();
@@ -183,6 +208,9 @@ pub fn check_all(
                 bytes: b"tgm_".to_vec(),
             }];
             checks.push((LOG_TOKENS.into(), verdict(&log, &token, "log line")));
+            if !secrets.is_empty() {
+                checks.push((LOG_SECRETS.into(), verdict(&log, secrets, "log line")));
+            }
         }
         Err(e) => {
             let fail = Check::Fail(format!("the log couldn't be read: {e}"));
@@ -194,6 +222,9 @@ pub fn check_all(
         Ok(db) => {
             checks.push((DB_TEXTS.into(), verdict(&db, &written, "byte")));
             checks.push((DB_NAMES.into(), verdict(&db, &names(account_names), "byte")));
+            if !secrets.is_empty() {
+                checks.push((DB_SECRETS.into(), verdict(&db, secrets, "byte")));
+            }
         }
         Err(e) => {
             let fail = Check::Fail(format!("the database couldn't be read: {e}"));
@@ -276,7 +307,7 @@ mod tests {
 
     #[test]
     fn nothing_to_read_is_skipped_not_passed() {
-        let checks = check_all(None, MARKER, &[], &[]);
+        let checks = check_all(None, MARKER, &[], &[], &[]);
         assert_eq!(checks.len(), 4);
         assert!(checks.iter().all(|(_, c)| matches!(c, Check::Skipped(_))));
     }

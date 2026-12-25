@@ -144,6 +144,8 @@ pub enum Endpoint {
     Media,
     /// Starting `/forget`'s Login flow: `/authorize`'s rate, its own bucket.
     Forget,
+    /// The Connect link page (#219): `/authorize`'s rate, its own bucket.
+    BotConnect,
 }
 
 impl Endpoint {
@@ -156,6 +158,8 @@ impl Endpoint {
             // Never the ticket: it is a credential. Nor the login id.
             Self::Media => "/media",
             Self::Forget => "/forget",
+            // Never the link: it is a credential.
+            Self::BotConnect => "/bots/connect",
         }
     }
 
@@ -165,7 +169,7 @@ impl Endpoint {
             Self::Authorize => limits.authorize,
             Self::Token | Self::Revoke => limits.token,
             Self::Media => limits.media,
-            Self::Forget => limits.authorize,
+            Self::Forget | Self::BotConnect => limits.authorize,
         }
     }
 }

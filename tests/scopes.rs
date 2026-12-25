@@ -273,10 +273,16 @@ async fn mcp_tells_each_grant_its_own_scopes() {
         assert!(!read_tools.contains(&name.to_string()), "{name}");
         assert!(write_tools.contains(&name.to_string()), "{name}");
     }
-    write_tools.retain(|name| !WRITE_TOOLS.contains(&name.as_str()));
+    for name in BOT_TOOLS {
+        assert!(!read_tools.contains(&name.to_string()), "{name}");
+        assert!(write_tools.contains(&name.to_string()), "{name}");
+    }
+    write_tools.retain(|name| {
+        !WRITE_TOOLS.contains(&name.as_str()) && !BOT_TOOLS.contains(&name.as_str())
+    });
     assert_eq!(
         write_tools, read_tools,
-        "the write tools are the only addition"
+        "the write and bot tools are the only additions"
     );
 
     // Prompts read nothing and name only `read` tools: every Grant gets them.
@@ -314,11 +320,13 @@ async fn mcp_tells_each_grant_its_own_scopes() {
     writer.cancel().await.unwrap();
 }
 
-/// Bots has no tool yet (#219, #220): a `bots` Grant lists what a reader
-/// lists, is told it is read-only in its chats, and a write is refused,
-/// naming the flag it lacks.
+/// The tools of `bots` (#219).
+const BOT_TOOLS: [&str; 3] = ["connect_bot", "forget_bot", "list_bots"];
+
+/// A `bots` Grant lists what a reader lists and the bot tools, is told it
+/// is read-only in its chats, and a write is refused, naming the flag it lacks.
 #[tokio::test]
-async fn a_bots_grant_lists_the_read_tools_and_its_empty_router() {
+async fn a_bots_grant_lists_the_read_tools_and_the_bot_tools() {
     let server = start(vec![account(42, "Alice")]).await;
     let (_, reader) = server.login_scoped(None, &[ALLOW]).await;
     let (_, bots) = server.login_scoped(Some("bots"), &[BOTS, ALLOW]).await;
@@ -328,10 +336,15 @@ async fn a_bots_grant_lists_the_read_tools_and_its_empty_router() {
     let reader = server.mcp(reader["access_token"].as_str().unwrap()).await;
     let bots = server.mcp(bots["access_token"].as_str().unwrap()).await;
     let both = server.mcp(both["access_token"].as_str().unwrap()).await;
-    assert_eq!(tool_names(&bots).await, tool_names(&reader).await);
+    let mut listed = tool_names(&bots).await;
+    for name in BOT_TOOLS {
+        assert!(listed.contains(&name.to_string()), "{name}");
+    }
+    listed.retain(|name| !BOT_TOOLS.contains(&name.as_str()));
+    assert_eq!(listed, tool_names(&reader).await);
     let mut names = tool_names(&both).await;
     assert!(names.contains(&"save_draft".to_string()));
-    names.retain(|name| name != "save_draft");
+    names.retain(|name| name != "save_draft" && !BOT_TOOLS.contains(&name.as_str()));
     assert_eq!(names, tool_names(&reader).await);
     assert!(instructions(&bots).contains("Read-only access"));
 

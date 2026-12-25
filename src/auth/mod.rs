@@ -36,9 +36,11 @@ use self::{
     rate_limit::{Endpoint, OAuthLimits, RateLimiter},
 };
 use crate::{
+    bots::Bots,
     links::MediaLinks,
     scope::{Scope, Scopes, Writes},
-    sessions::{GrantId, Vault, VaultError},
+    serverless::Serverless,
+    sessions::{GrantId, SessionKey, Vault, VaultError},
     tg::{Connector, Login, Telegram, TgError},
 };
 
@@ -61,6 +63,8 @@ pub struct AuthState {
     /// Consent offers nothing above the switch and every Grant works at most
     /// at its level while it stays there.
     pub writes: Writes,
+    /// Bot tokens (#219): Connect links, the paste page's Serverless client.
+    pub bots: Arc<Bots>,
     flows: Flows,
     rate_limiter: RateLimiter,
 }
@@ -76,7 +80,9 @@ impl AuthState {
         limits: OAuthLimits,
     ) -> Self {
         let base_url = base_url.trim_end_matches('/').to_string();
+        let bots = Arc::new(Bots::new(&base_url, vault.clone(), Serverless::telegram()));
         Self {
+            bots,
             base_url,
             vault,
             clients,
@@ -96,6 +102,13 @@ impl AuthState {
     /// read-only one.
     pub fn with_writes(mut self, writes: Writes) -> Self {
         self.writes = writes;
+        self
+    }
+
+    /// Check bot tokens with `serverless` instead of Telegram's (tests, the
+    /// acceptance harness's Fake world).
+    pub fn with_serverless(mut self, serverless: Serverless) -> Self {
+        self.bots = Arc::new(Bots::new(&self.base_url, self.vault.clone(), serverless));
         self
     }
 
@@ -144,6 +157,10 @@ pub fn spawn_flow_sweeper(auth: &Arc<AuthState>) {
             if links > 0 {
                 tracing::info!(links, "expired media links dropped");
             }
+            let connect = auth.bots.links.sweep();
+            if connect > 0 {
+                tracing::info!(links = connect, "expired connect links dropped");
+            }
         }
     });
 }
@@ -157,6 +174,9 @@ pub struct Caller {
     /// The Grant's Scopes: which tools this caller sees and may call.
     pub scopes: Scopes,
     pub telegram: Arc<dyn Telegram>,
+    /// The Grant's Session key, for the bot tools (#219): what seals its bot
+    /// tokens and what a Connect link holds. In memory for the request only.
+    pub session_key: Option<SessionKey>,
 }
 
 /// All OAuth endpoints and Login flow pages. Only the anonymous OAuth endpoints are
@@ -250,6 +270,7 @@ pub async fn require_bearer(
     };
     let grant_id = grant.grant_id.clone();
     let account_id = grant.account_id;
+    let session_key = grant.session_key();
     // Stored as granted; no higher than the operator's switch while it stays there.
     let scopes = grant.scopes.under(auth.writes);
     let telegram = match auth.connector.connect(grant).await {
@@ -259,6 +280,7 @@ pub async fn require_bearer(
             // the Grant goes too, and the client has to log in again.
             tracing::warn!(grant_id = %grant_id, error = %err, "grant has a dead telegram session, deleting it");
             auth.links.revoke_grant(&grant_id);
+            auth.bots.links.revoke_grant(&grant_id);
             if let Err(err) = auth.vault.delete_grant(&grant_id).await {
                 tracing::error!(grant_id = %grant_id, error = %err, "deleting dead grant failed");
             }
@@ -274,6 +296,7 @@ pub async fn require_bearer(
         account_id,
         scopes,
         telegram,
+        session_key: Some(session_key),
     });
     next.run(request).await
 }
