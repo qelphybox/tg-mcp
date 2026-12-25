@@ -166,7 +166,7 @@ In CI, `.github/workflows/acceptance.yml` runs it on dispatch (scenario ids as i
 | `TG_ACCEPT_ACCOUNT_ID`, `TG_ACCEPT_PEER_ID` | The Test account's and the Peer's user ids. A run refuses to write anywhere else. |
 | `TG_ACCEPT_CLOUD_PASSWORD` | The Test account's Cloud password. |
 | `TG_ACCEPT_DRIVER_SESSION`, `TG_ACCEPT_PEER_SESSION` | The Driver's and the Peer's logins (base64 snapshots): full access to those two accounts. |
-| `TG_ACCEPT_BOT_TOKEN` | The test bot's Serverless CLI token (CLI Access in @BotFather), for `bot-token` (#219, ADR-0012). A throwaway bot on the maintainer's account, used for nothing else. The bot's id is the token's `app<id>`: the harness pastes the token nowhere unless the probe run's `getMe` says that id. Nothing tells the test bot from another bot whose token is set here by mistake; accepted, as the test bot is a throwaway. The maintainer pastes it in GitHub himself. |
+| `TG_ACCEPT_BOT_TOKEN` | The test bot's Serverless CLI token (CLI Access in @BotFather), for `bot-token` (#219, ADR-0012) and `bot-deploy` (#220, run daily). A throwaway bot on the maintainer's account, used for nothing else. The bot's id is the token's `app<id>`: the harness pastes the token nowhere unless the probe run's `getMe` says that id. Nothing tells the test bot from another bot whose token is set here by mistake; accepted, as the test bot is a throwaway. The maintainer pastes it in GitHub himself. |
 
 A fork's PR gets none of them.
 

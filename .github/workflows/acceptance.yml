@@ -2,9 +2,12 @@
 # Telegram, with the server started on the runner through the Acceptance app.
 # Cloud agent sessions can't reach Telegram, so they run it here.
 #
-# Runs only when asked: a dispatch (scenario ids as input), or labelling a PR
+# Runs when asked: a dispatch (scenario ids as input), or labelling a PR
 # `accept` (remove and add the label to run it again). Each run logs the Test
-# account in, so never on a push.
+# account in, so never on a push. And once a day on main, `bot-token` and
+# `bot-deploy` (#220): Telegram Serverless is beta and undocumented, so a change
+# on its side shows up within a day. GitHub mails a failed scheduled run to
+# whoever last edited the cron below.
 name: acceptance
 
 on:
@@ -20,10 +23,15 @@ on:
         default: ""
   pull_request:
     types: [labeled]
+  schedule:
+    # 05:17 UTC daily, off the hour.
+    - cron: "17 5 * * *"
 
 jobs:
   accept:
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'accept'
+    if: >-
+      github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
+      github.event.label.name == 'accept'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -46,7 +54,7 @@ jobs:
       TG_ACCEPT_DRIVER_SESSION: ${{ secrets.TG_ACCEPT_DRIVER_SESSION }}
       TG_ACCEPT_PEER_SESSION: ${{ secrets.TG_ACCEPT_PEER_SESSION }}
       # The test bot (#219, ADR-0012): its Serverless CLI token, for
-      # `bot-token`. The harness pastes it nowhere unless the probe run's
+      # `bot-token` and `bot-deploy`. The harness pastes it nowhere unless the probe run's
       # getMe is the token's own app id.
       TG_ACCEPT_BOT_TOKEN: ${{ secrets.TG_ACCEPT_BOT_TOKEN }}
     steps:
@@ -74,7 +82,8 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: cargo accept
         env:
-          SCENARIOS: ${{ inputs.scenarios }}
+          # The daily run: the bots (beta), whose protocol may change under us.
+          SCENARIOS: ${{ github.event_name == 'schedule' && 'bot-token bot-deploy' || inputs.scenarios }}
           IMAGE: ${{ inputs.image }}
         run: |
           case "$SCENARIOS" in *[!a-z0-9\ -]*)

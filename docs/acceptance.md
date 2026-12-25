@@ -12,6 +12,8 @@ Sections that say "Automated" run as code against real Telegram on a Test accoun
 
 **Release acceptance** tests the artifact that ships rather than a debug build. A release candidate is the image Publish pushed for its commit: `cargo accept --image ghcr.io/qelphybox/tg-mcp:<full sha>` runs the scenarios against it in a local container. The container gets the Acceptance app through `TG_MCP_API_ID`/`TG_MCP_API_HASH`, as production gets its own, so the image's Built-in app is not involved. `--image local` builds the working copy's image first. In CI: **Actions → acceptance → Run workflow** with `image` set. A run ends PASS, FAIL or BLOCKED (Telegram limited the Test account: not a bug in the code) and prints its Human checks as PR checkboxes.
 
+**Release checklist:** the release candidate's run must PASS on every scenario (the workflow's default, every one but `smoke`), including the bots, beta: `bot-token` and `bot-deploy` (§77), which need `TG_ACCEPT_BOT_TOKEN`. `bot-token` and `bot-deploy` also run every day on `main` (the workflow's `schedule:`), so a change on Telegram Serverless's side shows up within a day; GitHub mails a failure to whoever last edited that cron.
+
 ## 1. From `claude mcp add` to the first `list_chats` in under 2 minutes
 
 With a stopwatch, from a machine where the server was never added:
@@ -1170,3 +1172,17 @@ Needs a Render account with a payment method (the Blueprint asks for the smalles
 #175. Automated (ADR-0009): `cargo accept wait` on the Test account, `cargo accept --fake wait` without Telegram. With a `read` Grant it calls get_messages in A with `after_id` = A's newest message and `wait: 20`; the Peer writes into A 3 s later: the call returns that message (not `outgoing`) in under 10 s. Called again from that message, with nobody writing: an empty page after about 20 s, `next_after_id` = the cursor, `waited: 20`. The run's own checks: no message text in the server's logs or database. The Fake world takes no messages at run time: there only the empty wait runs. `tests/get_messages_wait.rs` covers the rest on the fake: a missed push caught by the 10 s recheck, the account's own message and a service message (a join, a pin) not ending the wait, cancellation, revocation, the fifth concurrent wait refused, and `wait` without `after_id` or over 25.
 
 Still by hand: in claude.ai, ask "wait for A to answer me on Telegram" and answer from the phone within 20 s: the reply shows up in the same tool call.
+
+## 77. Bots on Serverless, beta: deploy, run, read, cron schedules (#220)
+
+Automated (ADR-0009): `cargo accept bot-deploy` on the Test account and the test bot (`TG_ACCEPT_BOT_TOKEN`), `cargo accept --fake bot-deploy` on a fake Serverless; daily in the `acceptance` workflow with `bot-token`. Guarded like `bot-token`: nothing is pasted or deployed unless the probe run's `getMe` is the token's own app id. With a `bots` Grant and the test bot connected through a `connect_bot` page, it checks:
+
+1. `deploy_bot` deploys `handlers/message.js`, which replies with this run's mark, and `tasks/tgmcp_tick.js`: `deployed`, a revision after the one before, `webhook_in_sync: true`, `link` = `https://t.me/<username>`.
+2. The Driver writes to the bot and the bot's reply with the mark arrives within 90 s (the fake world can't write to a bot and says so).
+3. `run_bot` on `tasks/tgmcp_mark.js`, given only in `files`, returns another mark, and deploys nothing.
+4. `read_bot` shows the deploy's revision, `handlers/message.js` and not `tasks/tgmcp_mark.js`; with `path` it returns the handler's text.
+5. `deploy_bot` adds schedule `tgmcp_accept` (`0 3 * * *`, task `tgmcp_tick`); `read_bot` lists it with a `next_run`; `remove_schedules` removes it. The test doesn't wait for it to fire.
+
+The next run's deploy overwrites the handler, so there is no reset. An answer from Serverless the server doesn't know is FAIL; BLOCKED is only Telegram limiting the Test account. Whole-server tests (`cargo test --test bot_deploy`) cover the rest on the fake: static files and their removal, `unchanged`, a stale revision never forced, a run that throws, `schema.js` and `migrate_bot`, the file and schedule checks before any call, a revoked token, a wait, an unfamiliar answer.
+
+**Human check, once:** the maintainer, from a phone, asks Claude for a small bot and reaches a working `t.me` link.

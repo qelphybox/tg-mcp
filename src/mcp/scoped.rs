@@ -214,8 +214,18 @@ mod tests {
         "pin_message",
     ];
 
-    /// The tools of `bots` (#219).
-    const BOT_TOOLS: [&str; 3] = ["connect_bot", "list_bots", "forget_bot"];
+    /// The tools of `bots` (#219, #220).
+    const BOT_TOOLS: [&str; 7] = [
+        "connect_bot",
+        "list_bots",
+        "forget_bot",
+        "read_bot",
+        "run_bot",
+        "deploy_bot",
+        "migrate_bot",
+    ];
+    /// Of them, the ones that only read.
+    const BOT_READS: [&str; 2] = ["list_bots", "read_bot"];
 
     #[test]
     fn every_tool_needs_read_but_save_draft_and_the_write_tools() {
@@ -235,7 +245,7 @@ mod tests {
             };
             assert_eq!(tools.required[tool.name.as_ref()], needed, "{}", tool.name);
             // `draft` and `write` are exactly the tools that aren't read-only;
-            // of `bots`, list_bots only reads.
+            // of `bots`, list_bots and read_bot only read.
             let read_only = tool
                 .annotations
                 .as_ref()
@@ -243,7 +253,7 @@ mod tests {
                 .unwrap_or(false);
             assert_eq!(
                 read_only,
-                needed == Scope::Read || tool.name == "list_bots",
+                needed == Scope::Read || BOT_READS.contains(&tool.name.as_ref()),
                 "{}",
                 tool.name
             );

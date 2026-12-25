@@ -319,6 +319,16 @@ pub trait Telegram: Send + Sync + 'static {
     /// it doesn't have, or can't write in, is [`TgError::InvalidInput`].
     async fn save_draft(&self, draft: drafts::NewDraft) -> Result<drafts::SavedDraft, TgError>;
 
+    /// Spend one write of the Account's Writes budget on an action that
+    /// isn't an MTProto request (#220: deploying, running or migrating a
+    /// bot on Telegram Serverless), named `what` in logs. Over the budget,
+    /// or in a Writes `FLOOD_WAIT`, it fails with the wait and nothing may
+    /// be done. Neither the Send cap nor the duplicate guard apply.
+    async fn spend_write(&self, what: &'static str) -> Result<(), TgError> {
+        let _ = what;
+        Ok(())
+    }
+
     /// Send `message` as the Account (`messages.sendMessage`, method class
     /// Writes, counted against its Chat's Send cap when it goes to Telegram).
     /// Where it goes is [`compose::place`]'s rule, as for a Draft. A

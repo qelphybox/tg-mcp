@@ -14,7 +14,9 @@
 //! Logs carry the app id, sizes and the revision: never a token, its secret
 //! part, code or a run's value.
 
+mod bot;
 pub mod fake;
+pub mod files;
 mod token;
 
 use std::{sync::Arc, time::Duration};
@@ -22,6 +24,8 @@ use std::{sync::Arc, time::Duration};
 use reqwest::{Method, StatusCode, header};
 use serde_json::{Value, json};
 
+pub use self::bot::{DbChange, DeployOutcome, LogLine, RunOutput};
+use self::files::{BotState, Plan, StaticBundle, StaticEntry, StaticPlan};
 pub use self::token::{BotToken, MAX_TOKEN_BYTES, TokenFormatError};
 
 /// Where Telegram Serverless answers.
@@ -34,6 +38,14 @@ pub const MAX_RESPONSE_BYTES: usize = 5 * 1024 * 1024;
 const MAX_ERROR_TYPE_CHARS: usize = 64;
 /// Longest bot username Telegram gives (32), with room.
 const MAX_USERNAME_CHARS: usize = 64;
+/// Longest refusal text passed on to the agent, in characters.
+const MAX_DETAIL_CHARS: usize = 1000;
+/// Longest log message kept, in characters.
+const MAX_LOG_CHARS: usize = 2000;
+/// Most log lines kept of one run.
+const MAX_LOG_LINES: usize = 200;
+/// Most database changes reported.
+pub const MAX_DB_CHANGES: usize = 100;
 
 /// The module the probe run executes: it asks the Bot API which bot this is.
 /// A task, because `/run` runs only `handlers/`, `endpoints/` and `tasks/`.
@@ -70,8 +82,19 @@ pub enum ServerlessError {
     #[error("Telegram Serverless asks to wait {seconds} s before more requests")]
     RetryAfter { seconds: u64 },
     /// A well-formed error envelope: Telegram said no, for a reason of its own.
+    /// `detail` is Telegram's `description` with the `parameters` that
+    /// locate it (module, path, line…), cut short and without control
+    /// characters: for the agent, which treats it as data. Never logged.
     #[error("Telegram Serverless refused the request ({error_type}, HTTP {status})")]
-    Refused { status: u16, error_type: String },
+    Refused {
+        status: u16,
+        error_type: String,
+        detail: Option<String>,
+    },
+    /// A deploy's `expected_revision` is no longer the bot's revision: it
+    /// changed since it was read. Never forced.
+    #[error("the bot changed since you read it; read_bot again")]
+    RevisionMismatch,
     /// Not the protocol this client knows.
     #[error(
         "unexpected answer from Telegram Serverless (beta): nothing was changed or nothing is \
@@ -141,53 +164,14 @@ impl Serverless {
         })
     }
 
-    /// `GET /get`: checks the token, and says what is deployed.
+    /// `GET /get`: checks the token, and says what is deployed, in sizes.
     pub async fn get(&self, token: &BotToken) -> Result<Deployed, ServerlessError> {
-        let result = self.call(Method::GET, "/get", token, None).await?;
-        let Value::Object(result) = result else {
-            return Err(ServerlessError::Unexpected("`/get` that isn't an object"));
-        };
-        // A bot with nothing deployed yet may have no revision (the CLI
-        // deploys with `expected_revision: null` then); a revision that is
-        // there must be a number.
-        let revision = match result.get("revision") {
-            None | Some(Value::Null) => None,
-            Some(revision) => Some(revision.as_i64().ok_or(ServerlessError::Unexpected(
-                "`/get` with a revision that isn't a number",
-            ))?),
-        };
-        let mut modules = 0;
-        let mut source_bytes = 0;
-        match result.get("canonical_modules") {
-            None | Some(Value::Null) => {}
-            Some(Value::Object(sources)) => {
-                for code in sources.values() {
-                    source_bytes += code
-                        .as_str()
-                        .ok_or(ServerlessError::Unexpected("a module that isn't text"))?
-                        .len();
-                }
-                modules = sources.len();
-            }
-            Some(_) => {
-                return Err(ServerlessError::Unexpected(
-                    "`/get` with canonical_modules that aren't an object",
-                ));
-            }
-        }
-        let deployed = Deployed {
-            revision,
-            modules,
-            source_bytes,
-        };
-        tracing::info!(
-            app_id = token.app_id(),
-            revision,
-            modules,
-            source_bytes,
-            "serverless state read"
-        );
-        Ok(deployed)
+        let state = self.state(token).await?;
+        Ok(Deployed {
+            revision: state.revision,
+            modules: state.modules.len(),
+            source_bytes: state.modules.values().map(String::len).sum(),
+        })
     }
 
     /// The probe run: `POST /run` of [`PROBE_SOURCE`], which deploys nothing
@@ -229,39 +213,24 @@ impl Serverless {
         token: &BotToken,
         body: Option<Value>,
     ) -> Result<Value, ServerlessError> {
-        let url = format!("{}/{}/manage{path}", self.base, token.app_id());
-        let mut request = self
-            .http
-            .request(method, url)
-            .header(header::AUTHORIZATION, token.bearer()?)
-            .header(header::ACCEPT, "application/json");
-        if let Some(body) = body {
-            let bytes =
-                serde_json::to_vec(&body).map_err(|_| ServerlessError::Unexpected("body"))?;
-            request = request
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(bytes);
-        }
-        let mut response = request.send().await.map_err(|err| {
-            // reqwest's errors name the URL, never a header.
-            tracing::warn!(app_id = token.app_id(), path, error = %err, "serverless unreachable");
-            ServerlessError::Unreachable
-        })?;
-        let status = response.status();
-        let mut bytes = Vec::new();
-        loop {
-            match response.chunk().await {
-                Ok(Some(chunk)) => {
-                    if bytes.len() + chunk.len() > MAX_RESPONSE_BYTES {
-                        return Err(ServerlessError::Unexpected("an answer over 5 MiB"));
-                    }
-                    bytes.extend_from_slice(&chunk);
-                }
-                Ok(None) => break,
-                Err(_) => return Err(ServerlessError::Unreachable),
-            }
-        }
-        let opened = open_envelope(status, &bytes);
+        let body = match body {
+            Some(body) => Body::Json(
+                serde_json::to_vec(&body).map_err(|_| ServerlessError::Unexpected("body"))?,
+            ),
+            None => Body::None,
+        };
+        let (status, bytes) = self.fetch(method, path, path, token, body).await?;
+        self.opened(path, token, status, &bytes)
+    }
+
+    fn opened(
+        &self,
+        path: &'static str,
+        token: &BotToken,
+        status: StatusCode,
+        bytes: &[u8],
+    ) -> Result<Value, ServerlessError> {
+        let opened = open_envelope(status, bytes);
         match &opened {
             Ok(_) => tracing::debug!(
                 app_id = token.app_id(),
@@ -280,6 +249,61 @@ impl Serverless {
         }
         opened
     }
+
+    /// One request, its answer read up to [`MAX_RESPONSE_BYTES`]. `path`
+    /// follows `/app<id>/manage`; `log_path` is what logs name.
+    async fn fetch(
+        &self,
+        method: Method,
+        path: &str,
+        log_path: &'static str,
+        token: &BotToken,
+        body: Body,
+    ) -> Result<(StatusCode, Vec<u8>), ServerlessError> {
+        let url = format!("{}/{}/manage{path}", self.base, token.app_id());
+        let mut request = self
+            .http
+            .request(method, url)
+            .header(header::AUTHORIZATION, token.bearer()?)
+            .header(header::ACCEPT, "application/json");
+        request = match body {
+            Body::None => request,
+            Body::Json(bytes) => request
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(bytes),
+            Body::Bytes(bytes) => request
+                .header(header::CONTENT_TYPE, "application/octet-stream")
+                .header(header::CONTENT_LENGTH, bytes.len())
+                .body(bytes),
+        };
+        let mut response = request.send().await.map_err(|err| {
+            // reqwest's errors name the URL, never a header.
+            tracing::warn!(app_id = token.app_id(), path = log_path, error = %err, "serverless unreachable");
+            ServerlessError::Unreachable
+        })?;
+        let status = response.status();
+        let mut bytes = Vec::new();
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) => {
+                    if bytes.len() + chunk.len() > MAX_RESPONSE_BYTES {
+                        return Err(ServerlessError::Unexpected("an answer over 5 MiB"));
+                    }
+                    bytes.extend_from_slice(&chunk);
+                }
+                Ok(None) => break,
+                Err(_) => return Err(ServerlessError::Unreachable),
+            }
+        }
+        Ok((status, bytes))
+    }
+}
+
+/// A request's body.
+enum Body {
+    None,
+    Json(Vec<u8>),
+    Bytes(Vec<u8>),
 }
 
 /// Make ring rustls's process-wide crypto provider, unless one is already:
@@ -345,13 +369,78 @@ pub fn open_envelope(status: StatusCode, body: &[u8]) -> Result<Value, Serverles
                     "an error with a success status",
                 ));
             }
+            let parameters = envelope.get("parameters");
+            if error_type == "REVISION_MISMATCH"
+                || status == StatusCode::CONFLICT
+                || parameters
+                    .and_then(|p| p.get("current_revision"))
+                    .is_some_and(Value::is_number)
+            {
+                return Err(ServerlessError::RevisionMismatch);
+            }
             Err(ServerlessError::Refused {
                 status: status.as_u16(),
                 error_type,
+                detail: refusal_detail(&envelope),
             })
         }
         _ => Err(ServerlessError::Unexpected("an envelope without `ok`")),
     }
+}
+
+/// Telegram's `description` and the `parameters` that locate it, as
+/// `@tgcloud/cli` prints them: control characters dropped, cut short.
+fn refusal_detail(envelope: &serde_json::Map<String, Value>) -> Option<String> {
+    let mut detail = envelope
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    if let Some(Value::Object(p)) = envelope.get("parameters") {
+        let mut located = Vec::new();
+        for key in [
+            "module", "path", "paths", "field", "rule", "index", "pattern", "name", "from", "to",
+            "file", "line", "reason", "limit", "max",
+        ] {
+            let shown = match p.get(key) {
+                Some(Value::String(v)) => v.clone(),
+                Some(Value::Number(v)) => v.to_string(),
+                Some(Value::Array(v)) => v
+                    .iter()
+                    .filter_map(|x| {
+                        x.as_str()
+                            .map(str::to_string)
+                            .or_else(|| x.as_i64().map(|n| n.to_string()))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                _ => continue,
+            };
+            if !detail.contains(&shown) {
+                located.push(format!("{key}: {shown}"));
+            }
+        }
+        if !located.is_empty() {
+            detail = format!("{detail} ({})", located.join(", "));
+        }
+    }
+    let clean = clean_text(&detail, MAX_DETAIL_CHARS);
+    (!clean.trim().is_empty()).then_some(clean)
+}
+
+/// `text` without control characters (newlines and tabs kept), at most
+/// `max` characters, `…` where cut.
+pub fn clean_text(text: &str, max: usize) -> String {
+    let mut out: String = text
+        .chars()
+        .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
+        .take(max + 1)
+        .collect();
+    if out.chars().count() > max {
+        out = out.chars().take(max).collect();
+        out.push('…');
+    }
+    out
 }
 
 /// `SOME_ERROR`: upper-case letters, digits and `_`, short. Anything else
@@ -426,16 +515,32 @@ mod tests {
             ),
             Err(ServerlessError::Refused {
                 status: 404,
-                error_type: "APP_NOT_FOUND".into()
+                error_type: "APP_NOT_FOUND".into(),
+                detail: Some("<b>".into()),
             })
         );
-        // Telegram's own words are never passed on, only a well-formed type.
+        // Only a well-formed type is a type; the description is detail,
+        // with what locates it and without control characters.
         assert_eq!(
-            open(400, r#"{"ok":false,"error_type":"<script>"}"#),
+            open(
+                400,
+                r#"{"ok":false,"error_type":"<script>","description":"Syntax\u001b error","parameters":{"module":"handlers/message","line":3}}"#
+            ),
             Err(ServerlessError::Refused {
                 status: 400,
-                error_type: "UNKNOWN".into()
+                error_type: "UNKNOWN".into(),
+                detail: Some("Syntax error (module: handlers/message, line: 3)".into()),
             })
+        );
+        for mismatch in [
+            r#"{"ok":false,"error_type":"REVISION_MISMATCH"}"#,
+            r#"{"ok":false,"error_type":"X","parameters":{"current_revision":5}}"#,
+        ] {
+            assert_eq!(open(400, mismatch), Err(ServerlessError::RevisionMismatch));
+        }
+        assert_eq!(
+            open(409, r#"{"ok":false,"error_type":"CONFLICT"}"#),
+            Err(ServerlessError::RevisionMismatch)
         );
     }
 

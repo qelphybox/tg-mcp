@@ -321,7 +321,15 @@ async fn mcp_tells_each_grant_its_own_scopes() {
 }
 
 /// The tools of `bots` (#219).
-const BOT_TOOLS: [&str; 3] = ["connect_bot", "forget_bot", "list_bots"];
+const BOT_TOOLS: [&str; 7] = [
+    "connect_bot",
+    "deploy_bot",
+    "forget_bot",
+    "list_bots",
+    "migrate_bot",
+    "read_bot",
+    "run_bot",
+];
 
 /// A `bots` Grant lists what a reader lists and the bot tools, is told it
 /// is read-only in its chats, and a write is refused, naming the flag it lacks.

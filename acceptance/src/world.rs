@@ -215,6 +215,21 @@ pub trait Driver: Party {
         Ok(false)
     }
 
+    /// Writes plain `text` to the bot `@username` as the Test account, then
+    /// waits up to `wait` for the bot's reply holding `expect` among the
+    /// chat's latest messages: whether it came, or `None` where the world
+    /// can't write to a bot.
+    async fn ask_bot(
+        &self,
+        username: &str,
+        text: &str,
+        expect: &str,
+        wait: Duration,
+    ) -> Result<Option<bool>> {
+        let _ = (username, text, expect, wait);
+        Ok(None)
+    }
+
     /// Types a Draft into `chat` as another app would (plain text).
     async fn type_draft(&self, chat: &str, text: &str) -> Result<()>;
 
