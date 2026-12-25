@@ -26,7 +26,15 @@ pub const SCENARIO: Scenario = Scenario {
 };
 
 /// The tools of `bots` (#219).
-const BOT_TOOLS: [&str; 3] = ["connect_bot", "forget_bot", "list_bots"];
+const BOT_TOOLS: [&str; 7] = [
+    "connect_bot",
+    "deploy_bot",
+    "forget_bot",
+    "list_bots",
+    "migrate_bot",
+    "read_bot",
+    "run_bot",
+];
 
 /// The tools of `write` besides `save_draft`.
 const SENDING: [&str; 5] = [

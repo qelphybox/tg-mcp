@@ -201,7 +201,7 @@ async fn bot_token(run: &mut Run) -> Result<()> {
 
 /// The probe run's getMe is bot `bot_id` (the token's app id), and it
 /// changes nothing deployed; the bot's username.
-async fn guard(bot: &TestBot, token: &BotToken, bot_id: i64) -> Result<String> {
+pub(crate) async fn guard(bot: &TestBot, token: &BotToken, bot_id: i64) -> Result<String> {
     let before = bot
         .serverless
         .get(token)
@@ -235,7 +235,7 @@ async fn guard(bot: &TestBot, token: &BotToken, bot_id: i64) -> Result<String> {
 }
 
 /// connect_bot's link (`bot_id`: a replace link).
-async fn connect(session: &McpSession, bot_id: Option<i64>) -> Result<String> {
+pub(crate) async fn connect(session: &McpSession, bot_id: Option<i64>) -> Result<String> {
     let args = match bot_id {
         Some(id) => json!({ "bot_id": id }),
         None => json!({}),
@@ -267,7 +267,11 @@ async fn listed(session: &McpSession) -> Result<Vec<Value>> {
 
 /// Pastes `token` on the page of `link`; the status and the page's text,
 /// which never holds the token.
-async fn paste(http: &reqwest::Client, link: &str, token: &str) -> Result<(StatusCode, String)> {
+pub(crate) async fn paste(
+    http: &reqwest::Client,
+    link: &str,
+    token: &str,
+) -> Result<(StatusCode, String)> {
     let body = zeroize::Zeroizing::new(
         url::form_urlencoded::Serializer::new(String::new())
             .append_pair("token", token)

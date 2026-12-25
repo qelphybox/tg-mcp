@@ -867,6 +867,36 @@ impl Driver for TgClient {
         Ok(true)
     }
 
+    async fn ask_bot(
+        &self,
+        username: &str,
+        text: &str,
+        expect: &str,
+        wait: std::time::Duration,
+    ) -> Result<Option<bool>> {
+        let bot = crate::fixtures::resolve_user(self, username).await?;
+        anyhow::ensure!(bot.bot, "@{username} is no bot");
+        let chat = tg_mcp::tg::chats::ChatRef::new(
+            tg_mcp::tg::chats::ChatId::User(bot.id),
+            bot.access_hash,
+        )
+        .to_string();
+        self.send_text(input_peer(&chat)?, text, None).await?;
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let replied = self.history(input_peer(&chat)?, 10).await?.iter().any(|m| {
+                matches!(m, tl::enums::Message::Message(m) if !m.out && m.message.contains(expect))
+            });
+            if replied {
+                return Ok(Some(true));
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Ok(Some(false));
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        }
+    }
+
     async fn say(&self, chat: &str, text: &str) -> Result<Option<i32>> {
         let id = self.send_text(input_peer(chat)?, text, None).await?;
         id.context("Telegram's answer to the Test account's message names no message id")

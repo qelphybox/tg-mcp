@@ -647,6 +647,12 @@ impl LiveClient {
 
 #[async_trait::async_trait]
 impl Telegram for LiveClient {
+    async fn spend_write(&self, what: &'static str) -> Result<(), TgError> {
+        self.limiter
+            .run_named(MethodClass::Writes, what, || async { Ok(()) })
+            .await
+    }
+
     async fn whoami(&self) -> Result<Account, TgError> {
         let me = self
             .call(

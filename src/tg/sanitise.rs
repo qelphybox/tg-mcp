@@ -748,6 +748,10 @@ impl Sanitised {
 
 #[async_trait::async_trait]
 impl Telegram for Sanitised {
+    async fn spend_write(&self, what: &'static str) -> Result<(), TgError> {
+        self.0.spend_write(what).await
+    }
+
     async fn whoami(&self) -> Result<Account, TgError> {
         self.0.whoami().await.map(sanitised)
     }
