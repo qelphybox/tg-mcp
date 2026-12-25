@@ -1,6 +1,6 @@
-//! `TG_MCP_WRITES=off` (#152, ADR-0011): an operator makes the instance
-//! read-only, Drafts included. Metadata advertises `read` only, Consent
-//! offers no level, a `draft` or `write` request is granted `read`, and an
+//! `TG_MCP_WRITES=off` (#152, ADR-0011, ADR-0012): an operator makes the
+//! instance read-only, Drafts and bots included. Metadata advertises `read`
+//! only, Consent offers no box, a `draft`, `bots` or `write` request is granted `read`, and an
 //! existing write Grant is read-only while writing stays off, told why; with
 //! writing on again, it writes again.
 
@@ -78,7 +78,7 @@ async fn consent_has_no_switch_and_write_asked_for_grants_read() {
         );
     }
     // A hand-made form picking a level anyway gets `read`.
-    for level in ["write", "draft"] {
+    for level in ["write", "draft", "bots"] {
         let (_, tokens) = server
             .login_scoped(
                 Some("read write"),

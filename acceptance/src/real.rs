@@ -11,13 +11,14 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
+use async_trait::async_trait;
 use zeroize::Zeroizing;
 
 use crate::{
     config::AcceptConfig,
     invariants::{LogSource, Observed},
     telegram::{Role, TgClient},
-    world::{Server, World},
+    world::{Restart, Server, World},
 };
 
 /// The server under test's files, when the harness started it.
@@ -95,30 +96,31 @@ pub async fn start(config: &AcceptConfig, sut: &ServerUnderTest) -> Result<Arc<W
     )?);
     let account_names = driver.names().await?;
     let mut keep: Vec<Box<dyn std::any::Any + Send + Sync>> = Vec::new();
-    let (server, files) = match sut {
+    let (server, files, restart): (_, _, Option<Arc<dyn Restart>>) = match sut {
         ServerUnderTest::Target(url) => (
             Server {
                 base: url.trim_end_matches('/').to_string(),
             },
             None,
+            None,
         ),
         ServerUnderTest::CargoRun => {
-            let started = start_server(config).await?;
+            let started = Arc::new(start_server(config).await?);
             let files = started.files.clone();
             let server = Server {
                 base: started.base.clone(),
             };
-            keep.push(Box::new(started));
-            (server, Some(files))
+            keep.push(Box::new(started.clone()));
+            (server, Some(files), Some(started))
         }
         ServerUnderTest::Image(image) => {
-            let started = start_container(config, image).await?;
+            let started = Arc::new(start_container(config, image).await?);
             let files = started.files.clone();
             let server = Server {
                 base: started.base.clone(),
             };
-            keep.push(Box::new(started));
-            (server, Some(files))
+            keep.push(Box::new(started.clone()));
+            (server, Some(files), Some(started))
         }
     };
     let world = World {
@@ -137,6 +139,7 @@ pub async fn start(config: &AcceptConfig, sut: &ServerUnderTest) -> Result<Arc<W
             log: LogSource::File(f.log),
             db: f.db,
         }),
+        restart,
         account_names,
         _keep: keep,
     };
@@ -146,8 +149,11 @@ pub async fn start(config: &AcceptConfig, sut: &ServerUnderTest) -> Result<Arc<W
 /// The server process the harness started; killed when dropped.
 struct StartedServer {
     base: String,
+    port: u16,
     files: ServerFiles,
-    _child: tokio::process::Child,
+    app: crate::config::App,
+    stt_model: Option<PathBuf>,
+    child: tokio::sync::Mutex<tokio::process::Child>,
     _dir: tempfile::TempDir,
 }
 
@@ -166,48 +172,98 @@ async fn start_server(config: &AcceptConfig) -> Result<StartedServer> {
         log: dir.path().join("server.log"),
         db: dir.path().join("tg-mcp.db"),
     };
-    let log = std::fs::File::create(&files.log)?;
-    let mut command =
-        tokio::process::Command::new(std::env::var("CARGO").unwrap_or("cargo".into()));
-    command
-        .current_dir(workspace())
-        .args(["run", "--quiet", "--package", "tg-mcp", "--bin", "tg-mcp"])
-        .args(
-            config
-                .stt_model
-                .as_ref()
-                .map(|_| ["--features", "stt"])
-                .into_iter()
-                .flatten(),
-        )
-        .env("TG_MCP_BIND", format!("127.0.0.1:{port}"))
-        .env("TG_MCP_PUBLIC_URL", &base)
-        .env("TG_MCP_DB_PATH", &files.db)
-        .env("TG_MCP_API_ID", config.app.api_id.to_string())
-        .env("TG_MCP_API_HASH", config.app.api_hash.as_str())
-        .env_remove("TG_MCP_FAKE_TELEGRAM")
-        .env_remove("TG_MCP_STT_MODEL")
-        .env_remove("PORT")
-        .stdin(Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        .kill_on_drop(true);
-    for (key, value) in RAISED_LIMITS {
-        command.env(key, value);
-    }
-    if let Some(model) = &config.stt_model {
-        command.env("TG_MCP_STT_MODEL", model);
-    }
-    let mut child = command
-        .spawn()
-        .context("starting the server with cargo run")?;
-    wait_healthy(&base, &files.log, || Ok(child.try_wait()?.is_none())).await?;
-    Ok(StartedServer {
+    let mut started = StartedServer {
         base,
+        port,
         files,
-        _child: child,
+        app: config.app.clone(),
+        stt_model: config.stt_model.clone(),
+        child: tokio::sync::Mutex::new(placeholder_child()?),
         _dir: dir,
-    })
+    };
+    let child = started.spawn(&[])?;
+    *started.child.get_mut() = child;
+    started.wait_healthy().await?;
+    Ok(started)
+}
+
+/// A process that ends at once, until the server's own takes its place.
+fn placeholder_child() -> Result<tokio::process::Child> {
+    Ok(tokio::process::Command::new("true")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?)
+}
+
+impl StartedServer {
+    /// `cargo run` on this server's port and database, with `env` over the
+    /// usual variables; its output appended to the log.
+    fn spawn(&self, env: &[(&str, &str)]) -> Result<tokio::process::Child> {
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.files.log)?;
+        let mut command =
+            tokio::process::Command::new(std::env::var("CARGO").unwrap_or("cargo".into()));
+        command
+            .current_dir(workspace())
+            .args(["run", "--quiet", "--package", "tg-mcp", "--bin", "tg-mcp"])
+            .args(
+                self.stt_model
+                    .as_ref()
+                    .map(|_| ["--features", "stt"])
+                    .into_iter()
+                    .flatten(),
+            )
+            .env("TG_MCP_BIND", format!("127.0.0.1:{}", self.port))
+            .env("TG_MCP_PUBLIC_URL", &self.base)
+            .env("TG_MCP_DB_PATH", &self.files.db)
+            .env("TG_MCP_API_ID", self.app.api_id.to_string())
+            .env("TG_MCP_API_HASH", self.app.api_hash.as_str())
+            .env_remove("TG_MCP_FAKE_TELEGRAM")
+            .env_remove("TG_MCP_STT_MODEL")
+            .env_remove("TG_MCP_WRITES")
+            .env_remove("PORT")
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .kill_on_drop(true);
+        for (key, value) in RAISED_LIMITS {
+            command.env(key, value);
+        }
+        if let Some(model) = &self.stt_model {
+            command.env("TG_MCP_STT_MODEL", model);
+        }
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        command
+            .spawn()
+            .context("starting the server with cargo run")
+    }
+
+    async fn wait_healthy(&self) -> Result<()> {
+        let mut child = self.child.lock().await;
+        wait_healthy(&self.base, &self.files.log, || {
+            Ok(child.try_wait()?.is_none())
+        })
+        .await
+    }
+}
+
+#[async_trait]
+impl Restart for StartedServer {
+    async fn restart(&self, env: &[(&str, &str)]) -> Result<()> {
+        {
+            let mut child = self.child.lock().await;
+            // `cargo run` execs the server, so this is the server itself.
+            child.kill().await.context("stopping the server")?;
+            *child = self.spawn(env)?;
+        }
+        self.wait_healthy().await
+    }
 }
 
 /// A free port on 127.0.0.1.
@@ -310,9 +366,18 @@ fn docker_ok(args: &[&str], what: &str) -> Result<()> {
 /// The container the harness started; removed when dropped.
 struct StartedContainer {
     base: String,
+    port: u16,
     files: ServerFiles,
     name: String,
-    _logs: tokio::process::Child,
+    image: String,
+    /// Its `/data`.
+    data: PathBuf,
+    /// The variables it gets (passed by name).
+    env: Vec<(&'static str, String)>,
+    /// The STT model's `--volume`, when there is one.
+    model_volume: Option<String>,
+    /// `docker logs --follow`, appending to the log.
+    logs: tokio::sync::Mutex<tokio::process::Child>,
     _dir: tempfile::TempDir,
 }
 
@@ -323,6 +388,74 @@ impl Drop for StartedContainer {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
+    }
+}
+
+impl StartedContainer {
+    /// `docker run` with the usual variables and `extra` over them, then
+    /// its logs followed into the log file; returns the follower.
+    fn run(&self, extra: &[(&str, &str)]) -> Result<tokio::process::Child> {
+        let mut env: Vec<(&str, String)> = self
+            .env
+            .iter()
+            .filter(|(k, _)| !extra.iter().any(|(e, _)| e == k))
+            .map(|(k, v)| (*k, v.clone()))
+            .collect();
+        env.extend(extra.iter().map(|(k, v)| (*k, v.to_string())));
+        let keys: Vec<&str> = env.iter().map(|(k, _)| *k).collect();
+        let mut args = docker_run_args(&self.name, &self.image, self.port, &self.data, &keys);
+        if let Some(volume) = &self.model_volume {
+            // Before the image, the last argument.
+            args.insert(args.len() - 1, volume.clone());
+        }
+        let out = docker()
+            .args(&args)
+            .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
+            .stdin(Stdio::null())
+            .output()
+            .context("docker run")?;
+        if !out.status.success() {
+            bail!(
+                "docker run failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.files.log)?;
+        tokio::process::Command::new("docker")
+            .args(["logs", "--follow", &self.name])
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .kill_on_drop(true)
+            .spawn()
+            .context("docker logs")
+    }
+
+    async fn wait_healthy(&self) -> Result<()> {
+        let name = self.name.clone();
+        wait_healthy(&self.base, &self.files.log, || {
+            let out = docker()
+                .args(["inspect", "--format", "{{.State.Running}}", &name])
+                .output()?;
+            Ok(String::from_utf8_lossy(&out.stdout).trim() == "true")
+        })
+        .await
+    }
+}
+
+#[async_trait]
+impl Restart for StartedContainer {
+    async fn restart(&self, env: &[(&str, &str)]) -> Result<()> {
+        {
+            let mut logs = self.logs.lock().await;
+            docker_ok(&["rm", "--force", &self.name], "removing the container")?;
+            let _ = logs.kill().await;
+            *logs = self.run(env)?;
+        }
+        self.wait_healthy().await
     }
 }
 
@@ -369,54 +502,32 @@ async fn start_container(config: &AcceptConfig, image: &str) -> Result<StartedCo
         log: dir.path().join("server.log"),
         db: data.join("tg-mcp.db"),
     };
-    let name = format!("tgmcp-accept-{}", crate::run::new_run_id());
-    let env = container_env(config, &base);
-    let keys: Vec<&str> = env.iter().map(|(k, _)| *k).collect();
-    let mut args = docker_run_args(&name, &image, port, &data, &keys);
-    if let Some(model) = &config.stt_model {
-        let model = std::fs::canonicalize(model)
-            .with_context(|| format!("{}: {}", crate::config::STT_MODEL, model.display()))?;
-        // Before the image, the last argument.
-        args.insert(
-            args.len() - 1,
-            format!("--volume={}:{CONTAINER_STT_MODEL}:ro", model.display()),
-        );
-    }
-    let out = docker()
-        .args(&args)
-        .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
-        .stdin(Stdio::null())
-        .output()
-        .context("docker run")?;
-    if !out.status.success() {
-        bail!(
-            "docker run failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
-    }
-    let log = std::fs::File::create(&files.log)?;
-    let logs = tokio::process::Command::new("docker")
-        .args(["logs", "--follow", &name])
-        .stdin(Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        .kill_on_drop(true)
-        .spawn()
-        .context("docker logs")?;
-    let started = StartedContainer {
+    let model_volume = match &config.stt_model {
+        Some(model) => {
+            let model = std::fs::canonicalize(model)
+                .with_context(|| format!("{}: {}", crate::config::STT_MODEL, model.display()))?;
+            Some(format!(
+                "--volume={}:{CONTAINER_STT_MODEL}:ro",
+                model.display()
+            ))
+        }
+        None => None,
+    };
+    let mut started = StartedContainer {
         base: base.clone(),
+        port,
         files,
-        name: name.clone(),
-        _logs: logs,
+        name: format!("tgmcp-accept-{}", crate::run::new_run_id()),
+        image,
+        data,
+        env: container_env(config, &base),
+        model_volume,
+        logs: tokio::sync::Mutex::new(placeholder_child()?),
         _dir: dir,
     };
-    wait_healthy(&base, &started.files.log, || {
-        let out = docker()
-            .args(["inspect", "--format", "{{.State.Running}}", &name])
-            .output()?;
-        Ok(String::from_utf8_lossy(&out.stdout).trim() == "true")
-    })
-    .await?;
+    let logs = started.run(&[])?;
+    *started.logs.get_mut() = logs;
+    started.wait_healthy().await?;
     Ok(started)
 }
 

@@ -362,6 +362,16 @@ impl Run {
             "Login flow: {by} accepted the QR{password}, Consent granted `{}`",
             grant.scope
         ));
+        self.session_of(who, grant).await
+    }
+
+    /// A new MCP session of a Grant the scenario already holds, e.g. after
+    /// [`crate::world::Restart`], its `whoami` checked again.
+    pub async fn reopen(&mut self, who: Who, grant: &Grant) -> Result<McpSession> {
+        self.session_of(who, grant.clone()).await
+    }
+
+    async fn session_of(&mut self, who: Who, grant: Grant) -> Result<McpSession> {
         let session = McpSession::open(&self.world, grant).await?;
         let me = session
             .call("whoami", Value::Object(Default::default()))

@@ -22,6 +22,7 @@ use rmcp::{
 use serde::{Deserialize, Serialize};
 
 mod arguments;
+mod bots;
 mod drafts;
 mod prompts;
 mod scoped;
@@ -348,6 +349,7 @@ impl TgMcp {
             .with(Scope::Read, Self::read_tools())
             .with(Scope::Read, Self::draft_read_tools())
             .with(Scope::Draft, Self::draft_tools())
+            .with(Scope::Bots, Self::bot_tools())
             .with(Scope::Write, Self::send_tools())
     }
 

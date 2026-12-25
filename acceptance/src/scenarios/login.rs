@@ -1,6 +1,6 @@
 //! `login`: the Login flow end to end, the Driver accepting the QR, the Cloud
-//! password typed, Consent offering three levels with Read only selected
-//! (ADR-0011), and `whoami` answering as the Test account (acceptance §1
+//! password typed, Consent offering checkboxes with only Read ticked
+//! (ADR-0012), and `whoami` answering as the Test account (acceptance §1
 //! without the stopwatch, and §2).
 
 use anyhow::{Result, ensure};
@@ -15,39 +15,49 @@ use crate::{
 
 pub const SCENARIO: Scenario = Scenario {
     id: "login",
-    title: "Log in through the QR, the Cloud password and Consent (Read only by default); whoami is the Test account",
+    title: "Log in through the QR, the Cloud password and Consent (only Read ticked by default); whoami is the Test account",
     run: |run| Box::pin(login(run)),
 };
 
 async fn login(run: &mut Run) -> Result<()> {
-    // Consent: three radio buttons, Read only selected though the client
-    // asked for every Scope, as clients do; Allow left as served grants `read`.
-    let mut flow = LoginFlow::start(&run.world, &["draft", "write"]).await?;
+    // Consent: Read ticked and disabled, Drafts, Bots and Write unticked
+    // though the client asked for every Scope, as clients do; Allow left as
+    // served grants `read`.
+    let mut flow = LoginFlow::start(&run.world, &["draft", "bots", "write"]).await?;
     flow.wait_logged_in(&run.world, Who::TestAccount).await?;
     let consent = flow.consent_page().await?;
     let form = Form::find(&consent, &format!("{}/consent", flow.login_path))?;
-    let levels = form.radios("scope");
+    let boxes = form.checkboxes("scope");
     ensure!(
-        levels
+        boxes
             == [
-                ("read".to_string(), true),
                 ("draft".to_string(), false),
+                ("bots".to_string(), false),
                 ("write".to_string(), false),
             ],
-        "Consent offers {levels:?}, not Read only / Drafts / Write with Read only selected"
+        "Consent offers {boxes:?}, not Drafts / Bots / Write unticked"
+    );
+    let read = form
+        .controls
+        .iter()
+        .filter(|c| c.kind == "checkbox" && c.disabled)
+        .collect::<Vec<_>>();
+    ensure!(
+        read.len() == 1 && read[0].checked && read[0].name.is_none(),
+        "Consent's Read box is not one ticked, disabled box: {read:?}"
     );
     ensure!(
-        form.checkboxes("scope").is_empty(),
-        "Consent still has a scope checkbox"
+        form.radios("scope").is_empty(),
+        "Consent still has a scope radio button"
     );
     let code = flow.allow(&consent, &[]).await?;
     let grant = flow.token(&code).await?;
     ensure!(
         grant.scope == "read",
-        "a read-only Consent granted `{}`",
+        "a Consent left as served granted `{}`",
         grant.scope
     );
-    run.passed("Consent: three radio buttons, Read only selected though the client asked for draft and write; left so, it grants `read`");
+    run.passed("Consent: Read ticked and disabled, Drafts, Bots and Write unticked though the client asked for them; left so, it grants `read`");
     let session = run.open_session(Who::TestAccount, grant).await?;
     let tools = session.tools().await?;
     ensure!(

@@ -39,8 +39,8 @@ use crate::{
     fixtures,
     invariants::{LogSource, Observed},
     world::{
-        Driver, EntityKind, Party, Peer, PeerFile, PeerPlace, PublicBot, ReadState, SeenDraft,
-        SeenEntity, SeenMessage, Server, World,
+        Driver, EntityKind, Party, Peer, PeerFile, PeerPlace, PublicBot, ReadState, Restart,
+        SeenDraft, SeenEntity, SeenMessage, Server, World,
     },
 };
 use tg_mcp::tg::markdown::EntityKind as Markdown;
@@ -528,7 +528,7 @@ impl FakeWorldBuilder {
             accepted,
             connector: connector.clone(),
         });
-        let (server, keep, observed) = serve(login, connector.clone()).await?;
+        let (server, keep, observed, restart) = serve(login, connector.clone()).await?;
         Ok(FakeWorld {
             world: Arc::new(World {
                 name: "fake",
@@ -547,6 +547,7 @@ impl FakeWorldBuilder {
                     poll: Duration::from_millis(20),
                 },
                 observed: Some(observed),
+                restart: Some(restart),
                 account_names,
                 _keep: keep,
             }),
@@ -564,15 +565,6 @@ impl FakeWorld {
     /// the Peer (without one).
     pub async fn start() -> Result<Self> {
         Self::builder().start().await
-    }
-}
-
-/// Stops the in-process server when the world goes.
-struct Shutdown(CancellationToken);
-
-impl Drop for Shutdown {
-    fn drop(&mut self) {
-        self.0.cancel();
     }
 }
 
@@ -595,53 +587,126 @@ const RELAXED_LIMITS: &[(&str, &str)] = &[
 
 type Keep = Vec<Box<dyn std::any::Any + Send + Sync>>;
 
+/// The in-process server under test: one port and one database, restartable
+/// with other variables ([`Restart`]).
+struct FakeServer {
+    addr: SocketAddr,
+    base: String,
+    dir: tempfile::TempDir,
+    login: Arc<dyn Login>,
+    connector: FakeConnector,
+    /// The running server's shutdown, and the task serving it.
+    running: tokio::sync::Mutex<(CancellationToken, tokio::task::JoinHandle<()>)>,
+}
+
+impl FakeServer {
+    /// Serves on `listener` with `env` over the usual variables.
+    async fn serve(
+        &self,
+        listener: tokio::net::TcpListener,
+        env: &[(&str, &str)],
+    ) -> Result<(CancellationToken, tokio::task::JoinHandle<()>)> {
+        let config = fake_config(&self.base, env)?;
+        let pool = db::open(&self.dir.path().join("tg-mcp.db")).await?;
+        let vault = Arc::new(Vault::new(pool.clone(), TokenTtl::default()));
+        let deps = Deps {
+            vault,
+            clients: ClientRegistry::new(pool),
+            login: self.login.clone(),
+            connector: Arc::new(self.connector.clone()),
+            stt: None,
+        };
+        let shutdown = CancellationToken::new();
+        let app = tg_mcp::app(&config, deps, shutdown.clone());
+        let stop = shutdown.clone();
+        let task = tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(stop.cancelled_owned())
+            .await;
+        });
+        Ok((shutdown, task))
+    }
+}
+
+#[async_trait]
+impl Restart for FakeServer {
+    async fn restart(&self, env: &[(&str, &str)]) -> Result<()> {
+        let mut running = self.running.lock().await;
+        running.0.cancel();
+        // An MCP session still open would hold a graceful shutdown up.
+        let task = &mut running.1;
+        if tokio::time::timeout(Duration::from_secs(5), &mut *task)
+            .await
+            .is_err()
+        {
+            task.abort();
+        }
+        let listener = tokio::net::TcpListener::bind(self.addr).await?;
+        *running = self.serve(listener, env).await?;
+        Ok(())
+    }
+}
+
+impl Drop for FakeServer {
+    fn drop(&mut self) {
+        if let Ok(running) = self.running.try_lock() {
+            running.0.cancel();
+        }
+    }
+}
+
+/// The server's configuration: the fake Telegram, relaxed limits, and `env` over them.
+fn fake_config(base: &str, env: &[(&str, &str)]) -> Result<Config> {
+    Config::from_lookup(
+        |key| {
+            if let Some((_, v)) = env.iter().find(|(k, _)| *k == key) {
+                return Some(v.to_string());
+            }
+            match key {
+                "TG_MCP_PUBLIC_URL" => Some(base.to_string()),
+                "TG_MCP_FAKE_TELEGRAM" => Some("1".into()),
+                _ => RELAXED_LIMITS
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, v)| v.to_string()),
+            }
+        },
+        None,
+    )
+}
+
 async fn serve(
     login: Arc<dyn Login>,
     connector: FakeConnector,
-) -> Result<(Server, Keep, Observed)> {
+) -> Result<(Server, Keep, Observed, Arc<dyn Restart>)> {
     let dir = tempfile::tempdir()?;
     let log = capture_logs();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let base = format!("http://{}", listener.local_addr()?);
-    let config = Config::from_lookup(
-        |key| match key {
-            "TG_MCP_PUBLIC_URL" => Some(base.clone()),
-            "TG_MCP_FAKE_TELEGRAM" => Some("1".into()),
-            _ => RELAXED_LIMITS
-                .iter()
-                .find(|(k, _)| *k == key)
-                .map(|(_, v)| v.to_string()),
-        },
-        None,
-    )?;
-    let pool = db::open(&dir.path().join("tg-mcp.db")).await?;
-    let vault = Arc::new(Vault::new(pool.clone(), TokenTtl::default()));
-    let deps = Deps {
-        vault,
-        clients: ClientRegistry::new(pool),
+    let addr = listener.local_addr()?;
+    let base = format!("http://{addr}");
+    let db = dir.path().join("tg-mcp.db");
+    let mut server = FakeServer {
+        addr,
+        base: base.clone(),
+        dir,
         login,
-        connector: Arc::new(connector),
-        stt: None,
+        connector,
+        running: tokio::sync::Mutex::new((CancellationToken::new(), tokio::spawn(async {}))),
     };
-    let shutdown = CancellationToken::new();
-    let app = tg_mcp::app(&config, deps, shutdown.clone());
-    let stop = shutdown.clone();
-    tokio::spawn(async move {
-        let _ = axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .with_graceful_shutdown(stop.cancelled_owned())
-        .await;
-    });
+    *server.running.get_mut() = server.serve(listener, &[]).await?;
+    let server = Arc::new(server);
     let observed = Observed {
         log: LogSource::Memory(log),
-        db: dir.path().join("tg-mcp.db"),
+        db,
     };
     Ok((
         Server { base },
-        vec![Box::new(Shutdown(shutdown)), Box::new(dir)],
+        vec![Box::new(server.clone())],
         observed,
+        server,
     ))
 }
 

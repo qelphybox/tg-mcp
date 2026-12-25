@@ -430,8 +430,8 @@ pub async fn consent_page(
     };
     let target = redirect_target(&request.redirect_uri);
     let account_name = logged_in.account.display_name();
-    // Read only is selected when the page opens, whatever the client asked
-    // for: clients ask for every advertised Scope by default (ADR-0011).
+    // Only Read is ticked when the page opens, whatever the client asked
+    // for: clients ask for every advertised Scope by default (ADR-0012).
     pages::consent(
         StatusCode::OK,
         &pages::ConsentView {
@@ -446,14 +446,16 @@ pub async fn consent_page(
     )
 }
 
-/// The Consent form: `decision` (`allow` or `deny`) and the level picked,
-/// `scope=read`, `scope=draft` or `scope=write`, as the browser posts them
-/// (`scope=draft&decision=allow`). Anything else is ignored, such as the
-/// `send` and `organize` boxes and the chats of a screen loaded before 0.5.0.
+/// The Consent form: `decision` (`allow` or `deny`) and the boxes ticked,
+/// `scope=draft`, `scope=bots` and `scope=write`, as the browser posts them
+/// (`scope=draft&scope=bots&decision=allow`; ADR-0012). `scope=read` is
+/// always granted, and a level picked on a screen of 0.5.0 to 0.7.0 is the
+/// same name, so it gets what it meant. Anything else is ignored, such as
+/// the `send` and `organize` boxes and the chats of a screen loaded before 0.5.0.
 #[derive(Debug, Default)]
 pub struct ConsentForm {
     decision: String,
-    level: Option<Scope>,
+    ticked: Scopes,
 }
 
 impl ConsentForm {
@@ -463,8 +465,7 @@ impl ConsentForm {
             .fold(ConsentForm::default(), |mut form, (key, value)| {
                 match (key.as_str(), Scope::parse(&value)) {
                     ("decision", _) if form.decision.is_empty() => form.decision = value,
-                    // A hand-made form naming several gets the highest it named.
-                    ("scope", Some(scope)) => form.level = form.level.max(Some(scope)),
+                    ("scope", Some(scope)) => form.ticked = form.ticked.with(scope),
                     _ => {}
                 }
                 form
@@ -472,10 +473,10 @@ impl ConsentForm {
     }
 
     /// The Scopes the user allowed, as a Grant gets them: `read` and the
-    /// level picked, no higher than the operator's switch. A hand-made form
-    /// can't get more.
+    /// boxes ticked (Write brings Drafts and Bots, ticked or not), none the
+    /// operator's switch doesn't allow. A hand-made form can't get more.
     fn scopes(&self, writes: Writes) -> Scopes {
-        writes.cap(Scopes::up_to(self.level.unwrap_or(Scope::Read)))
+        writes.cap(self.ticked)
     }
 }
 
@@ -494,7 +495,7 @@ pub async fn consent_submit(
     if !matches!(login.purpose, Purpose::Authorize(_)) {
         return not_an_authorization();
     }
-    // A hand-made form gets no level the screen didn't offer.
+    // A hand-made form gets no Scope the screen didn't offer.
     let scopes = form.scopes(auth.writes);
     drop(login);
     let Some(login) = auth.flows.take_login(&id) else {
@@ -689,17 +690,24 @@ mod tests {
     }
 
     #[test]
-    fn consent_grants_the_level_picked() {
+    fn consent_grants_the_boxes_ticked() {
         let form = posted(&[("decision", "allow")]);
         assert_eq!(form.decision, "allow");
         assert_eq!(form.scopes(Writes::On), Scopes::READ_ONLY);
-        for (level, granted) in [
-            ("read", "read"),
-            ("draft", "read draft"),
-            ("write", "read write"),
+        for (ticked, granted) in [
+            (&[][..], "read"),
+            (&["read"][..], "read"),
+            (&["draft"][..], "read draft"),
+            (&["bots"][..], "read bots"),
+            (&["draft", "bots"][..], "read draft bots"),
+            (&["write"][..], "read write"),
+            (&["draft", "bots", "write"][..], "read write"),
+            (&["bots", "write"][..], "read write"),
         ] {
-            let form = posted(&[("scope", level), ("decision", "allow")]);
-            assert_eq!(form.scopes(Writes::On).to_string(), granted, "{level}");
+            let mut pairs: Vec<_> = ticked.iter().map(|v| ("scope", *v)).collect();
+            pairs.push(("decision", "allow"));
+            let form = posted(&pairs);
+            assert_eq!(form.scopes(Writes::On).to_string(), granted, "{ticked:?}");
         }
     }
 
@@ -707,10 +715,15 @@ mod tests {
     fn consent_grants_no_more_than_the_operators_switch() {
         let write = posted(&[("scope", "write"), ("decision", "allow")]);
         let draft = posted(&[("scope", "draft"), ("decision", "allow")]);
+        let bots = posted(&[("scope", "bots"), ("decision", "allow")]);
+        let both = posted(&[("scope", "draft"), ("scope", "bots"), ("decision", "allow")]);
         assert_eq!(write.scopes(Writes::Drafts), Scopes::READ_DRAFT);
         assert_eq!(draft.scopes(Writes::Drafts), Scopes::READ_DRAFT);
-        assert_eq!(write.scopes(Writes::Off), Scopes::READ_ONLY);
-        assert_eq!(draft.scopes(Writes::Off), Scopes::READ_ONLY);
+        assert_eq!(bots.scopes(Writes::Drafts), Scopes::READ_ONLY);
+        assert_eq!(both.scopes(Writes::Drafts), Scopes::READ_DRAFT);
+        for form in [write, draft, bots, both] {
+            assert_eq!(form.scopes(Writes::Off), Scopes::READ_ONLY);
+        }
     }
 
     #[test]
@@ -730,8 +743,10 @@ mod tests {
         // A screen of before 0.5.0 with its Drafts box ticked: Drafts, as it meant.
         let old = posted(&[("scope", "draft"), ("scope", "send"), ("decision", "allow")]);
         assert_eq!(old.scopes(Writes::On), Scopes::READ_DRAFT);
-        // Several levels named: the highest.
-        let both = posted(&[("scope", "write"), ("scope", "read"), ("decision", "allow")]);
-        assert_eq!(both.scopes(Writes::On), Scopes::READ_WRITE);
+        // A screen of 0.5.0 to 0.7.0, one level picked: that level.
+        let level = posted(&[("scope", "write"), ("decision", "allow")]);
+        assert_eq!(level.scopes(Writes::On), Scopes::READ_WRITE);
+        let level = posted(&[("scope", "read"), ("decision", "allow")]);
+        assert_eq!(level.scopes(Writes::On), Scopes::READ_ONLY);
     }
 }

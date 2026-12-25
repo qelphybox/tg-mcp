@@ -65,18 +65,28 @@ label.scope { display: flex; gap: 12px; align-items: flex-start; font-weight: 40
 label.scope:has(input:checked) { background: var(--tint); border-color: var(--tint-line); }
 label.scope > span:not(.ico) { order: 2; flex: 1; }
 label.scope input { order: 3; }
-label.scope input:disabled { display: none; }
 .ico { flex: none; width: 34px; height: 34px; border-radius: 11px; display: flex; align-items: center; justify-content: center; color: #F3D9F6; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.08); }
 label.scope:has(input:checked) .ico { background: rgba(228,178,234,.16); border-color: var(--tint-line); }
 
-/* The levels are radio buttons. */
-label.scope input.level { -webkit-appearance: none; appearance: none; flex: none; width: 22px; height: 22px; margin: 6px 0 0; border-radius: 50%;
-  background: transparent; border: 2px solid rgba(255,255,255,.3); cursor: pointer; transition: border-color .2s ease-out, box-shadow .2s ease-out; }
-label.scope input.level:checked { border-color: var(--accent); background: var(--accent); box-shadow: inset 0 0 0 4px var(--on-accent); }
-label.scope input.level:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The Scopes are checkboxes (ADR-0012); Read is ticked and disabled. */
+label.scope input.flag { -webkit-appearance: none; appearance: none; flex: none; width: 22px; height: 22px; margin: 6px 0 0; border-radius: 7px;
+  background: transparent no-repeat center / 14px; border: 2px solid rgba(255,255,255,.3); cursor: pointer; transition: border-color .2s ease-out, background-color .2s ease-out; }
+label.scope input.flag:checked,
+main:has(input.flag[value="write"]:checked) label.scope.draft input.flag,
+main:has(input.flag[value="write"]:checked) label.scope.bots input.flag { border-color: var(--accent); background-color: var(--accent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231F0F24' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 5 5 9-10'/%3E%3C/svg%3E"); }
+label.scope input.flag:disabled { cursor: default; opacity: .6; }
+label.scope:has(input.flag:disabled) { cursor: default; }
+label.scope input.flag:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Write ticked: Drafts and Bots read as included, whatever their own box. */
+main:has(input.flag[value="write"]:checked) label.scope.draft,
+main:has(input.flag[value="write"]:checked) label.scope.bots { background: var(--tint); border-color: var(--tint-line); pointer-events: none; }
+main:has(input.flag[value="write"]:checked) label.scope.draft .ico,
+main:has(input.flag[value="write"]:checked) label.scope.bots .ico { background: rgba(228,178,234,.16); border-color: var(--tint-line); }
+main:has(input.flag[value="write"]:checked) span.included { display: inline; font-weight: 600; }
 
 /* What it can't do, how to disconnect, when to deny: each with its icon. */
-p.read-only, p.drafts, p.writes { color: var(--fg); font-weight: 500; font-size: 15px; padding-left: 28px; background: no-repeat 0 2px / 18px
+p.read-only, p.drafts, p.writes, p.bots { color: var(--fg); font-weight: 500; font-size: 15px; padding-left: 28px; background: no-repeat 0 2px / 18px
   url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239FE2BF' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z'/%3E%3Cpath d='m9 12 2 2 4-4'/%3E%3C/svg%3E"); }
 p.note { padding: 14px 16px 14px 44px; border-radius: 16px; background: var(--soft) no-repeat 16px 16px / 18px
   url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23C9B3FF' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 11v5M12 8h.01'/%3E%3C/svg%3E");
@@ -85,13 +95,16 @@ p.note b { color: var(--fg); }
 p.deny { padding-left: 28px; background: no-repeat 0 1px / 18px
   url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23FFB3C1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 9v4M12 17h.01'/%3E%3Cpath d='M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z'/%3E%3C/svg%3E"); }
 
-/* What the level picked shows, kept in step by CSS alone (the page runs no
-   script). Served, Read only is picked and its wording shows. */
-main:has(input.level:checked:not([value="read"])) span.read-only,
-main:has(input.level:checked:not([value="read"])) p.read-only { display: none; }
-main:has(input.level[value="draft"]:checked) span.drafts { display: inline; }
-main:has(input.level[value="draft"]:checked) p.drafts { display: block; }
-main:has(input.level[value="write"]:checked) p.writes { display: block; }
+/* What the boxes ticked show, kept in step by CSS alone (the page runs no
+   script). Served, only Read is ticked and its wording shows. Bots touches
+   no chat, so it leaves the chats' wording as it is. */
+main:has(input.flag[value="draft"]:checked) .read-only,
+main:has(input.flag[value="write"]:checked) .read-only { display: none; }
+main:has(input.flag[value="draft"]:checked):not(:has(input.flag[value="write"]:checked)) span.drafts { display: inline; }
+main:has(input.flag[value="draft"]:checked):not(:has(input.flag[value="write"]:checked)) p.drafts { display: block; }
+main:has(input.flag[value="write"]:checked) p.writes { display: block; }
+main:has(input.flag[value="bots"]:checked) p.bots,
+main:has(input.flag[value="write"]:checked) p.bots { display: block; }
 
 /* The Consent screen: the question, then the decision in a bar under it. */
 main.wide { max-width: 640px; padding: 0; overflow: clip; }

@@ -271,7 +271,7 @@ pub struct ConsentView<'a> {
     pub redirect_is_loopback: bool,
     pub account_name: &'a str,
     pub account_username: Option<&'a str>,
-    /// The operator's switch: which levels the page offers (`TG_MCP_WRITES`).
+    /// The operator's switch: which Scopes the page offers (`TG_MCP_WRITES`).
     pub writes: Writes,
 }
 
@@ -281,6 +281,9 @@ const READ_ICON: &str = r#"<svg width="18" height="18" viewBox="0 0 24 24" fill=
 /// A pencil: Drafts.
 const DRAFT_ICON: &str = r#"<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>"#;
 
+/// A robot: bots.
+const BOTS_ICON: &str = r#"<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4M9 13h.01M15 13h.01M9 17h6"/></svg>"#;
+
 /// A paper plane: writing.
 const WRITE_ICON: &str = r#"<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>"#;
 
@@ -288,10 +291,11 @@ const WRITE_ICON: &str = r#"<svg width="18" height="18" viewBox="0 0 24 24" fill
 /// marked unverified. Names lose hidden characters (a right-to-left override
 /// could reverse the sentence) before they are escaped.
 ///
-/// The levels are radio buttons, Read only / Drafts / Write, with Read only
-/// selected as served whatever the client asked for (ADR-0011); a server
-/// whose operator allows less offers less, and a read-only one shows `read`
-/// as fixed. Picking a level swaps the wording for what it means (CSS only).
+/// The Scopes are checkboxes (ADR-0012): Read shown ticked and disabled,
+/// Drafts, Bots and Write unticked as served whatever the client asked for. A
+/// server whose operator allows less offers less (Read and Drafts, or Read
+/// alone). Ticking Write shows Drafts and Bots as included, and ticking a box
+/// swaps the wording for what it means, by CSS alone: the page runs no script.
 fn consent_body(view: &ConsentView<'_>) -> String {
     let recipient = if view.redirect_is_loopback {
         "an app on this computer (localhost)".to_string()
@@ -307,25 +311,19 @@ fn consent_body(view: &ConsentView<'_>) -> String {
         "" => "The app gave no name.".to_string(),
         name => format!("The app calls itself “{}” (not verified).", esc(name)),
     };
-    let levels = if view.writes == Writes::Off {
-        format!(
-            r#"
-    <label class="scope"><span class="ico">{READ_ICON}</span><input type="checkbox" checked disabled> <span><b>Read</b> chats and messages, and download their media. Always included.</span></label>"#
-        )
-    } else {
-        view.writes.levels().map(level).collect()
-    };
+    let boxes: String = view.writes.offered().map(scope_box).collect();
     format!(
         r#"<form method="post" action="/login/{id}/consent" class="consent">
 <div class="who">
   <h1 class="ask">Allow <b>{recipient}</b> <span class="read-only">read-only </span><span class="drafts" hidden>drafts-only </span>access to all chats of <b>{account}</b>{username}?</h1>
 <p class="muted">{client}</p>
   <fieldset class="scopes">
-    <legend class="muted">It may:</legend>{levels}
+    <legend class="muted">It may:</legend>{boxes}
   </fieldset>
-  <p class="muted read-only">It can only read: it can't send, edit or delete anything.</p>
-  <p class="muted drafts" hidden>It can only write drafts, which stay in your message field until you send them: it can't send, react, edit or delete anything.</p>
-  <p class="muted writes" hidden>Its messages go out at once, as you, to any chat or person it can name. Whether you are asked first is up to the app. It can't edit, delete or forward messages.</p>
+  <p class="muted read-only">In your chats it can only read: it can't send, edit or delete anything.</p>
+  <p class="muted drafts" hidden>In your chats it can only write drafts, which stay in your message field until you send them: it can't send, react, edit or delete anything.</p>
+  <p class="muted writes" hidden>Its messages go out at once, as you, to any chat or person it can name. Whether you are asked first is up to the app. It can't delete or forward messages.</p>
+  <p class="muted bots" hidden>It reaches a bot only after you paste that bot's token on a separate page, never in the chat. What it deploys runs as the bot, not as you.</p>
   <p class="muted note"><b>To disconnect later</b>, end the <b>Unofficial MCP Server</b> session in Telegram → Settings → Devices. Removing or disconnecting this server in the app alone does not end that session.</p>
 </div>
 <div class="actions">
@@ -341,26 +339,39 @@ fn consent_body(view: &ConsentView<'_>) -> String {
     )
 }
 
-/// One level's radio button on Consent; Read only is the one selected.
-fn level(scope: Scope) -> String {
+/// One Scope's checkbox on Consent. Read is ticked and disabled (always
+/// granted, never posted); the others are unticked. Drafts and Bots carry the
+/// note that Write includes them, shown when Write is ticked.
+fn scope_box(scope: Scope) -> String {
     let (icon, what) = match scope {
         Scope::Read => (
             READ_ICON,
-            "<b>Read only</b>: read chats and messages, and download their media.",
+            "<b>Read</b> chats and messages, and download their media. Always included.",
         ),
         Scope::Draft => (
             DRAFT_ICON,
-            "<b>Drafts</b>: read, and write drafts in any of your chats for you to send. It sends nothing itself.",
+            "<b>Drafts</b>: write drafts in any of your chats for you to send. It sends nothing itself.",
+        ),
+        Scope::Bots => (
+            BOTS_ICON,
+            "<b>Bots</b>: deploy and run the bots you connect on a separate page; nothing in your chats.",
         ),
         Scope::Write => (
             WRITE_ICON,
-            "<b>Write</b>: read, and send messages as you, react, mark chats as read and write drafts, in any of your chats.",
+            "<b>Write</b>: send messages as you, react, edit and pin your messages, mark chats as read, in any of your chats. Includes Drafts and Bots.",
         ),
     };
-    let checked = if scope == Scope::Read { " checked" } else { "" };
+    let input = match scope {
+        Scope::Read => r#"<input type="checkbox" class="flag" checked disabled>"#.to_string(),
+        _ => format!(r#"<input type="checkbox" class="flag" name="scope" value="{scope}">"#),
+    };
+    let included = match scope {
+        Scope::Draft | Scope::Bots => r#"<span class="included" hidden> Included in Write.</span>"#,
+        _ => "",
+    };
     format!(
         r#"
-    <label class="scope"><span class="ico">{icon}</span><input type="radio" class="level" name="scope" value="{scope}"{checked}> <span>{what}</span></label>"#
+    <label class="scope {scope}"><span class="ico">{icon}</span>{input} <span>{what}{included}</span></label>"#
     )
 }
 
@@ -595,11 +606,14 @@ mod tests {
         assert!(muted_containing(&html, "gave no name").is_some(), "{html}");
     }
 
-    /// The `scope` radio buttons as served: (value, checked).
-    fn radios(html: &str) -> Vec<(String, bool)> {
+    /// The `scope` checkboxes as served: (value, checked), and whether any
+    /// radio button is left.
+    fn boxes(html: &str) -> Vec<(String, bool)> {
+        assert!(!html.contains(r#"type="radio""#), "{html}");
         html.split("<input ")
             .skip(1)
-            .filter(|tag| tag.starts_with(r#"type="radio""#))
+            .filter(|tag| tag.starts_with(r#"type="checkbox""#))
+            .filter(|tag| !tag[..tag.find('>').unwrap()].contains("disabled"))
             .map(|tag| {
                 let tag = &tag[..tag.find('>').unwrap()];
                 assert!(tag.contains(r#"name="scope""#), "{tag}");
@@ -610,8 +624,13 @@ mod tests {
             .collect()
     }
 
+    /// Read's box: ticked, disabled, never posted.
+    fn read_box(html: &str) -> bool {
+        html.contains(r#"<input type="checkbox" class="flag" checked disabled>"#)
+    }
+
     #[test]
-    fn the_page_offers_three_levels_with_read_only_selected() {
+    fn the_page_offers_three_boxes_besides_read_none_ticked() {
         let html = consent_body(&view("Claude", "claude.ai", false));
         let page = text(&shown(&html));
         assert!(
@@ -619,64 +638,97 @@ mod tests {
             "{page}"
         );
         for line in [
-            "Read only: read chats and messages, and download their media.",
-            "Drafts: read, and write drafts in any of your chats for you to send. It sends \
-             nothing itself.",
-            "Write: read, and send messages as you, react, mark chats as read and write \
-             drafts, in any of your chats.",
-            "It can only read: it can't send, edit or delete anything.",
+            "Read chats and messages, and download their media. Always included.",
+            "Drafts: write drafts in any of your chats for you to send. It sends nothing itself.",
+            "Bots: deploy and run the bots you connect on a separate page; nothing in your chats.",
+            "Write: send messages as you, react, edit and pin your messages, mark chats as \
+             read, in any of your chats. Includes Drafts and Bots.",
+            "In your chats it can only read: it can't send, edit or delete anything.",
         ] {
             assert!(page.contains(line), "{line}: {page}");
         }
-        assert!(!page.contains("drafts-only"), "{page}");
-        assert!(!page.contains("go out at once"), "{page}");
-        // Read only selected when served, nothing above it, whatever was asked for.
+        for not_yet in [
+            "drafts-only",
+            "go out at once",
+            "Included in Write",
+            "paste",
+        ] {
+            assert!(!page.contains(not_yet), "{not_yet}: {page}");
+        }
+        // Only Read ticked when served, whatever was asked for.
+        assert!(read_box(&html), "{html}");
         assert_eq!(
-            radios(&html),
+            boxes(&html),
             [
-                ("read".to_string(), true),
                 ("draft".to_string(), false),
+                ("bots".to_string(), false),
                 ("write".to_string(), false),
             ]
         );
         assert_eq!(html.matches(" checked").count(), 1, "{html}");
-        assert!(!html.contains("checkbox"), "{html}");
     }
 
     #[test]
-    fn each_levels_wording_is_in_the_page_for_its_radio_to_show() {
+    fn each_boxs_wording_is_in_the_page_for_css_to_show() {
         let html = consent_body(&view("Claude", "claude.ai", false));
         let all = text(&html);
         for line in [
-            "It can only write drafts, which stay in your message field until you send them: \
-             it can't send, react, edit or delete anything.",
+            "In your chats it can only write drafts, which stay in your message field until \
+             you send them: it can't send, react, edit or delete anything.",
             "Its messages go out at once, as you, to any chat or person it can name. Whether \
-             you are asked first is up to the app. It can't edit, delete or forward messages.",
+             you are asked first is up to the app. It can't delete or forward messages.",
+            "It reaches a bot only after you paste that bot's token on a separate page, never \
+             in the chat. What it deploys runs as the bot, not as you.",
         ] {
             assert!(all.contains(line), "{line}: {all}");
         }
         for hidden in [
             r#"<p class="muted drafts" hidden>"#,
             r#"<p class="muted writes" hidden>"#,
+            r#"<p class="muted bots" hidden>"#,
             r#"<span class="drafts" hidden>drafts-only </span>"#,
         ] {
             assert!(html.contains(hidden), "{hidden}: {html}");
         }
+        // Write's inclusion of Drafts and Bots is marked on both, for CSS to show.
+        for scope in ["draft", "bots"] {
+            let at = html
+                .find(&format!(r#"<label class="scope {scope}">"#))
+                .unwrap();
+            let label = &html[at..at + html[at..].find("</label>").unwrap()];
+            assert!(
+                label.contains(r#"<span class="included" hidden> Included in Write.</span>"#),
+                "{label}"
+            );
+        }
     }
 
     #[test]
-    fn a_drafts_only_server_offers_two_levels() {
+    fn the_stylesheet_shows_write_including_the_others_without_script() {
+        let css = include_str!("pages.css");
+        for rule in [
+            r#"main:has(input.flag[value="write"]:checked) span.included { display: inline;"#,
+            r#"main:has(input.flag[value="write"]:checked) label.scope.draft input.flag,"#,
+            r#"main:has(input.flag[value="write"]:checked) label.scope.bots input.flag {"#,
+            r#"main:has(input.flag[value="write"]:checked) p.bots { display: block; }"#,
+        ] {
+            assert!(css.contains(rule), "{rule}");
+        }
+    }
+
+    #[test]
+    fn a_drafts_only_server_offers_read_and_drafts() {
         let html = consent_body(&ConsentView {
             writes: Writes::Drafts,
             ..view("Claude", "claude.ai", false)
         });
-        assert_eq!(
-            radios(&html),
-            [("read".to_string(), true), ("draft".to_string(), false)]
-        );
+        assert!(read_box(&html), "{html}");
+        assert_eq!(boxes(&html), [("draft".to_string(), false)]);
         let page = text(&shown(&html));
         assert!(!page.contains("Write:"), "{page}");
-        assert!(!html.contains(r#"value="write""#), "{html}");
+        assert!(!page.contains("Bots:"), "{page}");
+        assert!(!html.contains(r#"name="scope" value="write""#), "{html}");
+        assert!(!html.contains(r#"name="scope" value="bots""#), "{html}");
     }
 
     #[test]
@@ -691,14 +743,18 @@ mod tests {
             "{page}"
         );
         assert!(!html.contains(r#"name="scope""#), "{html}");
-        assert!(!page.contains("Drafts:"), "{page}");
-        assert!(!page.contains("Write:"), "{page}");
+        assert!(read_box(&html), "{html}");
+        for gone in ["Drafts:", "Bots:", "Write:"] {
+            assert!(!page.contains(gone), "{gone}: {page}");
+        }
         assert!(
             page.contains("Read chats and messages, and download their media. Always included."),
             "{page}"
         );
         assert!(
-            page.contains("It can only read: it can't send, edit or delete anything."),
+            page.contains(
+                "In your chats it can only read: it can't send, edit or delete anything."
+            ),
             "{page}"
         );
     }

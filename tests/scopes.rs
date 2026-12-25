@@ -1,6 +1,7 @@
-//! Scopes (ADR-0011): `read`, `read draft` or `read write`. Asked for at
-//! `/authorize`, chosen on Consent with three radio buttons, Read only
-//! selected when the page opens, carried by the Grant through its Tokens.
+//! Scopes (ADR-0012): flags, `read` always, `draft` and `bots` independent,
+//! `write` implying both. Asked for at `/authorize`, chosen on Consent with
+//! checkboxes, only Read ticked when the page opens, carried by the Grant
+//! through its Tokens.
 //! Grants stored with `draft` before 0.5.0 are `draft` again; those stored
 //! with `send` or `organize` and no `draft` are read-only and told to connect again.
 
@@ -15,6 +16,7 @@ const ALLOW: (&str, &str) = ("decision", "allow");
 const WRITE: (&str, &str) = ("scope", "write");
 const DRAFT: (&str, &str) = ("scope", "draft");
 const READ: (&str, &str) = ("scope", "read");
+const BOTS: (&str, &str) = ("scope", "bots");
 
 type Client = RunningService<RoleClient, ClientConfig>;
 
@@ -82,6 +84,20 @@ async fn the_token_response_says_what_consent_granted() {
         (Some("read write"), &[DRAFT, ALLOW], "read draft"),
         (Some("read write"), &[WRITE, ALLOW], "read write"),
         (Some("read draft"), &[DRAFT, ALLOW], "read draft"),
+        // The flags: Drafts and Bots alone or together; Write brings both.
+        (Some("read draft bots write"), &[BOTS, ALLOW], "read bots"),
+        (
+            Some("read draft bots write"),
+            &[DRAFT, BOTS, ALLOW],
+            "read draft bots",
+        ),
+        (
+            Some("read draft bots write"),
+            &[DRAFT, BOTS, WRITE, ALLOW],
+            "read write",
+        ),
+        (Some("bots"), &[WRITE, ALLOW], "read write"),
+        (None, &[BOTS, ALLOW], "read bots"),
         // Picked by the user though the app didn't ask.
         (None, &[WRITE, ALLOW], "read write"),
         (None, &[DRAFT, ALLOW], "read draft"),
@@ -109,15 +125,16 @@ async fn the_token_response_says_what_consent_granted() {
 }
 
 #[tokio::test]
-async fn consent_opens_with_read_only_selected_whatever_was_asked() {
+async fn consent_opens_with_only_read_ticked_whatever_was_asked() {
     let server = start(vec![account(42, "Alice")]).await;
     let client_id = server.register().await;
     for asked in [
         None,
         Some("read"),
         Some("draft"),
+        Some("bots"),
         Some("write"),
-        Some("read draft write"),
+        Some("read draft bots write"),
         Some("send organize"),
         Some("read draft send organize"),
     ] {
@@ -129,19 +146,20 @@ async fn consent_opens_with_read_only_selected_whatever_was_asked() {
             3,
             "{asked:?}: {html}"
         );
-        for radio in [
-            r#"<input type="radio" class="level" name="scope" value="read" checked>"#,
-            r#"<input type="radio" class="level" name="scope" value="draft">"#,
-            r#"<input type="radio" class="level" name="scope" value="write">"#,
+        for checkbox in [
+            r#"<input type="checkbox" class="flag" checked disabled>"#,
+            r#"<input type="checkbox" class="flag" name="scope" value="draft">"#,
+            r#"<input type="checkbox" class="flag" name="scope" value="bots">"#,
+            r#"<input type="checkbox" class="flag" name="scope" value="write">"#,
         ] {
-            assert!(html.contains(radio), "{asked:?} {radio}: {html}");
+            assert!(html.contains(checkbox), "{asked:?} {checkbox}: {html}");
         }
         assert_eq!(html.matches(" checked").count(), 1, "{asked:?}: {html}");
         assert!(
             html.contains(r#"<span class="read-only">read-only </span>"#),
             "{asked:?}: {html}"
         );
-        for gone in [r#"value="send""#, "consent/chats", r#"type="checkbox""#] {
+        for gone in [r#"value="send""#, "consent/chats", r#"type="radio""#] {
             assert!(!html.contains(gone), "{asked:?} {gone}: {html}");
         }
     }
@@ -159,6 +177,7 @@ async fn unknown_scopes_are_invalid_scope() {
         "read teleport",
         "READ",
         "Write",
+        "Bots",
         "read,write",
         &"read ".repeat(60),
     ] {
@@ -199,10 +218,14 @@ async fn refresh_keeps_the_grants_scopes_and_never_upgrades() {
     let (client_id, tokens) = server.login_scoped(Some("draft"), &[DRAFT, ALLOW]).await;
     let wider = refresh(&server, &client_id, &tokens, "read write").await;
     assert_eq!(wider["scope"], "read draft");
+
+    let (client_id, tokens) = server.login_scoped(Some("bots"), &[BOTS, ALLOW]).await;
+    let wider = refresh(&server, &client_id, &tokens, "read draft bots write").await;
+    assert_eq!(wider["scope"], "read bots");
 }
 
 #[tokio::test]
-async fn both_metadata_documents_advertise_read_draft_and_write() {
+async fn both_metadata_documents_advertise_read_draft_bots_and_write() {
     let server = start(vec![account(42, "Alice")]).await;
     for path in [
         "/.well-known/oauth-protected-resource/mcp",
@@ -212,7 +235,7 @@ async fn both_metadata_documents_advertise_read_draft_and_write() {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             body["scopes_supported"],
-            json!(["read", "draft", "write"]),
+            json!(["read", "draft", "bots", "write"]),
             "{path}"
         );
     }
@@ -289,6 +312,54 @@ async fn mcp_tells_each_grant_its_own_scopes() {
     }
     reader.cancel().await.unwrap();
     writer.cancel().await.unwrap();
+}
+
+/// Bots has no tool yet (#219, #220): a `bots` Grant lists what a reader
+/// lists, is told it is read-only in its chats, and a write is refused,
+/// naming the flag it lacks.
+#[tokio::test]
+async fn a_bots_grant_lists_the_read_tools_and_its_empty_router() {
+    let server = start(vec![account(42, "Alice")]).await;
+    let (_, reader) = server.login_scoped(None, &[ALLOW]).await;
+    let (_, bots) = server.login_scoped(Some("bots"), &[BOTS, ALLOW]).await;
+    let (_, both) = server.login_scoped(None, &[DRAFT, BOTS, ALLOW]).await;
+    assert_eq!(bots["scope"], "read bots");
+    assert_eq!(both["scope"], "read draft bots");
+    let reader = server.mcp(reader["access_token"].as_str().unwrap()).await;
+    let bots = server.mcp(bots["access_token"].as_str().unwrap()).await;
+    let both = server.mcp(both["access_token"].as_str().unwrap()).await;
+    assert_eq!(tool_names(&bots).await, tool_names(&reader).await);
+    let mut names = tool_names(&both).await;
+    assert!(names.contains(&"save_draft".to_string()));
+    names.retain(|name| name != "save_draft");
+    assert_eq!(names, tool_names(&reader).await);
+    assert!(instructions(&bots).contains("Read-only access"));
+
+    for (client, scope, has) in [
+        (&bots, "draft", "read bots"),
+        (&both, "write", "read draft bots"),
+    ] {
+        let name = if scope == "draft" {
+            "save_draft"
+        } else {
+            "send_message"
+        };
+        let refused = client
+            .call_tool(rmcp::model::CallToolRequestParams::new(name))
+            .await
+            .expect_err(name);
+        assert!(
+            refused.to_string().contains(&format!(
+                "{name} needs the `{scope}` Scope, which this connection was not granted (it \
+                 has: {has})"
+            )),
+            "{name}: {refused}"
+        );
+    }
+    assert!(server.connector.sent().of(42).is_empty());
+    for client in [reader, bots, both] {
+        client.cancel().await.unwrap();
+    }
 }
 
 /// A draft Grant sees the read tools and `save_draft`, nothing else; it

@@ -1,8 +1,9 @@
-//! Which Scope each tool needs (ADR-0011). A tool's Scope is the router it is
-//! declared in: [`super::TgMcp::scoped_tools`] puts each `#[tool_router(router = …)]`
-//! block under one Scope, so a new tool gets its Scope from the block it is
-//! written in and is never listed or called without it. Scopes are nested: a
-//! tool's Scope is met by its own level or any above it.
+//! Which Scope each tool needs (ADR-0012). A tool's Scope is the router it is
+//! declared in: [`super::TgMcp::scoped_tools`] puts each router under one
+//! Scope, so a new tool gets its Scope from the block it is written in and is
+//! never listed or called without it. Scopes are flags: a tool is listed and
+//! callable for exactly the sets that contain its Scope (`write` contains
+//! `draft` and `bots`), so each set of flags sees its own router's worth.
 //! It also holds every tool to the parameters its input schema lists
 //! ([`super::arguments`]).
 
@@ -109,22 +110,32 @@ impl<S: Send + Sync + 'static> ScopedTools<S> {
 /// whether connecting again would help.
 fn refusal(name: &str, scope: Scope, scopes: Scopes) -> String {
     let needs = format!("{name} needs the `{scope}` Scope");
+    // The boxes on Consent that would grant `scope`.
     let choose = match scope {
         Scope::Write => "Write",
-        _ if scopes.drafts_only_by_operator() => "Drafts",
-        _ => "Drafts or Write",
+        Scope::Draft if scopes.drafts_only_by_operator() => "Drafts",
+        Scope::Draft => "Drafts or Write",
+        _ => "Bots or Write",
     };
     if scopes.writes_off() {
         format!(
             "{needs}, and the operator of this server turned writing off: every connection \
              to it is read-only. Connecting again doesn't change that."
         )
+    } else if scope == Scope::Bots && scopes.drafts_only_by_operator() {
+        format!(
+            "{needs}, and the operator of this server turned bots off: no connection to it \
+             reaches a bot. Connecting again doesn't change that."
+        )
     } else if scope == Scope::Write && scopes.drafts_only_by_operator() {
         format!(
             "{needs}, and the operator of this server allows Drafts only: every connection \
              to it can at most write Drafts. Connecting again doesn't change that."
         )
-    } else if scope == Scope::Write && scopes.contains(Scope::Draft) {
+    } else if scope == Scope::Write
+        && scopes.contains(Scope::Draft)
+        && !scopes.contains(Scope::Bots)
+    {
         format!(
             "{needs}. This connection is drafts-only: it may write Drafts and nothing that \
              others see. Writing needs a new connection: the user connects again and chooses \
@@ -351,6 +362,142 @@ mod tests {
                     refused.message
                 );
             }
+        }
+    }
+
+    /// A stand-in for the bot tools of #219 and #220: one tool under each
+    /// flag, so every set of flags shows what it lists and refuses.
+    #[derive(Clone)]
+    struct Stand;
+
+    #[rmcp::tool_router(router = read_router)]
+    impl Stand {
+        #[rmcp::tool(description = "reads")]
+        async fn reads(&self) -> String {
+            String::new()
+        }
+    }
+
+    #[rmcp::tool_router(router = draft_router)]
+    impl Stand {
+        #[rmcp::tool(description = "drafts")]
+        async fn drafts(&self) -> String {
+            String::new()
+        }
+    }
+
+    #[rmcp::tool_router(router = bots_router)]
+    impl Stand {
+        #[rmcp::tool(description = "deploys")]
+        async fn deploys(&self) -> String {
+            String::new()
+        }
+    }
+
+    #[rmcp::tool_router(router = write_router)]
+    impl Stand {
+        #[rmcp::tool(description = "sends")]
+        async fn sends(&self) -> String {
+            String::new()
+        }
+    }
+
+    fn stand() -> ScopedTools<Stand> {
+        ScopedTools::new()
+            .with(Scope::Read, Stand::read_router())
+            .with(Scope::Draft, Stand::draft_router())
+            .with(Scope::Bots, Stand::bots_router())
+            .with(Scope::Write, Stand::write_router())
+    }
+
+    #[test]
+    fn each_set_of_flags_lists_exactly_its_flags_tools() {
+        let tools = stand();
+        let names = |scopes| {
+            tools
+                .listed(scopes)
+                .into_iter()
+                .map(|t| t.name.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(Scopes::READ_ONLY), ["reads"]);
+        assert_eq!(names(drafts()), ["drafts", "reads"]);
+        assert_eq!(names(Scopes::READ_BOTS), ["deploys", "reads"]);
+        assert_eq!(
+            names(Scopes::READ_DRAFT_BOTS),
+            ["deploys", "drafts", "reads"]
+        );
+        assert_eq!(names(writes()), ["deploys", "drafts", "reads", "sends"]);
+        // The operator's switch: drafts keeps Drafts, off keeps reading.
+        assert_eq!(names(writes().under(Writes::Drafts)), ["drafts", "reads"]);
+        assert_eq!(names(Scopes::READ_BOTS.under(Writes::Drafts)), ["reads"]);
+        assert_eq!(names(writes().under(Writes::Off)), ["reads"]);
+        // The real bots router is empty until #219: a bots Grant lists what a reader lists.
+        let real = TgMcp::scoped_tools();
+        assert_eq!(
+            real.listed(Scopes::READ_BOTS).len(),
+            real.listed(Scopes::READ_ONLY).len()
+        );
+    }
+
+    #[test]
+    fn a_refusal_names_the_missing_flag() {
+        let tools = stand();
+        let message = |name, scopes| tools.check(name, scopes).unwrap_err().message;
+        assert_eq!(
+            message("deploys", Scopes::READ_ONLY),
+            "deploys needs the `bots` Scope, which this connection was not granted (it has: \
+             read). The user connects again and chooses Bots or Write on the consent screen."
+        );
+        assert_eq!(
+            message("deploys", drafts()),
+            "deploys needs the `bots` Scope, which this connection was not granted (it has: \
+             read draft). The user connects again and chooses Bots or Write on the consent \
+             screen."
+        );
+        assert_eq!(
+            message("drafts", Scopes::READ_BOTS),
+            "drafts needs the `draft` Scope, which this connection was not granted (it has: \
+             read bots). The user connects again and chooses Drafts or Write on the consent \
+             screen."
+        );
+        assert_eq!(
+            message("sends", Scopes::READ_DRAFT_BOTS),
+            "sends needs the `write` Scope, which this connection was not granted (it has: \
+             read draft bots). The user connects again and chooses Write on the consent screen."
+        );
+        assert!(message("sends", drafts()).contains("This connection is drafts-only"));
+        assert_eq!(
+            message("deploys", predating()),
+            "deploys needs the `bots` Scope. This connection was made before tg-mcp had it (it \
+             was granted `send` or `organize`), so it is read-only now: the user connects \
+             again and chooses Bots or Write on the consent screen."
+        );
+        for scopes in [Scopes::READ_BOTS, Scopes::READ_DRAFT_BOTS, writes()] {
+            assert!(tools.check("deploys", scopes).is_ok(), "{scopes:?}");
+        }
+    }
+
+    #[test]
+    fn with_drafts_only_or_off_a_bot_tool_is_refused_as_the_operators_doing() {
+        let tools = stand();
+        for scopes in [writes(), Scopes::READ_BOTS, Scopes::READ_DRAFT_BOTS] {
+            assert_eq!(
+                tools
+                    .check("deploys", scopes.under(Writes::Drafts))
+                    .unwrap_err()
+                    .message,
+                "deploys needs the `bots` Scope, and the operator of this server turned bots \
+                 off: no connection to it reaches a bot. Connecting again doesn't change that."
+            );
+            assert!(
+                tools
+                    .check("deploys", scopes.under(Writes::Off))
+                    .unwrap_err()
+                    .message
+                    .contains("the operator of this server turned writing off"),
+                "{scopes:?}"
+            );
         }
     }
 
