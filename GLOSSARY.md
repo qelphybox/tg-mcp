@@ -53,13 +53,17 @@ The Telegram app compiled into official images from CI secrets (ADR-0007): a sep
 _Avoid_: default app, shared credentials
 
 **Consent**:
-The screen where the user chooses the Grant's Scopes before a Grant is created: Read only, Drafts or Write, as radio buttons. Read only is selected when it opens; nothing above it is chosen in advance, whatever the client asked for.
+The screen where the user chooses the Grant's Scopes before a Grant is created: Read, Drafts, Bots and Write, as checkboxes (ADR-0012). Read is shown ticked and disabled; nothing else is ticked when it opens, whatever the client asked for. Ticking Write shows Drafts and Bots as included.
 
 ## Writing on the Account's behalf
 
 **Scope**:
-A kind of access a Grant has, nested: `read` ⊂ `draft` ⊂ `write` (ADR-0011). `read` (always) covers every tool that only fetches data; `draft` adds `save_draft`, so nothing others can see happens in the user's name; `write` covers every tool that changes anything in Telegram, in any Chat a tool can name, within the Writes budget, the Send cap and the never-list. A tool's Scope is met by its own level or any above it. Chosen by the user on the Consent screen and stored with the Grant; changing Scopes means a new Grant. A tool is neither listed nor callable without its Scope. Grants stored with `draft` before 0.5.0 are `draft`; those stored with `send` or `organize` and no `draft` are read-only. The operator's `TG_MCP_WRITES` (`on`, `drafts`, `off`) caps every Grant while it is set.
+A kind of access a Grant has, a flag (ADR-0012): `read` (always) covers every tool that only fetches data; `draft` covers `save_draft`, so nothing others can see happens in the user's name; `bots` covers the bot tools (see Bots); `write` covers every tool that changes anything in Telegram, in any Chat a tool can name, within the Writes budget, the Send cap and the never-list, and implies `draft` and `bots`. `draft` and `bots` are independent of each other. A granted `scope` is `read`, `read draft`, `read bots`, `read draft bots` or `read write`. Chosen by the user on the Consent screen and stored with the Grant; changing Scopes means a new Grant. A tool is neither listed nor callable without its Scope. Grants stored with `draft` before 0.5.0 are `draft`; those stored with `send` or `organize` and no other Scope are read-only. The operator's `TG_MCP_WRITES` (`on`, `drafts`, `off`) caps every Grant while it is set: `drafts` keeps `read` and `draft`, `off` keeps `read`.
 _Avoid_: permission, role, right, mode, allow-list
+
+**Bots**:
+The `bots` Scope's reach (#213, ADR-0012): deploying and running the bots the user connects on Telegram Serverless, each reached only through a token the user pastes on a separate one-time page, never in the chat, sealed with the Grant's Session key. Nothing in the user's Chats: a deployed bot answers people as the bot, not as the user. Its tools come in #219 and #220; until then the `bots` Scope gates an empty router.
+_Avoid_: bot access, Serverless scope
 
 **Writes budget**:
 How many writes (Drafts, sent messages, reactions, marking as read) an Account may make in any 10 minutes, 20 by default, on top of the request budget every call to Telegram shares. A write over it fails at once with the wait; it never waits or queues.

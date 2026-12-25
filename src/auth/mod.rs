@@ -43,9 +43,9 @@ use crate::{
 };
 
 /// `scopes_supported` of both metadata documents: the Scopes the operator's
-/// switch allows (`read draft write`, `read draft` or `read`).
+/// switch allows (`read draft bots write`, `read draft` or `read`).
 fn scopes_supported(writes: Writes) -> Vec<&'static str> {
-    writes.levels().map(Scope::as_str).collect()
+    writes.offered().map(Scope::as_str).collect()
 }
 
 pub struct AuthState {

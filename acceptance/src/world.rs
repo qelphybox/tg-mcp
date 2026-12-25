@@ -400,6 +400,17 @@ pub enum Who {
     Peer,
 }
 
+/// The server under test as the harness started it: stopped and started
+/// again on the same port and database with other variables, as an operator
+/// changing a switch such as `TG_MCP_WRITES` does. Its Grants survive.
+#[async_trait]
+pub trait Restart: Send + Sync {
+    /// Restarts the server with `env` over the variables it started with
+    /// (`[]`: as the run started it); returns once it answers `/healthz`.
+    /// Every MCP session open on it ends: open new ones after.
+    async fn restart(&self, env: &[(&str, &str)]) -> Result<()>;
+}
+
 /// One world a run happens in.
 pub struct World {
     /// `fake` or `real`.
@@ -423,6 +434,8 @@ pub struct World {
     pub lease: crate::lease::Terms,
     /// The server's logs and database, when the harness started the server.
     pub observed: Option<crate::invariants::Observed>,
+    /// Restarts the server, when the harness started it (not `--target`).
+    pub restart: Option<Arc<dyn Restart>>,
     /// The Test account's names (first, last, username), kept out of the database.
     pub account_names: Vec<String>,
     /// Whatever must live as long as the world (e.g. the server under test).

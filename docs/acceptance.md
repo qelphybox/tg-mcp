@@ -614,46 +614,21 @@ PY
 
 Finally, no false alarm in normal use: open two Claude Code sessions on the connector and use both across an hourly refresh (`whoami` in each after more than an hour). Both keep answering without a browser opening, and `logs` (with `--since` widened to cover the time) has no `refresh token misused` line for your own Grant. If one appears, a client kept a used refresh Token for more than 60 s: record which client and version.
 
-## 51. Scopes: Read only / Drafts / Write, Read only selected; a Grant from before 0.5.0 gets Drafts or reads only
+## 51. Scopes are flags: Read, Drafts, Bots, Write as checkboxes; the operator's switch
 
-ADR-0011 (three Scopes; superseding ADR-0010's two). Automated (ADR-0009): `cargo accept login` checks on the Test account that Consent offers three radio buttons, Read only selected although the client asked for `draft` and `write`, and that leaving it grants `read`; `cargo accept write` that Write picked grants `read write` and every write tool, that a `read` Grant lists no write tool and each is refused naming the Scope it needs, and that `send_message`, `react` and `mark_read` work in A; `cargo accept s53` that Drafts picked grants `read draft`, which writes Drafts and can't send. Whole-server tests cover parsing (`draft` is a Scope again, `send` and `organize` ask for `write`; anything unknown is `invalid_scope`), the token's `scope` and its refresh, a Grant stored as `read draft send` coming back as `draft` and one stored as `read send` staying read-only (`cargo test --test scopes`), and `TG_MCP_WRITES=drafts` and `off` (`cargo test --test writes_drafts --test writes_off`).
+ADR-0012 (Scopes as flags, superseding ADR-0011's nested ones). Automated (ADR-0009): `cargo accept scopes` on the Test account, `cargo accept --fake scopes` without Telegram. It logs in through the QR and checks:
 
-Steps 1–5 below were done by hand after the deploy of 0.5.0 and describe it; after 0.7.0 the Grant of step 1 made with "Write Drafts" writes Drafts again, and step 2 expects `["read","draft","write"]`. `scripts/scope-check.py "read draft write" "read draft"` checks a Drafts Grant the same way.
+1. Nothing ticked, Drafts, Bots, Drafts and Bots, and Write on Consent grant `read`, `read draft`, `read bots`, `read draft bots` and `read write`. Each lists exactly its tools (the bots router is empty until #219, so `read bots` lists what `read` lists), and each is refused the next tool up naming the flag it lacks (`save_draft` for `read` and `read bots`, `send_message` for `read draft`, drafts-only, and `read draft bots`). A's Draft and newest message are unchanged.
+2. The server restarted on the same database: the stored `write` Grant lists every tool, and `scopes_supported` is `read draft bots write`.
+3. `TG_MCP_WRITES=drafts`: `scopes_supported` is `read draft`; the `write` Grant lists the read tools and `save_draft`, `send_message` is refused as the operator's doing; the `bots` Grant lists the read tools; Consent offers Drafts alone, which grants `read draft`.
+4. `TG_MCP_WRITES=off`: `scopes_supported` is `read`; the `write` Grant lists the read tools and `save_draft` is refused because the operator turned writing off; Consent offers no box and grants `read`.
+5. On again: the `write` Grant lists every tool.
 
-Still by hand, after the deploy of 0.5.0. `scripts/scope-check.py` logs in with its own OAuth client, asking for the Scopes in its first argument (`-`: none), and expects the second as granted; it never prints a Token and revokes its Grant at the end.
+`cargo accept login` checks that Consent opens with Read ticked and disabled and Drafts, Bots and Write unticked although the client asked for all of them, and that leaving it grants `read`; `cargo accept write` that Write ticked grants `read write`; `cargo accept s53` that Drafts ticked alone grants `read draft`. Whole-server tests cover parsing (`bots` is a Scope; `send` and `organize` ask for `write`; anything unknown is `invalid_scope`), a hand-made form, the token's `scope` and its refresh, Grants stored before 0.5.0 (`cargo test --test scopes`), and `TG_MCP_WRITES=drafts` and `off` (`cargo test --test writes_drafts --test writes_off`).
 
-1. **A Grant from before the deploy reads, and is told to connect again to write.** Use a connector made under 0.4.0 with "Write Drafts" or "Send messages" (no new login): in Claude Code ask "who am I on Telegram": `whoami` answers without a browser opening. `/mcp` shows no `save_draft`, `send_message`, `react` or `mark_read`; ask it to save a Draft anyway (`save_draft` by name): the error says the connection was made before tg-mcp had `write` and the user connects again. Then the database (dump as in §3):
+**Human check:** the Consent page on a phone. The four boxes are readable, Read shows as always included, and ticking Write visibly includes Drafts and Bots (both tinted and ticked, "Included in Write").
 
-   ```sh
-   python3 - /tmp/tgmcp-dump/tg-mcp.db <<'PY'
-   import sqlite3, sys
-   db = sqlite3.connect(sys.argv[1])
-   print(db.execute("SELECT scopes, count(*) FROM grants GROUP BY scopes").fetchall())   # old values stay as stored
-   print(db.execute("SELECT count(*) FROM grants WHERE send_allow_list IS NOT NULL").fetchone()[0])   # expect 0: erased at startup
-   PY
-   ```
-
-2. **Metadata advertises two Scopes.**
-
-   ```sh
-   curl -s https://connector.tgmcp.dev/.well-known/oauth-authorization-server | jq -c .scopes_supported
-   # expect ["read","write"]
-   curl -s https://connector.tgmcp.dev/.well-known/oauth-protected-resource/mcp | jq -c '[.scopes_supported, .resource_name]'
-   # expect [["read","write"],"Telegram (unofficial)"]
-   ```
-
-3. **A read Grant, and a write Grant.** `python3 scripts/scope-check.py "read write" read` (leave the switch off) and `python3 scripts/scope-check.py "read write" "read write"` (turn it on): every line [PASS]. Turning the switch on and off swaps "read-only" in the heading and the line under it ("It can only read: …" / "Its messages go out at once, as you, …").
-
-4. **What Claude Code asks for.** `claude mcp add --transport http telegram-scopes https://connector.tgmcp.dev/mcp`, `/mcp` → Authenticate, scan the QR: the switch is off whatever Claude Code asked for. Allow, check `whoami` answers, then `claude mcp remove telegram-scopes` and end that session in Telegram → Settings → Devices.
-
-5. **The server's side**, within 15 minutes:
-
-   ```sh
-   logs() { ssh -i ~/.ssh/tg-mcp-deploy deploy@$KAMAL_HOST 'docker logs --since 15m $(docker ps -qf label=service=tg-mcp) 2>&1'; }
-   logs | grep -E 'authorization code issued|grant created'   # expect scopes=read or scopes=read write, ids only
-   logs | grep -E 'TG_MCP_WRITES'                             # expect the startup line: writing is on
-   logs | grep -c 'tgm_'                                      # expect 0: no Token is ever logged
-   ```
+Still by hand, after a deploy: `curl -s https://connector.tgmcp.dev/.well-known/oauth-authorization-server | jq -c .scopes_supported` gives `["read","draft","bots","write"]`, and a connector made with Write before the deploy keeps working without a new login. `scripts/scope-check.py "read draft bots write" "read bots"` (tick Bots alone) checks a Bots Grant against production; it never prints a Token and revokes its Grant at the end.
 
 ## 52. Writes have their own budget and a per-Chat Send cap, never wait, and reading is unaffected
 
@@ -691,7 +666,7 @@ On production this section shows that the limits are configured, that reading be
 
 Automated (ADR-0009): `cargo accept s53` on the Test account, `cargo accept --fake s53` without Telegram. It logs in through the QR (the Driver accepts it) and checks, reading what Telegram holds through the Driver rather than through the server:
 
-1. A `read` Grant lists `get_drafts` but not `save_draft`, and calling it is refused for the missing `draft` Scope without writing. Drafts picked on Consent grants `read draft`, which lists both and none of `send_message`, `react` or `mark_read`; `send_message` is refused as drafts-only and A gets no message. Steps 2–7 run on that `draft` Grant.
+1. A `read` Grant lists `get_drafts` but not `save_draft`, and calling it is refused for the missing `draft` Scope without writing. Drafts ticked alone on Consent grants `read draft`, which lists both and none of `send_message`, `react` or `mark_read`; `send_message` is refused as drafts-only and A gets no message. Steps 2–7 run on that `draft` Grant.
 2. The Markdown text below goes to G: `entities: 5`, and Telegram holds bold, italic, code, a link to the repository and a code block on exactly their words (the emoji before **Release** doesn't shift them). With `format: "plain"` B holds the characters as typed and no formatting.
 3. "first" then "second" in B leaves "second", in Telegram and in `get_drafts`; `""` answers `cleared` and leaves nothing.
 4. A Draft in A replying to the Peer's latest message holds that reply, and `get_drafts` shows its `reply_to`.

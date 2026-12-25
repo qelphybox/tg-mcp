@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Read this before upgrading
+
+- **Connections made with Write reach bots once a bot is connected** (#218, [ADR-0012](docs/adr/0012-scopes-are-flags-bot-tokens-sealed-per-grant.md)). Scopes are now flags, and `write` implies the new `bots` Scope: a connection stored with Write gets the bot tools when they come (#219, #220), with no new consent. No bot is reachable until you paste its token on its own page. To keep an agent away from bots, connect again and tick only what you want.
+- **The consent screen is checkboxes: Read (always), Drafts, Bots, Write**, none but Read ticked when it opens, whatever the app asked for. Drafts and Bots go together or alone; ticking Write shows both as included. Connections made before are unchanged.
+- **`scopes_supported` is now `read draft bots write`** (it was `read draft write`). A granted `scope` is `read`, `read draft`, `read bots`, `read draft bots` or `read write`. A 0.7.0 server reading a connection stored with `bots` drops it, which only takes access away.
+
+### Added
+
+- **The `bots` Scope** (#218, part of #213). Deploying and running the bots you connect, on Telegram Serverless, nothing in your chats. Its router is empty for now: the bot tools come in #219 and #220. A tool refused for a missing Scope names that flag and the boxes that would grant it (Bots or Write; Drafts or Write; Write). Acceptance scenario `scopes`; `login`, `s53` and `write` updated for the checkboxes.
+
+### Self-hosting
+
+- **`TG_MCP_WRITES=drafts` and `off` also turn bots off** (#218), with no separate switch. Under `drafts`, Consent offers Read and Drafts, a `bots` asked for or ticked is dropped, and connections with Bots or Write work without bots while it is set (a bot tool is refused saying the operator turned bots off); under `off`, Read only, as before.
+
 ## 0.7.0
 
 ### Read this before upgrading

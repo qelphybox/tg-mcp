@@ -1,6 +1,7 @@
 //! `s53`: acceptance §53, Drafts. `save_draft` writes a formatted Draft that
-//! Telegram holds as written, on a `draft` Grant (ADR-0011), which lists and
-//! may call nothing that sends; `get_drafts` reads them back.
+//! Telegram holds as written, on a `draft` Grant (ADR-0011, ADR-0012: Drafts
+//! ticked alone on Consent), which lists and may call nothing that sends;
+//! `get_drafts` reads them back.
 //!
 //! Every Draft goes to the fixtures (A, B, the forum), never to Saved
 //! Messages: Saved Messages holds the run's lease.
@@ -89,7 +90,7 @@ async fn s53(run: &mut Run) -> Result<()> {
     let drafter = run.login(&["draft"]).await?;
     ensure!(
         drafter.grant.scope == "read draft",
-        "Drafts picked on Consent granted `{}`",
+        "Drafts ticked alone on Consent granted `{}`",
         drafter.grant.scope
     );
     let tools = drafter.tools().await?;
@@ -119,7 +120,7 @@ async fn s53(run: &mut Run) -> Result<()> {
         latest(&drafter, &fixtures.a, 1).await? == newest,
         "a refused send_message put a message in A"
     );
-    run.passed("Drafts picked on Consent grants `read draft`: it lists save_draft and get_drafts, not send_message, react or mark_read; send_message is refused as drafts-only and A gets no message");
+    run.passed("Drafts ticked alone on Consent grants `read draft`: it lists save_draft and get_drafts, not send_message, react or mark_read; send_message is refused as drafts-only and A gets no message");
 
     // 2. Markdown becomes formatting; plain stays as typed.
     let text = run.mark(MARKDOWN);

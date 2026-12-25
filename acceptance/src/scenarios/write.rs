@@ -1,6 +1,6 @@
-//! `write`: the `write` Scope (ADR-0011, #151). Consent offers Read only /
-//! Drafts / Write, Read only selected when the page opens even though the
-//! client asks for `write`; a `write` Grant sends, reacts and marks read in
+//! `write`: the `write` Scope (ADR-0011, ADR-0012, #151). Consent offers
+//! Drafts, Bots and Write as boxes, none ticked when the page opens even though
+//! the client asks for `write`; a `write` Grant sends, reacts and marks read in
 //! A, the chat with the Peer, and the Driver and the Peer see it; a read
 //! Grant lists no write tool, is refused every one naming the Scope it
 //! needs, and A doesn't change.
@@ -25,7 +25,7 @@ use crate::{
 
 pub const SCENARIO: Scenario = Scenario {
     id: "write",
-    title: "Write: Consent offers Read only / Drafts / Write, Read only selected; a write Grant sends, reacts and marks read in A; a read Grant is refused every write tool",
+    title: "Write: Consent offers Drafts / Bots / Write unticked; a write Grant sends, reacts and marks read in A; a read Grant is refused every write tool",
     run: |run| Box::pin(write_cleaning_up(run)),
 };
 
@@ -79,20 +79,20 @@ async fn write_cleaning_up(run: &mut Run) -> Result<()> {
 async fn write(run: &mut Run, undo: &mut Undo) -> Result<()> {
     let peer = run.world.peer_account;
 
-    // 1. Consent: three levels, Read only selected, though the client asked for `write`.
+    // 1. Consent: three boxes besides Read, none ticked, though the client asked for `write`.
     let mut flow = LoginFlow::start(&run.world, &["write"]).await?;
     flow.wait_logged_in(&run.world, Who::TestAccount).await?;
     let consent = flow.consent_page().await?;
     let form = Form::find(&consent, &format!("{}/consent", flow.login_path))?;
-    let levels = form.radios("scope");
+    let boxes = form.checkboxes("scope");
     ensure!(
-        levels
+        boxes
             == [
-                ("read".to_string(), true),
                 ("draft".to_string(), false),
+                ("bots".to_string(), false),
                 ("write".to_string(), false),
             ],
-        "Consent offers {levels:?}, not Read only / Drafts / Write with Read only selected"
+        "Consent offers {boxes:?}, not Drafts / Bots / Write unticked"
     );
     ensure!(
         !consent.contains("consent/chats") && !consent.contains(r#"name="chat""#),
@@ -111,7 +111,7 @@ async fn write(run: &mut Run, undo: &mut Undo) -> Result<()> {
         WRITE_TOOLS.iter().all(|t| tools.iter().any(|l| l == t)),
         "a write Grant lists {tools:?}"
     );
-    run.passed("Consent: Read only / Drafts / Write, Read only selected though the client asked for write, no chat picker; Write picked grants `read write`, which lists every write tool");
+    run.passed("Consent: Drafts / Bots / Write unticked though the client asked for write, no chat picker; Write ticked grants `read write`, which lists every write tool");
 
     // 2. A read Grant: no write tool listed, each refused naming the Scope it needs, A unchanged.
     let reader = run.login(&[]).await?;

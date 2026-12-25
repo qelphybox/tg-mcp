@@ -23,6 +23,7 @@ mod s59;
 mod s60;
 mod s63;
 mod saved;
+mod scopes;
 mod similar;
 mod smoke;
 mod stt;
@@ -43,6 +44,7 @@ pub static ALL: &[Scenario] = &[
     s22::SCENARIO,
     s42::SCENARIO,
     s53::SCENARIO,
+    scopes::SCENARIO,
     s56::SCENARIO,
     s57::SCENARIO,
     s58::SCENARIO,

@@ -101,23 +101,45 @@ async fn the_consent_form_is_read_from_the_servers_page() {
     let html = flow.consent_page().await.unwrap();
     let consent = Form::find(&html, &format!("{}/consent", flow.login_path)).unwrap();
     assert_eq!(consent.method, "post");
-    let levels = consent.radios("scope");
     assert_eq!(
-        levels,
+        consent.checkboxes("scope"),
         [
-            ("read".to_string(), true),
             ("draft".to_string(), false),
+            ("bots".to_string(), false),
             ("write".to_string(), false),
         ],
-        "three levels, Read only selected though write was asked for"
+        "three boxes besides Read, none ticked though write was asked for"
     );
+    assert!(consent.radios("scope").is_empty());
     assert!(
         consent.controls.iter().all(|c| c.formaction.is_none()),
         "no chat picker posts to its own action"
     );
-    // Leaving the page's choice grants read only.
+    // Leaving the page as served grants read only.
     let code = flow.allow(&html, &[]).await.unwrap();
     assert_eq!(flow.token(&code).await.unwrap().scope, "read");
+}
+
+#[tokio::test]
+async fn ticking_boxes_grants_those_flags() {
+    let world = FakeWorld::start().await.unwrap();
+    for (ticked, granted) in [
+        (&["draft", "bots"][..], "read draft bots"),
+        (&["bots"][..], "read bots"),
+        (&["write"][..], "read write"),
+    ] {
+        let mut flow = LoginFlow::start(&world.world, &["write"]).await.unwrap();
+        flow.wait_logged_in(&world.world, Who::TestAccount)
+            .await
+            .unwrap();
+        let html = flow.consent_page().await.unwrap();
+        let code = flow.allow(&html, ticked).await.unwrap();
+        assert_eq!(
+            flow.token(&code).await.unwrap().scope,
+            granted,
+            "{ticked:?}"
+        );
+    }
 }
 
 #[tokio::test]

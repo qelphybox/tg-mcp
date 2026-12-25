@@ -1,8 +1,8 @@
-//! `TG_MCP_WRITES=drafts` (#193, ADR-0011): an operator makes the instance
-//! drafts-only. Metadata advertises `read draft`, Consent offers two levels,
-//! `write` asked for or posted is granted `draft`, and an existing write
-//! Grant works as `draft` while the switch stays there, told why; with
-//! writing on again, it sends again.
+//! `TG_MCP_WRITES=drafts` (#193, ADR-0011, ADR-0012): an operator makes the
+//! instance drafts-only, with no bots. Metadata advertises `read draft`,
+//! Consent offers Read and Drafts, `write` asked for or posted is granted
+//! `draft`, `bots` nothing, and an existing write Grant works as `draft`
+//! while the switch stays there, told why; with writing on again, it sends again.
 
 mod common;
 
@@ -65,37 +65,48 @@ async fn metadata_advertises_read_and_draft() {
 }
 
 #[tokio::test]
-async fn consent_offers_two_levels_and_write_gets_draft() {
+async fn consent_offers_read_and_drafts_and_write_gets_draft() {
     let server = start_with_env(login(), DRAFTS).await;
     let client_id = server.register().await;
-    for asked in [Some("read write"), Some("draft"), Some("send"), None] {
+    for asked in [
+        Some("read write"),
+        Some("draft"),
+        Some("bots"),
+        Some("send"),
+        None,
+    ] {
         let (html, _) = server
             .authorize_scoped(&client_id, &common::pkce(), asked, &[("decision", "allow")])
             .await;
-        assert_eq!(html.matches(r#"name="scope""#).count(), 2, "{asked:?}");
+        assert_eq!(html.matches(r#"name="scope""#).count(), 1, "{asked:?}");
         assert!(
-            html.contains(
-                r#"<input type="radio" class="level" name="scope" value="read" checked>"#
-            ),
+            html.contains(r#"<input type="checkbox" class="flag" checked disabled>"#),
             "{asked:?}: {html}"
         );
         assert!(
-            html.contains(r#"<input type="radio" class="level" name="scope" value="draft">"#),
+            html.contains(r#"<input type="checkbox" class="flag" name="scope" value="draft">"#),
             "{asked:?}: {html}"
         );
-        assert!(
-            !html.contains(r#"name="scope" value="write""#),
-            "{asked:?}: {html}"
-        );
+        for gone in [
+            r#"name="scope" value="write""#,
+            r#"name="scope" value="bots""#,
+        ] {
+            assert!(!html.contains(gone), "{asked:?} {gone}: {html}");
+        }
     }
-    // A hand-made form picking Write anyway gets `draft`.
-    let (_, tokens) = server
-        .login_scoped(
-            Some("read write"),
-            &[("scope", "write"), ("decision", "allow")],
-        )
-        .await;
-    assert_eq!(tokens["scope"], "read draft");
+    // A hand-made form ticking Write or Bots anyway gets no more than `draft`.
+    for (posted, granted) in [
+        (&[("scope", "write")][..], "read draft"),
+        (&[("scope", "bots")][..], "read"),
+        (&[("scope", "draft"), ("scope", "bots")][..], "read draft"),
+    ] {
+        let mut consent = posted.to_vec();
+        consent.push(("decision", "allow"));
+        let (_, tokens) = server
+            .login_scoped(Some("read draft bots write"), &consent)
+            .await;
+        assert_eq!(tokens["scope"], granted, "{posted:?}");
+    }
 }
 
 #[tokio::test]
