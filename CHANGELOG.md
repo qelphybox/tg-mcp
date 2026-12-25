@@ -10,7 +10,9 @@
 
 ### Added
 
-- **The `bots` Scope** (#218, part of #213). Deploying and running the bots you connect, on Telegram Serverless, nothing in your chats. Its router is empty for now: the bot tools come in #219 and #220. A tool refused for a missing Scope names that flag and the boxes that would grant it (Bots or Write; Drafts or Write; Write). Acceptance scenario `scopes`; `login`, `s53` and `write` updated for the checkboxes.
+- **The `bots` Scope** (#218, part of #213). Deploying and running the bots you connect, on Telegram Serverless, nothing in your chats. The bot tools come with #219 and #220. A tool refused for a missing Scope names that flag and the boxes that would grant it (Bots or Write; Drafts or Write; Write). Acceptance scenario `scopes`; `login`, `s53` and `write` updated for the checkboxes.
+
+- **Bot tokens, beta** (#219, part of #213). Under the `bots` Scope: `connect_bot` gives a one-time link (15 minutes, at most 3 open, one use, in memory only) to a page where you paste a bot's Telegram Serverless CLI token, never in the chat. The page checks the token with Telegram (`GET /get`; a refusal says to copy it again from CLI Access in @BotFather, a bot without Serverless gets what to do in @BotFather), finds which bot it is with a probe run of `api.getMe()` that deploys nothing, and stores it sealed with the connection's key, bound to the connection and the bot. A replace link (`connect_bot` with `bot_id`) accepts only that bot's token and keeps the old one until the new one passed. `list_bots` lists the bots without tokens; `forget_bot` removes one, the bot keeps running in Telegram. At most 10 bots per connection; revoking the connection erases its tokens. The server's first HTTPS client, for `cloud.telegram.org` only (rustls, 30-second timeout, 5 MiB answers, no proxy from the environment). Acceptance scenario `bot-token`; `scopes` updated for the bot tools.
 
 ### Self-hosting
 

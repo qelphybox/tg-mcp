@@ -19,6 +19,12 @@ hkdf = "0.13.0"
 http = "1"
 # Global allocator: musl's own is slow under tokio (#101).
 mimalloc = "0.1.52"
+# The Serverless client (#219, src/serverless/): HTTPS to cloud.telegram.org
+# only. rustls with ring and Mozilla's roots built in: no system proxy, no
+# aws-lc (the image cross-builds with zig), no certificate files needed.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
 qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
 rmcp = { version = "3.9.0", features = ["server", "transport-streamable-http-server", "macros"] }
 schemars = "1.2.3"

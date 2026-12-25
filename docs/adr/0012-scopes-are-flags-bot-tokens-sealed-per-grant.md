@@ -24,7 +24,8 @@ Supersedes ADR-0011's nested Scopes and its Consent: Scopes are now independent 
 - **Bot tokens.**
   - The user pastes a Serverless CLI token on a one-time page, never in the chat.
   - The token is sealed with the Grant's Session key (ADR-0003), with AAD `tg-mcp/bot-token/v1:<grant>:<bot>`.
-  - It is erased with the Grant. The one-time link holds the key in memory only, briefly, as Media links do.
+  - It is erased with the Grant. The one-time link holds the key in memory only, briefly, as Media links do: 15 minutes, at most 3 open per Grant (#219).
+  - `GET /get` doesn't say which bot a token is, so a probe run (`POST /run` of `api.getMe()`, which deploys nothing) finds the bot's id: the row key, and how a replace refuses another bot's token.
 
 ## Consequences
 

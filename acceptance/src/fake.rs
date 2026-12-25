@@ -18,6 +18,7 @@ use tg_mcp::{
     auth::clients::ClientRegistry,
     config::Config,
     db,
+    serverless::{Serverless, fake::FakeServerless},
     sessions::{TokenTtl, Vault},
     tg::{
         Account, FakeConnector, FakeLogin, FakePassword, LoggedIn, Login, LoginAttempt, LoginState,
@@ -40,7 +41,7 @@ use crate::{
     invariants::{LogSource, Observed},
     world::{
         Driver, EntityKind, Party, Peer, PeerFile, PeerPlace, PublicBot, ReadState, Restart,
-        SeenDraft, SeenEntity, SeenMessage, Server, World,
+        SeenDraft, SeenEntity, SeenMessage, Server, TestBot, World,
     },
 };
 use tg_mcp::tg::markdown::EntityKind as Markdown;
@@ -99,6 +100,12 @@ pub const FAKE_AUDIENCE_A: i32 = 6;
 pub const FAKE_AUDIENCE_G: i32 = 5;
 /// The Peer's message saved from A to Saved Messages.
 pub const FAKE_SAVED_FROM_A: i32 = 13;
+/// The fake test bot (#219), hosted by the fake Serverless: its CLI token,
+/// id and username.
+pub const FAKE_TEST_BOT_TOKEN: &str = "app7000001:fake-serverless-secret-of-the-test-bot";
+pub const FAKE_TEST_BOT_ID: i64 = 7_000_001;
+pub const FAKE_TEST_BOT_USERNAME: &str = "tgmcp_accept_bot";
+
 /// The fake @BotFather (its real id).
 pub const FAKE_BOT: ChatId = ChatId::User(93_372_553);
 /// The Peer's message in G that mentions the Test account, unseen.
@@ -528,7 +535,16 @@ impl FakeWorldBuilder {
             accepted,
             connector: connector.clone(),
         });
-        let (server, keep, observed, restart) = serve(login, connector.clone()).await?;
+        let serverless = FakeServerless::start().await?;
+        serverless.add_bot(
+            FAKE_TEST_BOT_TOKEN,
+            FAKE_TEST_BOT_ID,
+            FAKE_TEST_BOT_USERNAME,
+        );
+        let client = serverless.client();
+        let (server, mut keep, observed, restart) =
+            serve(login, connector.clone(), client.clone()).await?;
+        keep.push(Box::new(serverless));
         Ok(FakeWorld {
             world: Arc::new(World {
                 name: "fake",
@@ -549,6 +565,11 @@ impl FakeWorldBuilder {
                 observed: Some(observed),
                 restart: Some(restart),
                 account_names,
+                bot: Some(TestBot {
+                    token: Zeroizing::new(FAKE_TEST_BOT_TOKEN.into()),
+                    id: FAKE_TEST_BOT_ID,
+                    serverless: client,
+                }),
                 _keep: keep,
             }),
             connector,
@@ -595,6 +616,8 @@ struct FakeServer {
     dir: tempfile::TempDir,
     login: Arc<dyn Login>,
     connector: FakeConnector,
+    /// The fake Serverless the server checks bot tokens with.
+    serverless: Serverless,
     /// The running server's shutdown, and the task serving it.
     running: tokio::sync::Mutex<(CancellationToken, tokio::task::JoinHandle<()>)>,
 }
@@ -615,6 +638,7 @@ impl FakeServer {
             login: self.login.clone(),
             connector: Arc::new(self.connector.clone()),
             stt: None,
+            serverless: self.serverless.clone(),
         };
         let shutdown = CancellationToken::new();
         let app = tg_mcp::app(&config, deps, shutdown.clone());
@@ -681,6 +705,7 @@ fn fake_config(base: &str, env: &[(&str, &str)]) -> Result<Config> {
 async fn serve(
     login: Arc<dyn Login>,
     connector: FakeConnector,
+    serverless: Serverless,
 ) -> Result<(Server, Keep, Observed, Arc<dyn Restart>)> {
     let dir = tempfile::tempdir()?;
     let log = capture_logs();
@@ -694,6 +719,7 @@ async fn serve(
         dir,
         login,
         connector,
+        serverless,
         running: tokio::sync::Mutex::new((CancellationToken::new(), tokio::spawn(async {}))),
     };
     *server.running.get_mut() = server.serve(listener, &[]).await?;

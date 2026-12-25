@@ -4,6 +4,7 @@ use crate::run::Scenario;
 
 mod audience;
 mod bot_commands;
+mod bot_token;
 mod counts;
 mod edit_pin_read;
 mod login;
@@ -45,6 +46,7 @@ pub static ALL: &[Scenario] = &[
     s42::SCENARIO,
     s53::SCENARIO,
     scopes::SCENARIO,
+    bot_token::SCENARIO,
     s56::SCENARIO,
     s57::SCENARIO,
     s58::SCENARIO,

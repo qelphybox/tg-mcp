@@ -123,6 +123,7 @@ fn invalid_refresh_token() -> Response {
 /// pooled, logs its Telegram session out (best effort, ADR-0003).
 async fn end_revoked_grant(auth: &AuthState, grant_id: &GrantId) {
     let links = auth.links.revoke_grant(grant_id);
+    auth.bots.links.revoke_grant(grant_id);
     if links > 0 {
         tracing::info!(grant_id = %grant_id, links, "media links of a revoked grant dropped");
     }

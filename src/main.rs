@@ -86,6 +86,7 @@ async fn main() -> anyhow::Result<()> {
         login,
         connector: connector.clone(),
         stt,
+        serverless: tg_mcp::serverless::Serverless::telegram(),
     };
     let shutdown = CancellationToken::new();
     let app = tg_mcp::app(&config, deps, shutdown.clone());

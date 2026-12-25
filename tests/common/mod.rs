@@ -27,6 +27,7 @@ use tg_mcp::{
     auth::clients::ClientRegistry,
     config::Config,
     db,
+    serverless::fake::FakeServerless,
     sessions::{PausedClock, TokenTtl, Vault},
     stt::Stt,
     tg::{Account, FakeConnector, FakeLogin, Login, LoginAttempt, TgError, fake::FakeData},
@@ -45,6 +46,8 @@ pub struct TestServer {
     pub vault: Arc<Vault>,
     /// The server's database, to plant what an earlier release stored.
     pub pool: sqlx::SqlitePool,
+    /// The Telegram Serverless stand-in the server checks bot tokens with.
+    pub serverless: Arc<FakeServerless>,
     shutdown: CancellationToken,
     /// Taken by [`TestServer::restart_with_env`]: the next server keeps it.
     dir: Option<TempDir>,
@@ -159,7 +162,16 @@ async fn serve(
     clock: Option<PausedClock>,
     stt: Option<Arc<Stt>>,
 ) -> TestServer {
-    serve_in(tempfile::tempdir().unwrap(), login, env, clock, stt).await
+    let serverless = Arc::new(FakeServerless::start().await.unwrap());
+    serve_in(
+        tempfile::tempdir().unwrap(),
+        login,
+        env,
+        clock,
+        stt,
+        serverless,
+    )
+    .await
 }
 
 /// [`serve`] on the database in `dir`, which may hold an earlier server's.
@@ -169,6 +181,7 @@ async fn serve_in(
     env: &[(&str, &str)],
     clock: Option<PausedClock>,
     stt: Option<Arc<Stt>>,
+    serverless: Arc<FakeServerless>,
 ) -> TestServer {
     let connector = FakeConnector::default();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -198,6 +211,7 @@ async fn serve_in(
         login,
         connector: Arc::new(connector.clone()),
         stt,
+        serverless: serverless.client(),
     };
     let shutdown = CancellationToken::new();
     let app = tg_mcp::app(&config, deps, shutdown.clone());
@@ -221,6 +235,7 @@ async fn serve_in(
         connector,
         vault,
         pool,
+        serverless,
         shutdown,
         dir: Some(dir),
     }
@@ -282,7 +297,8 @@ impl TestServer {
     ) -> TestServer {
         let dir = self.dir.take().expect("a server's own database");
         self.shutdown.cancel();
-        serve_in(dir, login, env, None, None).await
+        let serverless = self.serverless.clone();
+        serve_in(dir, login, env, None, None, serverless).await
     }
 
     pub fn url(&self, path: &str) -> String {

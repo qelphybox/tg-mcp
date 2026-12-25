@@ -62,6 +62,7 @@ pub async fn revoke(State(auth): State<Arc<AuthState>>, Form(form): Form<RevokeF
     let grant_id = grant.grant_id.clone();
     // Its Media links go first: they download without a Token.
     let links = auth.links.revoke_grant(&grant_id);
+    auth.bots.links.revoke_grant(&grant_id);
     if links > 0 {
         tracing::info!(grant_id = %grant_id, links, "media links of a revoked grant dropped");
     }

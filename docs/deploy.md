@@ -166,6 +166,7 @@ In CI, `.github/workflows/acceptance.yml` runs it on dispatch (scenario ids as i
 | `TG_ACCEPT_ACCOUNT_ID`, `TG_ACCEPT_PEER_ID` | The Test account's and the Peer's user ids. A run refuses to write anywhere else. |
 | `TG_ACCEPT_CLOUD_PASSWORD` | The Test account's Cloud password. |
 | `TG_ACCEPT_DRIVER_SESSION`, `TG_ACCEPT_PEER_SESSION` | The Driver's and the Peer's logins (base64 snapshots): full access to those two accounts. |
+| `TG_ACCEPT_BOT_TOKEN`, `TG_ACCEPT_BOT_ID` | The test bot's Serverless CLI token (CLI Access in @BotFather) and its numeric id, for `bot-token` (#219, ADR-0012). A throwaway bot on the maintainer's account, used for nothing else; the harness pastes the token nowhere unless the probe run says it is that id. The maintainer pastes both in GitHub himself. |
 
 A fork's PR gets none of them.
 

@@ -2,8 +2,7 @@
 //! (`read`, `read draft`, `read bots`, `read draft bots`, `read write`) is
 //! granted as that `scope` string, lists exactly its tools and is refused the
 //! next one up, naming the flag it lacks, with nothing written to A. A
-//! stored `write` Grant lists the (empty, until #219) bots router with
-//! everything else. Then the operator's switch, on the same database:
+//! stored `write` Grant lists the bot tools (#219) with everything else. Then the operator's switch, on the same database:
 //! `TG_MCP_WRITES=drafts` advertises and offers Read and Drafts, and the
 //! stored Grants work without bots or sending; `off` advertises and offers
 //! Read only; back on, the `write` Grant has everything again.
@@ -25,6 +24,9 @@ pub const SCENARIO: Scenario = Scenario {
     title: "Scopes are flags: read, read draft, read bots, read draft bots and read write each list their tools and are refused the rest; TG_MCP_WRITES=drafts and off",
     run: |run| Box::pin(scopes_restoring(run)),
 };
+
+/// The tools of `bots` (#219).
+const BOT_TOOLS: [&str; 3] = ["connect_bot", "forget_bot", "list_bots"];
 
 /// The tools of `write` besides `save_draft`.
 const SENDING: [&str; 5] = [
@@ -62,9 +64,9 @@ async fn scopes(run: &mut Run, restart: &dyn Restart) -> Result<()> {
     let mut read_tools = reader.tools().await?;
     read_tools.sort();
     ensure!(
-        !read_tools
-            .iter()
-            .any(|t| t == "save_draft" || SENDING.contains(&t.as_str())),
+        !read_tools.iter().any(|t| t == "save_draft"
+            || SENDING.contains(&t.as_str())
+            || BOT_TOOLS.contains(&t.as_str())),
         "a read Grant lists {read_tools:?}"
     );
     let with = |extra: &[&str]| {
@@ -74,7 +76,9 @@ async fn scopes(run: &mut Run, restart: &dyn Restart) -> Result<()> {
         tools
     };
     let drafting = with(&["save_draft"]);
-    let writing = with(&[&["save_draft"][..], &SENDING[..]].concat());
+    let botting = with(&BOT_TOOLS);
+    let drafting_botting = with(&[&["save_draft"][..], &BOT_TOOLS[..]].concat());
+    let writing = with(&[&["save_draft"][..], &BOT_TOOLS[..], &SENDING[..]].concat());
     let draft_before = run.world.driver.draft(&a, None).await?;
     let newest = latest(&reader, &a, 1).await?;
 
@@ -94,18 +98,18 @@ async fn scopes(run: &mut Run, restart: &dyn Restart) -> Result<()> {
     run.passed("`read draft`: the read tools and save_draft; send_message refused as drafts-only");
 
     let bots = run.login(&["bots"]).await?;
-    check_grant(&bots, "read bots", &read_tools).await?;
+    check_grant(&bots, "read bots", &botting).await?;
     refuse(run, &bots, &a, "save_draft", "needs the `draft` Scope, which this connection was not granted (it has: read bots). The user connects again and chooses Drafts or Write").await?;
-    run.passed("`read bots`: the read tools and the bots router, empty until #219; save_draft refused, naming `draft`");
+    run.passed("`read bots`: the read tools and the bot tools; save_draft refused, naming `draft`");
 
     let both = run.login(&["draft", "bots"]).await?;
-    check_grant(&both, "read draft bots", &drafting).await?;
+    check_grant(&both, "read draft bots", &drafting_botting).await?;
     refuse(run, &both, &a, "send_message", "needs the `write` Scope, which this connection was not granted (it has: read draft bots). The user connects again and chooses Write").await?;
-    run.passed("`read draft bots`: the read tools, save_draft and the bots router; send_message refused, naming `write`");
+    run.passed("`read draft bots`: the read tools, save_draft and the bot tools; send_message refused, naming `write`");
 
     let writer = run.login(&["write"]).await?;
     check_grant(&writer, "read write", &writing).await?;
-    run.passed("`read write`: every tool, the bots router's included");
+    run.passed("`read write`: every tool, the bot tools included");
 
     ensure!(
         run.world.driver.draft(&a, None).await? == draft_before,
@@ -134,7 +138,7 @@ async fn scopes(run: &mut Run, restart: &dyn Restart) -> Result<()> {
         "scopes_supported is {:?}",
         supported(run).await?
     );
-    run.passed("restarted: the stored `write` Grant lists every tool and the bots router; scopes_supported is read draft bots write");
+    run.passed("restarted: the stored `write` Grant lists every tool, the bot tools included; scopes_supported is read draft bots write");
 
     // 3. TG_MCP_WRITES=drafts: Read and Drafts; no bots, nothing sent.
     restart.restart(&[("TG_MCP_WRITES", "drafts")]).await?;

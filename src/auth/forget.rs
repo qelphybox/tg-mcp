@@ -188,6 +188,7 @@ async fn delete_grants(auth: &AuthState, account_id: i64) -> Result<usize, Respo
     let mut logged_out = 0;
     for (grant_id, _) in &grants {
         auth.links.revoke_grant(grant_id);
+        auth.bots.links.revoke_grant(grant_id);
         if let Err(err) = auth.vault.delete_grant(grant_id).await {
             tracing::error!(grant_id = %grant_id, error = %err, "forget: deleting a grant failed");
             return Err(server_error());

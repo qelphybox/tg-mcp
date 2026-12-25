@@ -159,6 +159,7 @@ async fn server(scopes: Scopes) -> Server {
         account_id: grant.account_id,
         scopes,
         telegram: connector.connect(grant).await.unwrap(),
+        session_key: None,
     };
 
     let links = Arc::new(MediaLinks::new("http://127.0.0.1"));
@@ -187,6 +188,7 @@ async fn server(scopes: Scopes) -> Server {
             .await
             .unwrap();
     });
+    crate::serverless::install_crypto_provider();
     let transport = StreamableHttpClientTransport::from_uri(format!("http://{addr}/mcp"));
     let client = ClientConfig::default()
         .serve(transport)

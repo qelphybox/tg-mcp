@@ -383,12 +383,47 @@ async fn a_run_text_in_the_database_fails_the_run() {
     assert!(why.contains("database: nothing the run wrote"), "{why}");
 }
 
+/// The test bot's token's secret part, in the database file. (Not in the
+/// log: every Fake world of this process shares it, and the fake token.)
+const BOT_SECRET_LEAK: Scenario = Scenario {
+    id: "bot-secret-leak",
+    title: "the test bot's token's secret part in the database",
+    run: |run| {
+        Box::pin(async move {
+            let secret = acceptance::fake::FAKE_TEST_BOT_TOKEN
+                .split_once(':')
+                .unwrap()
+                .1;
+            if let Some(observed) = &run.world.observed {
+                use std::io::Write;
+                let mut db = std::fs::OpenOptions::new()
+                    .append(true)
+                    .open(&observed.db)?;
+                db.write_all(secret.as_bytes())?;
+            }
+            Ok(())
+        })
+    },
+};
+
+#[tokio::test]
+async fn a_bot_tokens_secret_in_the_database_fails_the_run() {
+    let world = FakeWorld::start().await.unwrap();
+    let report = run::run(world.world.clone(), &[&BOT_SECRET_LEAK]).await;
+    let Outcome::Fail(why) = report.outcome() else {
+        panic!("a bot token's secret in the database passed: {report}");
+    };
+    assert!(why.contains("database: no bot token"), "{why}");
+    assert!(!why.contains("fake-serverless-secret"), "{why}");
+}
+
 #[tokio::test]
 async fn a_clean_run_lists_its_invariants_as_passed() {
     let world = FakeWorld::start().await.unwrap();
     let report = run::run(world.world.clone(), &[&MARKS]).await;
     assert_eq!(report.outcome(), Outcome::Pass, "{report}");
-    assert_eq!(report.checks.len(), 4, "{report}");
+    // The four, and the two of the test bot's token.
+    assert_eq!(report.checks.len(), 6, "{report}");
     assert!(
         report
             .checks

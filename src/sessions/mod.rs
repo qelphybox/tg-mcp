@@ -5,9 +5,13 @@
 //! recognise the Token) and a key-encryption key (to unwrap that Token's copy of
 //! the Session key). A database dump without Tokens opens nothing.
 //!
-//! All SQL lives in this file. ADR-0001 planned a `Store` trait; with one backend
+//! A Grant's bot tokens (#219, ADR-0012) are sealed with the same Session key:
+//! see [`bots`].
+//!
+//! All SQL lives in this module. ADR-0001 planned a `Store` trait; with one backend
 //! it would be a seam with nothing on the other side, so it arrives with Postgres.
 
+pub mod bots;
 mod crypto;
 mod token;
 
@@ -128,6 +132,34 @@ impl fmt::Debug for OpenedGrant {
                 &format_args!("<{} bytes>", self.telegram_session.len()),
             )
             .finish_non_exhaustive()
+    }
+}
+
+impl OpenedGrant {
+    /// A copy of the Grant's Session key: what seals its bot tokens. Lives in
+    /// memory only, like the opened Grant.
+    pub fn session_key(&self) -> SessionKey {
+        SessionKey(Arc::new(self.key.clone()))
+    }
+}
+
+/// A Grant's Session key outside its opened Grant (ADR-0003): held in memory
+/// by a request, or by a Connect link for its 15 minutes, never stored.
+/// `Debug` never shows it; the last copy dropped wipes it.
+#[derive(Clone)]
+pub struct SessionKey(Arc<Zeroizing<[u8; KEY_LEN]>>);
+
+#[cfg(test)]
+impl SessionKey {
+    /// A key of no Grant, for tests that only carry one around.
+    pub(crate) fn random() -> Self {
+        Self(Arc::new(Zeroizing::new(crypto::random::<KEY_LEN>())))
+    }
+}
+
+impl fmt::Debug for SessionKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SessionKey(<redacted>)")
     }
 }
 
