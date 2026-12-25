@@ -511,3 +511,24 @@ async fn an_interlock_stops_every_scenario_after_it() {
     assert_eq!(report.scenarios.len(), 1, "{report}");
     assert_eq!(report.not_run, vec!["login"]);
 }
+
+#[tokio::test]
+async fn bot_token_refuses_a_token_whose_app_id_isnt_its_bots_and_pastes_nothing() {
+    let world = FakeWorld::builder()
+        .bot_token_of_another_app()
+        .start()
+        .await
+        .unwrap();
+    let scenario = scenarios::find("bot-token").unwrap();
+    let report = run::run(world.world.clone(), &[scenario]).await;
+    let Outcome::Fail(why) = report.outcome() else {
+        panic!("a token of another app passed the guard: {report}");
+    };
+    assert!(
+        why.contains("token's app id 7000002 doesn't match getMe id 7000001"),
+        "{why}"
+    );
+    assert!(!why.contains("fake-serverless-secret"), "{why}");
+    // Refused before any login: no Grant, so nothing was pasted anywhere.
+    assert!(!report.to_string().contains("Login flow"), "{report}");
+}

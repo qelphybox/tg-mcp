@@ -63,6 +63,14 @@ impl BotToken {
         &self.token[..self.colon]
     }
 
+    /// The number in `app<id>`. Taken to be the bot's Telegram id (the
+    /// maintainer's reading of his own bot; the CLI doesn't say), so the
+    /// acceptance harness checks it against the probe run's `getMe`.
+    /// `None` if it doesn't fit an i64.
+    pub fn app_number(&self) -> Option<i64> {
+        self.app_id()["app".len()..].parse().ok()
+    }
+
     /// The whole token. Only for sealing it, and for Telegram.
     pub fn expose(&self) -> &str {
         &self.token
@@ -92,6 +100,9 @@ mod tests {
     fn reads_a_cli_access_token() {
         let token = BotToken::parse("  app4242:Zx_9-secret \n").unwrap();
         assert_eq!(token.app_id(), "app4242");
+        assert_eq!(token.app_number(), Some(4242));
+        let huge = BotToken::parse("app99999999999999999999:x").unwrap();
+        assert_eq!(huge.app_number(), None);
         assert_eq!(token.expose(), "app4242:Zx_9-secret");
         assert_eq!(format!("{token:?}"), "BotToken(app4242:<redacted>)");
     }

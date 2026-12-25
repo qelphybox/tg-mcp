@@ -412,22 +412,19 @@ pub trait Restart: Send + Sync {
 }
 
 /// The test bot (#219, ADR-0012): a throwaway bot with Telegram Serverless
-/// on, touched only through its CLI token. The harness checks with the probe
-/// run that the token is this bot's before pasting it anywhere.
+/// on, touched only through its CLI token. Its id is the digits of the
+/// token's `app<id>`; before pasting the token anywhere, the harness checks
+/// that the probe run's `getMe` says the same id.
 pub struct TestBot {
-    /// `app<id>:<secret>`. Never printed: `Debug` shows the app id only.
+    /// `app<id>:<secret>`. Never printed: `Debug` shows nothing of it.
     pub token: Zeroizing<String>,
-    /// The bot's Telegram user id, as configured.
-    pub id: i64,
     /// The harness's own client of the Serverless the server checks with.
     pub serverless: tg_mcp::serverless::Serverless,
 }
 
 impl std::fmt::Debug for TestBot {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TestBot")
-            .field("id", &self.id)
-            .finish_non_exhaustive()
+        f.debug_struct("TestBot").finish_non_exhaustive()
     }
 }
 
@@ -458,7 +455,7 @@ pub struct World {
     pub restart: Option<Arc<dyn Restart>>,
     /// The Test account's names (first, last, username), kept out of the database.
     pub account_names: Vec<String>,
-    /// The test bot, when configured (`TG_ACCEPT_BOT_TOKEN`, `TG_ACCEPT_BOT_ID`).
+    /// The test bot, when configured (`TG_ACCEPT_BOT_TOKEN`).
     pub bot: Option<TestBot>,
     /// Whatever must live as long as the world (e.g. the server under test).
     pub(crate) _keep: Vec<Box<dyn Any + Send + Sync>>,

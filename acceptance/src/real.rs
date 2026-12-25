@@ -142,11 +142,10 @@ pub async fn start(config: &AcceptConfig, sut: &ServerUnderTest) -> Result<Arc<W
         restart,
         account_names,
         bot: config
-            .bot
+            .bot_token
             .as_ref()
-            .map(|(token, id)| crate::world::TestBot {
+            .map(|token| crate::world::TestBot {
                 token: token.clone(),
-                id: *id,
                 serverless: tg_mcp::serverless::Serverless::telegram(),
             }),
         _keep: keep,
@@ -604,7 +603,7 @@ mod tests {
             driver_session: Zeroizing::new(Vec::new()),
             peer_session: Zeroizing::new(Vec::new()),
             stt_model: None,
-            bot: None,
+            bot_token: None,
         };
         let env = container_env(&config, "http://127.0.0.1:1");
         let get = |k: &str| {

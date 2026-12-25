@@ -1,8 +1,12 @@
 //! `bot-token`: bot tokens (#219, ADR-0012). The test bot's CLI token is
 //! pasted on a Connect link's page, never through the agent:
 //!
-//! - **Guard:** the probe run (`POST /run` of `api.getMe()`) must say the
-//!   token is `TG_ACCEPT_BOT_ID`, and deploy nothing, before it is pasted.
+//! - **Guard:** the probe run (`POST /run` of `api.getMe()`) must give the
+//!   id in the token's own `app<id>`, and deploy nothing, before the token is
+//!   pasted. That the app id is the bot's id is the maintainer's reading of
+//!   his own bot, which this checks too. With one secret, nothing tells the
+//!   test bot from another bot whose token is set by mistake: accepted,
+//!   since the test bot is a throwaway.
 //! - a made-up token is refused, and nothing is stored;
 //! - the real one, pasted through a `connect_bot` link, shows the bot's
 //!   username;
@@ -37,17 +41,19 @@ pub const SCENARIO: Scenario = Scenario {
 async fn bot_token(run: &mut Run) -> Result<()> {
     let world = run.world.clone();
     let bot = world.bot.as_ref().context(
-        "`bot-token` needs the test bot: TG_ACCEPT_BOT_TOKEN and TG_ACCEPT_BOT_ID (the GitHub \
-         environment `acceptance`, or scripts/accept-setup.sh)",
+        "`bot-token` needs the test bot: TG_ACCEPT_BOT_TOKEN (the GitHub environment \
+         `acceptance`, or scripts/accept-setup.sh)",
     )?;
     let token = BotToken::parse(&bot.token)
         .map_err(|e| anyhow!("TG_ACCEPT_BOT_TOKEN is not a CLI Access token: {e}"))?;
+    let bot_id = token
+        .app_number()
+        .context("TG_ACCEPT_BOT_TOKEN's app id is too long to be a bot id")?;
 
-    // Guard: the token is the test bot's, and the probe deploys nothing.
-    let username = guard(bot, &token).await?;
+    // Guard: getMe is the token's own app id, and the probe deploys nothing.
+    let username = guard(bot, &token, bot_id).await?;
     run.passed(format!(
-        "guard: the probe run says the token is the test bot @{username} ({}), and leaves its revision as it was",
-        bot.id
+        "guard: the probe run's getMe is the token's app id {bot_id} (@{username}), and leaves the bot's revision as it was"
     ));
 
     let session = run.login(&["bots"]).await?;
@@ -107,7 +113,7 @@ async fn bot_token(run: &mut Run) -> Result<()> {
         .context("list_bots without `bots`")?;
     ensure!(
         list.len() == 1
-            && list[0]["bot_id"].as_i64() == Some(bot.id)
+            && list[0]["bot_id"].as_i64() == Some(bot_id)
             && list[0]["username"].as_str() == Some(username.as_str())
             && list[0]["connected_at"].is_string(),
         "list_bots: {list:?}"
@@ -119,7 +125,7 @@ async fn bot_token(run: &mut Run) -> Result<()> {
     run.passed("list_bots lists the test bot (bot_id, username, connected_at), and no token");
 
     // 4. A replace link takes the same bot's token again.
-    let replace = connect(&session, Some(bot.id)).await?;
+    let replace = connect(&session, Some(bot_id)).await?;
     let (status, body) = paste(&http, &replace, &bot.token).await?;
     ensure!(
         status == StatusCode::OK && body.contains(&format!("Token replaced for @{username}")),
@@ -153,7 +159,7 @@ async fn bot_token(run: &mut Run) -> Result<()> {
 
     // 6. forget_bot removes it.
     let forgotten = session
-        .call("forget_bot", json!({ "bot_id": bot.id }))
+        .call("forget_bot", json!({ "bot_id": bot_id }))
         .await?;
     ensure!(
         forgotten["status"] == "forgotten",
@@ -193,9 +199,9 @@ async fn bot_token(run: &mut Run) -> Result<()> {
     Ok(())
 }
 
-/// The probe run says the token is the test bot, and changes nothing it
-/// deployed; its username.
-async fn guard(bot: &TestBot, token: &BotToken) -> Result<String> {
+/// The probe run's getMe is bot `bot_id` (the token's app id), and it
+/// changes nothing deployed; the bot's username.
+async fn guard(bot: &TestBot, token: &BotToken, bot_id: i64) -> Result<String> {
     let before = bot
         .serverless
         .get(token)
@@ -206,11 +212,10 @@ async fn guard(bot: &TestBot, token: &BotToken) -> Result<String> {
         .identify(token)
         .await
         .context("guard: the probe run (POST /run of api.getMe())")?;
-    if identity.id != bot.id {
+    if identity.id != bot_id {
         bail!(
-            "interlock: TG_ACCEPT_BOT_TOKEN is bot {}'s, not the test bot {} (TG_ACCEPT_BOT_ID); nothing was pasted",
-            identity.id,
-            bot.id
+            "token's app id {bot_id} doesn't match getMe id {}; nothing was pasted or deployed",
+            identity.id
         );
     }
     let after = bot

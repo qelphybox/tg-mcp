@@ -23,9 +23,8 @@ pub const PEER_SESSION: &str = "TG_ACCEPT_PEER_SESSION";
 /// file mounted into the container, as `TG_MCP_STT_MODEL`.
 pub const STT_MODEL: &str = "TG_ACCEPT_STT_MODEL";
 /// Optional, for the bot scenarios (#219): the test bot's Serverless CLI
-/// token, and its numeric id. Both or neither.
+/// token. The bot's id is the digits of its `app<id>` part.
 pub const BOT_TOKEN: &str = "TG_ACCEPT_BOT_TOKEN";
-pub const BOT_ID: &str = "TG_ACCEPT_BOT_ID";
 
 /// Every key, in the order the setup wizard asks for them.
 pub const KEYS: &[&str] = &[
@@ -175,8 +174,8 @@ pub struct AcceptConfig {
     pub peer_session: Zeroizing<Vec<u8>>,
     /// [`STT_MODEL`], when set.
     pub stt_model: Option<std::path::PathBuf>,
-    /// [`BOT_TOKEN`] and [`BOT_ID`], when both are set.
-    pub bot: Option<(Zeroizing<String>, i64)>,
+    /// [`BOT_TOKEN`], when set.
+    pub bot_token: Option<Zeroizing<String>>,
 }
 
 impl fmt::Debug for AcceptConfig {
@@ -186,7 +185,7 @@ impl fmt::Debug for AcceptConfig {
             .field("test_account", &self.test_account)
             .field("peer_account", &self.peer_account)
             .field("stt_model", &self.stt_model)
-            .field("bot_id", &self.bot.as_ref().map(|(_, id)| id))
+            .field("bot_token", &self.bot_token.as_ref().map(|_| "<set>"))
             .finish_non_exhaustive()
     }
 }
@@ -215,24 +214,8 @@ impl AcceptConfig {
             stt_model: get(STT_MODEL)?
                 .filter(|v| !v.trim().is_empty())
                 .map(|v| std::path::PathBuf::from(v.as_str())),
-            bot: bot()?,
+            bot_token: get(BOT_TOKEN)?.map(|t| Zeroizing::new(t.trim().to_string())),
         })
-    }
-}
-
-/// The test bot, when both its values are set; one without the other is an error.
-fn bot() -> Result<Option<(Zeroizing<String>, i64)>> {
-    match (get(BOT_TOKEN)?, get(BOT_ID)?) {
-        (None, None) => Ok(None),
-        (Some(token), Some(id)) => {
-            let id = id
-                .trim()
-                .parse()
-                .with_context(|| format!("{BOT_ID} must be the bot's numeric id"))?;
-            Ok(Some((Zeroizing::new(token.trim().to_string()), id)))
-        }
-        (Some(_), None) => bail!("{BOT_TOKEN} is set but {BOT_ID} isn't: set both or neither"),
-        (None, Some(_)) => bail!("{BOT_ID} is set but {BOT_TOKEN} isn't: set both or neither"),
     }
 }
 
@@ -286,7 +269,7 @@ mod tests {
             driver_session: Zeroizing::new(b"session-secret".to_vec()),
             peer_session: Zeroizing::new(b"session-secret".to_vec()),
             stt_model: None,
-            bot: Some((Zeroizing::new("app9:bot-secret".into()), 9)),
+            bot_token: Some(Zeroizing::new("app9:bot-secret".into())),
         };
         let shown = format!("{config:?}");
         assert!(!shown.contains("secret"), "{shown}");

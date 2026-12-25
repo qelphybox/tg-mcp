@@ -87,6 +87,8 @@ pub struct FakeWorldBuilder {
     driver_accepts: bool,
     driver_claims: i64,
     misses_bold: bool,
+    /// The test bot's token names another app id than its bot's (the guard).
+    bot_mismatch: bool,
 }
 
 /// The fake fixtures' chat ids.
@@ -105,6 +107,8 @@ pub const FAKE_SAVED_FROM_A: i32 = 13;
 pub const FAKE_TEST_BOT_TOKEN: &str = "app7000001:fake-serverless-secret-of-the-test-bot";
 pub const FAKE_TEST_BOT_ID: i64 = 7_000_001;
 pub const FAKE_TEST_BOT_USERNAME: &str = "tgmcp_accept_bot";
+/// A token whose app id (7000002) isn't its bot's id (7000001).
+pub const FAKE_MISMATCHED_BOT_TOKEN: &str = "app7000002:fake-serverless-secret-of-the-test-bot";
 
 /// The fake @BotFather (its real id).
 pub const FAKE_BOT: ChatId = ChatId::User(93_372_553);
@@ -459,6 +463,7 @@ impl Default for FakeWorldBuilder {
             driver_accepts: true,
             driver_claims: TEST_ACCOUNT,
             misses_bold: false,
+            bot_mismatch: false,
         }
     }
 }
@@ -482,6 +487,13 @@ impl FakeWorldBuilder {
     /// Telegram had lost it.
     pub fn driver_misses_bold(mut self) -> Self {
         self.misses_bold = true;
+        self
+    }
+
+    /// The test bot's token is `app7000002:…`, while `getMe` says bot
+    /// 7000001: the `bot-token` guard must refuse it.
+    pub fn bot_token_of_another_app(mut self) -> Self {
+        self.bot_mismatch = true;
         self
     }
 
@@ -536,11 +548,12 @@ impl FakeWorldBuilder {
             connector: connector.clone(),
         });
         let serverless = FakeServerless::start().await?;
-        serverless.add_bot(
-            FAKE_TEST_BOT_TOKEN,
-            FAKE_TEST_BOT_ID,
-            FAKE_TEST_BOT_USERNAME,
-        );
+        let bot_token = if self.bot_mismatch {
+            FAKE_MISMATCHED_BOT_TOKEN
+        } else {
+            FAKE_TEST_BOT_TOKEN
+        };
+        serverless.add_bot(bot_token, FAKE_TEST_BOT_ID, FAKE_TEST_BOT_USERNAME);
         let client = serverless.client();
         let (server, mut keep, observed, restart) =
             serve(login, connector.clone(), client.clone()).await?;
@@ -566,8 +579,7 @@ impl FakeWorldBuilder {
                 restart: Some(restart),
                 account_names,
                 bot: Some(TestBot {
-                    token: Zeroizing::new(FAKE_TEST_BOT_TOKEN.into()),
-                    id: FAKE_TEST_BOT_ID,
+                    token: Zeroizing::new(bot_token.into()),
                     serverless: client,
                 }),
                 _keep: keep,
