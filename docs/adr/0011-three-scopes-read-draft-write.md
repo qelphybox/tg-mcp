@@ -1,5 +1,7 @@
 # Three Scopes: read, draft, write
 
+> **Superseded in part by [ADR-0012](0012-scopes-are-flags-bot-tokens-sealed-per-grant.md)**: Scopes are independent flags (`read` always, `draft` and `bots` independent, `write` implying both), not nested levels, and Consent is checkboxes, not radio buttons. The other decisions below stand.
+
 Supersedes ADR-0010's two Scopes: a Grant now has one of three nested levels, `read` ⊂ `draft` ⊂ `write`. ADR-0010's other decisions stand: no reach rule (`write` reaches any Chat a tool can name), the never-list, the limits, Consent without a Chat picker. Grilled with the maintainer on #193.
 
 ADR-0010 considered three Scopes and rejected them for a simpler Consent, and named the cost: "Users who wanted Drafts and nothing else now grant `write`, or stay read-only." An early adopter pays it: their agent puts replies into Drafts and a person reviews and sends them. With only `write`, that agent also gets `send_message`, `react`, `mark_read` and every write tool to come, and a prompt-injected message can make it send. A line in the agent's prompt or a per-tool setting in the client is a convention; only the server can guarantee "never sends". Their Grant, stored with `draft` before 0.5.0, also became read-only on upgrade.

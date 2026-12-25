@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Manual check of Scopes (ADR-0011) against a running server, with its own OAuth client.
+"""Manual check of Scopes (ADR-0012) against a running server, with its own OAuth client.
 
 Logs in through the real Login flow in your browser, asking for the Scopes you
 name (`-` asks for none; the old `send` and `organize` still ask for `write`).
-The Consent screen opens with Read only selected whatever was asked: pick the
-level so that the Grant gets EXPECTED (`read`, `read draft` or `read write`).
+The Consent screen opens with only Read ticked whatever was asked: tick the
+boxes so that the Grant gets EXPECTED (`read`, `read draft`, `read bots`,
+`read draft bots` or `read write`).
 Then it checks the token response's `scope`, that a refresh asking for every
 Scope keeps it, what the server's instructions say, which tools are listed
 (save_draft with `draft` or `write`, send_message, react and mark_read only
@@ -18,6 +19,7 @@ No dependencies beyond Python 3. Tokens are never printed.
     python3 scripts/scope-check.py - read                       # production
     python3 scripts/scope-check.py "read write" "read write"
     python3 scripts/scope-check.py "read draft write" "read draft"
+    python3 scripts/scope-check.py "read draft bots write" "read bots"
     python3 scripts/scope-check.py "read write" read http://localhost:8080
 """
 
@@ -64,8 +66,9 @@ def login():
     if ASKED != "-":
         params["scope"] = ASKED
     url = rc.BASE + "/authorize?" + urllib.parse.urlencode(params)
-    level = {"read": "leave Read only", "read draft": "pick Drafts", "read write": "pick Write"}.get(EXPECTED, "pick the level")
-    print(f"1. Log in in the browser (QR, password if asked), check Read only is selected, {level}, then Allow:\n\n   {url}\n")
+    level = {"read": "tick nothing", "read draft": "tick Drafts", "read bots": "tick Bots",
+             "read draft bots": "tick Drafts and Bots", "read write": "tick Write"}.get(EXPECTED, "tick the boxes")
+    print(f"1. Log in in the browser (QR, password if asked), check only Read is ticked, {level}, then Allow:\n\n   {url}\n")
     webbrowser.open(url)
     code = rc.wait_for_code(server, state)
     status, _, text = rc.request("POST", "/token", form={
@@ -109,17 +112,17 @@ def main():
 
     instructions, tools, session = mcp_session(access)
     print(f"\n2. The server's instructions:\n\n   {instructions}\n")
-    if EXPECTED == "read":
+    if EXPECTED in ("read", "read bots"):
         results.append(rc.check("instructions say read-only",
                                 "Read-only access to the connected Telegram account" in instructions))
-    elif EXPECTED == "read draft":
+    elif EXPECTED in ("read draft", "read draft bots"):
         results.append(rc.check("instructions say drafts-only",
                                 "Drafts-only access to the connected Telegram account" in instructions))
     else:
         results.append(rc.check("instructions drop read-only and say where it writes",
                                 "Read-only" not in instructions
                                 and "in any of the user's chats" in instructions
-                                and "You cannot edit, delete or forward messages" in instructions))
+                                and "You cannot delete or forward messages" in instructions))
     names = sorted(t["name"] for t in tools)
     print(f"   tools/list ({len(names)}): {', '.join(names)}\n")
     results.append(rc.check("whoami is listed", "whoami" in names))
