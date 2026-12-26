@@ -115,14 +115,18 @@ async fn bot_token(run: &mut Run) -> Result<()> {
         list.len() == 1
             && list[0]["bot_id"].as_i64() == Some(bot_id)
             && list[0]["username"].as_str() == Some(username.as_str())
-            && list[0]["connected_at"].is_string(),
+            && list[0]["connected_at"].is_string()
+            && list[0]["mini_app_url"].as_str()
+                == Some(format!("https://app{bot_id}.tgcloud.ai/").as_str()),
         "list_bots: {list:?}"
     );
     ensure!(
         invariants::find(shown.as_bytes(), &invariants::bot_token(&bot.token)).is_empty(),
         "list_bots shows the token, or its secret part"
     );
-    run.passed("list_bots lists the test bot (bot_id, username, connected_at), and no token");
+    run.passed(
+        "list_bots lists the test bot (bot_id, username, mini_app_url, connected_at), and no token",
+    );
 
     // 4. A replace link takes the same bot's token again.
     let replace = connect(&session, Some(bot_id)).await?;

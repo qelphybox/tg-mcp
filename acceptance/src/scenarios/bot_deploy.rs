@@ -112,8 +112,14 @@ async fn bot_deploy(run: &mut Run) -> Result<()> {
         "deploy_bot's link: {}",
         deployed["link"]
     );
+    let mini_app = format!("https://app{bot_id}.tgcloud.ai/");
+    ensure!(
+        deployed["mini_app_url"] == mini_app,
+        "deploy_bot's mini_app_url: {}",
+        deployed["mini_app_url"]
+    );
     run.passed(format!(
-        "deploy_bot: handlers/message.js and tasks/{TASK}.js deployed as revision {revision} (was {before:?}), webhook in sync, link https://t.me/{username}"
+        "deploy_bot: handlers/message.js and tasks/{TASK}.js deployed as revision {revision} (was {before:?}), webhook in sync, link https://t.me/{username}, mini_app_url {mini_app}"
     ));
 
     // 2. The bot answers the Test account with the mark.
@@ -156,6 +162,11 @@ async fn bot_deploy(run: &mut Run) -> Result<()> {
 
     // 4. read_bot: the deploy's revision, untouched by the run.
     let overview = read(&session, bot_id).await?;
+    ensure!(
+        overview["mini_app_url"] == mini_app,
+        "read_bot's mini_app_url: {}",
+        overview["mini_app_url"]
+    );
     ensure!(
         overview["revision"].as_i64() == Some(revision),
         "read_bot's revision {} isn't the deploy's {revision}",
