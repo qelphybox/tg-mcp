@@ -253,7 +253,17 @@ fn refusal(err: &ServerlessError, step: &str) -> (StatusCode, String) {
                 esc(error_type)
             ),
         ),
-        ServerlessError::Unexpected(_) | ServerlessError::RevisionMismatch => (
+        // The reason is this server's own text (which part of the answer it
+        // didn't know), never Telegram's: it tells a bug report where to look.
+        ServerlessError::Unexpected(reason) => (
+            StatusCode::BAD_GATEWAY,
+            format!(
+                "Telegram Serverless (beta) answered in a way this server doesn't know ({}). \
+                 Nothing was stored; try again later.",
+                esc(reason)
+            ),
+        ),
+        ServerlessError::RevisionMismatch => (
             StatusCode::BAD_GATEWAY,
             "Telegram Serverless (beta) answered in a way this server doesn't know. Nothing was \
              stored; try again later."

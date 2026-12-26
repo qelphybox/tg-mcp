@@ -48,6 +48,9 @@ struct FakeState {
     retry_after: Option<u64>,
     /// Answers that aren't the protocol, while set.
     garbage: bool,
+    /// `/get` answers as a bot with nothing deployed may: `[]` for the empty
+    /// sets, a `static` block without a hash, no revision (#213).
+    fresh_shapes: bool,
     /// Each call's path, `/app<id>/manage` stripped (`/get`, `/run`).
     calls: Vec<String>,
     /// Static blobs Telegram holds, by sha256.
@@ -145,6 +148,11 @@ impl FakeServerless {
     /// Every answer is something that isn't the protocol.
     pub fn answer_garbage(&self, on: bool) {
         self.state().garbage = on;
+    }
+
+    /// `/get` answers in the shapes of a bot with nothing deployed yet.
+    pub fn answer_fresh_shapes(&self, on: bool) {
+        self.state().fresh_shapes = on;
     }
 
     /// The next deploy is refused as if the bot changed in between.
@@ -311,7 +319,14 @@ async fn get_state(
     Path(app): Path<String>,
     headers: HeaderMap,
 ) -> Response {
+    let fresh = state.lock().expect("fake serverless lock").fresh_shapes;
     match authorize(&state, &app, &headers, "/get") {
+        Ok(_) if fresh => ok(json!({
+            "revision": null,
+            "canonical_modules": [],
+            "static": { "hash": null, "manifest": [] },
+            "schedules": [],
+        })),
         Ok(bot) => ok(json!({
             "revision": bot.revision,
             "canonical_modules": bot.modules,
@@ -600,6 +615,22 @@ mod tests {
             client.identify(&token).await,
             Err(ServerlessError::Unexpected(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn a_bot_with_nothing_deployed_can_be_connected() {
+        let fake = FakeServerless::start().await.unwrap();
+        fake.add_bot(TOKEN, 7007, "seventy_bot");
+        fake.answer_fresh_shapes(true);
+        let client = fake.client();
+        let token = BotToken::parse(TOKEN).unwrap();
+
+        let deployed = client.get(&token).await.unwrap();
+        assert_eq!((deployed.revision, deployed.modules), (None, 0));
+        let state = client.state(&token).await.unwrap();
+        assert!(state.bundle.is_none());
+        assert_eq!(state.schedules.map(|s| s.len()), Some(0));
+        assert_eq!(client.identify(&token).await.unwrap().id, 7007);
     }
 
     #[tokio::test]

@@ -64,7 +64,8 @@ impl Serverless {
     /// `GET /get`: the deployed code, static bundle and schedules.
     pub async fn state(&self, token: &BotToken) -> Result<BotState, ServerlessError> {
         let result = self.call(Method::GET, "/get", token, None).await?;
-        let state = read_state(result)?;
+        let state =
+            read_state(result).inspect_err(|err| super::note_unexpected("/get", token, err))?;
         tracing::info!(
             app_id = token.app_id(),
             revision = state.revision,
@@ -389,8 +390,11 @@ pub(super) fn read_state(result: Value) -> Result<BotState, ServerlessError> {
         ))?),
     };
     let mut modules = BTreeMap::new();
+    // An empty set may come as `[]` on a bot with nothing deployed yet (a
+    // guess, #213): the CLI reads it as no modules (`canonical_modules || {}`).
     match result.get("canonical_modules") {
         None | Some(Value::Null) => {}
+        Some(Value::Array(empty)) if empty.is_empty() => {}
         Some(Value::Object(sources)) => {
             for (module, code) in sources {
                 let code = code
@@ -405,13 +409,19 @@ pub(super) fn read_state(result: Value) -> Result<BotState, ServerlessError> {
             ));
         }
     }
+    // No static bundle: absent, null, false, `[]`, or a block without a hash
+    // (the CLI keeps a block only if it has one: `parsed.hash ? parsed : null`).
     let bundle = match result.get("static") {
         None | Some(Value::Null) | Some(Value::Bool(false)) => None,
+        Some(Value::Array(empty)) if empty.is_empty() => None,
+        Some(Value::Object(block)) if !has_hash(block) => None,
         Some(Value::Object(block)) => Some(read_bundle(block)?),
         Some(_) => return Err(ServerlessError::Unexpected("`/get` with an odd static")),
     };
+    // A bot without schedules may answer `[]`: an empty set, not an odd one.
     let schedules = match result.get("schedules") {
         None | Some(Value::Null) => None,
+        Some(Value::Array(empty)) if empty.is_empty() => Some(Map::new()),
         Some(Value::Object(s)) => {
             if s.values().any(|e| !e.is_object()) {
                 return Err(ServerlessError::Unexpected(
@@ -428,6 +438,14 @@ pub(super) fn read_state(result: Value) -> Result<BotState, ServerlessError> {
         bundle,
         schedules,
     })
+}
+
+/// Whether a `static` block names a bundle: a hash that is a non-empty string.
+fn has_hash(block: &Map<String, Value>) -> bool {
+    block
+        .get("hash")
+        .and_then(Value::as_str)
+        .is_some_and(|hash| !hash.is_empty())
 }
 
 fn read_bundle(block: &Map<String, Value>) -> Result<StaticBundle, ServerlessError> {
@@ -591,15 +609,45 @@ mod tests {
             json!([]),
             json!({"revision": "3"}),
             json!({"canonical_modules": {"a": 1}}),
-            json!({"static": {"manifest": {}}}),
+            json!({"canonical_modules": ["handlers/message"]}),
             json!({"static": {"hash": "b", "manifest": {"x": {"hash": "zz", "size": 1}}}}),
-            json!({"schedules": []}),
+            json!({"static": ["index.html"]}),
+            json!({"schedules": {"m": 1}}),
+            json!({"schedules": [{"task": "t"}]}),
         ] {
             assert!(
                 matches!(read_state(odd.clone()), Err(ServerlessError::Unexpected(_))),
                 "{odd}"
             );
         }
+    }
+
+    #[test]
+    fn a_bot_with_nothing_deployed_reads_as_empty() {
+        // The shapes an empty bot may give (#213): `[]` for empty sets, a
+        // static block without a hash, no revision.
+        for fresh in [
+            json!({}),
+            json!({"revision": null, "canonical_modules": [], "static": [], "schedules": []}),
+            json!({"revision": 0, "canonical_modules": {}, "static": {}, "schedules": {}}),
+            json!({"canonical_modules": null, "static": {"hash": null, "manifest": {}}}),
+            json!({"static": {"hash": "", "manifest": []}}),
+            json!({"static": {"hash": false}}),
+        ] {
+            let state = read_state(fresh.clone()).unwrap_or_else(|e| panic!("{fresh}: {e}"));
+            assert!(state.modules.is_empty(), "{fresh}");
+            assert!(state.bundle.is_none(), "{fresh}");
+            assert!(
+                state.schedules.as_ref().is_none_or(Map::is_empty),
+                "{fresh}"
+            );
+        }
+        let state = read_state(json!({"schedules": []})).unwrap();
+        assert_eq!(
+            state.schedules,
+            Some(Map::new()),
+            "`[]` is the empty set, known"
+        );
     }
 
     #[test]

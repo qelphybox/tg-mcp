@@ -25,6 +25,10 @@
 
   Without `bots`, the `instructions` say that the user connects again and ticks Bots. If the operator turned bots off (`TG_MCP_WRITES=drafts|off`), they say nothing about bots.
 
+### Fixed
+
+- **Connecting a bot with nothing deployed yet** (#213). The paste page refused it as "answered in a way this server doesn't know". Now `/get` reads `[]` for empty modules or schedules, and a `static` block without a hash, as an empty bot, the way the Serverless CLI does. When an answer still isn't understood, the page and the server log name which part, with no content.
+
 ### Self-hosting
 
 - **`TG_MCP_WRITES=drafts` and `off` also turn bots off** (#218), with no separate switch. Under `drafts`, Consent offers Read and Drafts, a `bots` asked for or ticked is dropped, and connections with Bots or Write work without bots while it is set (a bot tool is refused saying the operator turned bots off); under `off`, Read only, as before.
