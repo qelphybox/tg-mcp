@@ -29,6 +29,10 @@
 
 - **Connecting a bot with nothing deployed yet** (#213). The paste page refused it as "answered in a way this server doesn't know". Now `/get` reads `[]` for empty modules or schedules, and a `static` block without a hash, as an empty bot, the way the Serverless CLI does. When an answer still isn't understood, the page and the server log name which part, with no content.
 
+### Added (bots)
+
+- **`mini_app_url` in `list_bots`, `read_bot` and `deploy_bot`** (#213): `https://app<id>.tgcloud.ai/`, where Telegram Serverless serves the bot's static files. That's the Mini App URL to set in @BotFather. The agent no longer asks the user for the App ID. Built from the token's public `app<id>`, never from its secret.
+
 ### Self-hosting
 
 - **`TG_MCP_WRITES=drafts` and `off` also turn bots off** (#218), with no separate switch. Under `drafts`, Consent offers Read and Drafts, a `bots` asked for or ticked is dropped, and connections with Bots or Write work without bots while it is set (a bot tool is refused saying the operator turned bots off); under `off`, Read only, as before.
