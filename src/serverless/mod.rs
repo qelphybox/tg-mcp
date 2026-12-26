@@ -121,6 +121,19 @@ impl std::fmt::Debug for Serverless {
     }
 }
 
+/// Logs which shape of an answer this client didn't know: the reason is this
+/// file's own text, never anything Telegram sent.
+pub(crate) fn note_unexpected(path: &'static str, token: &BotToken, err: &ServerlessError) {
+    if let ServerlessError::Unexpected(reason) = err {
+        tracing::warn!(
+            app_id = token.app_id(),
+            path,
+            reason,
+            "serverless answer not understood"
+        );
+    }
+}
+
 impl Serverless {
     /// The client of `https://cloud.telegram.org`, the only host it calls.
     pub fn telegram() -> Self {
@@ -184,6 +197,18 @@ impl Serverless {
             "ctx": {},
         });
         let result = self.call(Method::POST, "/run", token, Some(body)).await?;
+        self.read_identity(&result)
+            .inspect_err(|err| note_unexpected("/run (probe)", token, err))
+            .inspect(|identity| {
+                tracing::info!(
+                    app_id = token.app_id(),
+                    bot_id = identity.id,
+                    "bot identified"
+                );
+            })
+    }
+
+    fn read_identity(&self, result: &Value) -> Result<BotIdentity, ServerlessError> {
         let value = result
             .get("result")
             .ok_or(ServerlessError::Unexpected("a run without a result"))?;
@@ -201,7 +226,6 @@ impl Serverless {
                 ));
             }
         };
-        tracing::info!(app_id = token.app_id(), bot_id = id, "bot identified");
         Ok(BotIdentity { id, username })
     }
 
