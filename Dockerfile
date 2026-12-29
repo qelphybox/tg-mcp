@@ -12,10 +12,12 @@
 
 FROM --platform=$BUILDPLATFORM rust:1-slim-bookworm AS build
 ARG TARGETARCH
+# cargo-zigbuild 0.25.1 drops `-mfix-cortex-a53-843419`, which newer rustc passes when
+# linking aarch64 and zig's clang rejects ("Unknown Clang option"); 0.24.0 broke arm64.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3-pip \
     && rm -rf /var/lib/apt/lists/* \
-    && pip3 install --no-cache-dir --break-system-packages ziglang==0.15.2 cargo-zigbuild==0.24.0
+    && pip3 install --no-cache-dir --break-system-packages ziglang==0.15.2 cargo-zigbuild==0.25.1
 RUN set -eu; \
     case "$TARGETARCH" in \
       amd64) triple=x86_64-unknown-linux-musl ;; \

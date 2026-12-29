@@ -34,6 +34,7 @@
 ### Self-hosting
 
 - **`TG_MCP_WRITES=drafts` and `off` also turn bots off** (#218), with no separate switch. Under `drafts`, Consent offers Read and Drafts, a `bots` asked for or ticked is dropped, and connections with Bots or Write work without bots while it is set (a bot tool is refused saying the operator turned bots off); under `off`, Read only, as before.
+- **The arm64 image builds again.** A newer Rust passes a linker flag (`-mfix-cortex-a53-843419`) that zig rejected. `cargo-zigbuild` goes from 0.24.0 to 0.25.1, which drops the flag.
 
 ## 0.7.0
 
