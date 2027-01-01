@@ -287,7 +287,8 @@ impl TgMcp {
         title = "Send message",
         description = "Send a message as the user: `text` into one chat (`chat_id` as list_chats \
 or find_chats gave it, passed verbatim), where everyone in it reads it as written by the user. \
-It is sent at once, and can't be deleted afterwards (edit_message changes its text). Telegram may refuse a chat (the \
+It is sent at once; delete_messages can delete it for everyone within 48 hours, and edit_message \
+changes its text. Telegram may refuse a chat (the \
 person's privacy settings, not a member, slow mode): an error says why. A recipient who charges \
 Stars per message, or takes messages only from Premium users, is refused: this server never pays, \
 nothing is sent; offer save_draft instead. `format` is `markdown` (default): \
