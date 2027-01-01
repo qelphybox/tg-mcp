@@ -1,0 +1,124 @@
+/* A drawn phone that plays a short loop in a blog post, with no JavaScript. The look is the
+   landing page's phone demo (site/index.html, landing.js); the posts that use it link this file.
+
+   One number runs the loop: --t, the seconds since it began, animated on .scr from 0 to --T.
+   Everything else is computed from it, so a scene is timed in its markup, not in keyframes:
+     .at  --at   appears at this second (--d: how long that takes, .45 if left out)
+     .in         rises into place       .slide  comes in from the right     .sheet  from below
+     .until --to is gone from this second on
+   Where the loop can't run (reduced motion, an older browser), --t stays at 99, past the end
+   of every scene: the phone shows its last frame, still. */
+@property --t{syntax:'<number>';inherits:true;initial-value:99}
+.demo{--t:99;margin:28px 0 32px}
+.demo figcaption{max-width:420px;margin:14px auto 0;text-align:center;font-size:15px;line-height:1.5;color:#B4A9C4}
+.phone{width:320px;max-width:100%;height:600px;margin:0 auto;box-sizing:border-box;padding:10px;border-radius:50px;background:#04070C;border:1px solid #3A3247;box-shadow:0 40px 80px -30px rgba(0,0,0,.85),0 12px 24px -12px rgba(0,0,0,.6);content-visibility:auto;contain-intrinsic-size:auto 320px auto 600px}
+.scr{position:relative;height:100%;border-radius:40px;overflow:hidden;background:#1F1E1C;color:#ECEAE4;font-size:14px;line-height:1.45;text-align:left;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+.scr svg{display:block;flex:none}
+.scr strong{font-weight:600}
+.scr .mono{font-family:'JetBrains Mono',ui-monospace,Menlo,monospace;font-variant-ligatures:none}
+.app{position:absolute;inset:0;display:flex;flex-direction:column}
+
+/* The clock */
+.at{--x:clamp(0,(var(--t) - var(--at))/var(--d,.45),1);--e:calc(1 - (1 - var(--x))*(1 - var(--x))*(1 - var(--x)));opacity:var(--x)}
+.in{transform:translateY(calc((1 - var(--e))*14px)) scale(calc(.97 + .03*var(--e)))}
+.slide{opacity:1;transform:translateX(calc((1 - var(--e))*100%))}
+.sheet{opacity:1;transform:translateY(calc((1 - var(--e))*100%))}
+.until{--y:clamp(0,(var(--to) - var(--t))*20,1);opacity:var(--y)}
+.at.until{opacity:min(var(--x),var(--y))}
+
+/* The chat with the AI */
+.bar{flex:none;display:flex;align-items:center;justify-content:space-between;padding:28px 18px 10px;font-weight:600;font-size:15px}
+.chat{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:12px;padding:4px 16px 0}
+.me{align-self:flex-end;max-width:88%;box-sizing:border-box;background:#393834;border-radius:18px 18px 6px 18px;padding:9px 14px}
+.chip,.card{display:flex;align-items:center;gap:10px;background:#2A2926;border:1px solid #3A3934;border-radius:12px;padding:7px 12px}
+.card{gap:12px;border-radius:14px;padding:10px 12px;margin-top:8px}
+.chip>span:last-child,.card>span:last-child{min-width:0}
+.chip b,.chip i,.card b,.card i{display:block;font-weight:400;font-style:normal;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip b{color:#D9D5CC}
+.chip i{color:#A8A49A}
+.card b{font-weight:600;font-size:14px}
+.card i{color:#C9B3FF}
+.state{position:relative;flex:none;width:16px;height:16px}
+.state svg{position:absolute;inset:0}
+.spin{transform:rotate(calc(var(--t)*400deg))}
+.ava{flex:none;width:36px;height:36px;border-radius:50%;background:#E4B2EA;display:flex;align-items:center;justify-content:center}
+.ask{position:relative;flex:none;padding:8px 12px 22px}
+.box{display:flex;align-items:flex-end;gap:8px;background:#2A2926;border:1px solid #3A3934;border-radius:22px;padding:7px 7px 7px 16px;color:#8F8B82}
+.box p{flex:1 1 auto;min-width:0;margin:0;padding:6px 0;color:inherit;font-size:14px;line-height:20px}
+.send{flex:none;width:32px;height:32px;border-radius:50%;background:#4A4842;display:flex;align-items:center;justify-content:center}
+/* The message being typed, over the idle field: --n is how many lines it takes. Each letter
+   shows as the gradient's edge passes it; the second layer draws the caret at that edge. */
+.type.at{position:absolute;left:12px;right:12px;bottom:22px;opacity:min(1,var(--x)*99,var(--y))}
+.type p{height:20px;overflow:hidden;color:#ECEAE4}
+.type .send{background:#E4B2EA}
+
+/* Telegram */
+.tg{background:#000;color:#F1ECF7}
+.tg::before{content:'';position:absolute;inset:0;opacity:.35;background:radial-gradient(circle at 80% 10%,#e4b2ea 0,rgba(228,178,234,0) 60%),radial-gradient(circle at 15% 30%,#8376c2 0,rgba(131,118,194,0) 60%),#b493e6;-webkit-mask:url(/pattern.svg) 0 0/260px auto;mask:url(/pattern.svg) 0 0/260px auto}
+.tg>*{position:relative}
+.head{flex:none;display:flex;align-items:center;gap:12px;padding:28px 16px 11px;background:#141118}
+.head b{display:block;font-weight:600;font-size:15px}
+.head i{display:block;font-style:normal;font-size:12.5px;color:#A99FBB}
+.msgs{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;justify-content:flex-end;gap:8px;padding:12px}
+.out,.got{max-width:82%;box-sizing:border-box;padding:7px 12px;background:#6E5BB8;border-radius:16px 16px 4px 16px;align-self:flex-end}
+.got{background:#1E1A26;border-radius:16px 16px 16px 4px;align-self:flex-start}
+.out small,.got small{display:block;text-align:right;font-size:11px;line-height:1.3;color:#E0D7F5}
+.got small{color:#9A8FAD}
+.write{flex:none;display:flex;align-items:center;gap:10px;padding:10px 14px 24px;background:#141118;color:#9A8FAD}
+.kb{align-self:flex-start;width:82%;box-sizing:border-box;margin-top:-4px;padding:9px 12px;border-radius:12px;background:#3A3060;color:#FFF;font-weight:600;text-align:center}
+.tap{display:inline-block;transform:scale(calc(1 - .1*clamp(0,1 - max(var(--t) - var(--tap),var(--tap) - var(--t))*5,1)))}
+
+/* A Mini App: a shop, then an auction */
+.mini{position:absolute;z-index:1;inset:64px 0 0;border-radius:18px 18px 0 0;background:#17131F;display:flex;flex-direction:column;box-shadow:0 -12px 40px rgba(0,0,0,.6)}
+.mini header{display:flex;justify-content:space-between;padding:12px 16px;color:#C9B3FF;font-size:14px}
+.mini .q{margin:4px 16px 2px;font-family:Unbounded,sans-serif;font-weight:500;font-size:20px;line-height:1.25;color:#F1ECF7}
+.mini .sub{margin:0 16px 14px;color:#A99FBB;font-size:13px}
+.lots{margin:0 12px}
+.lot,.bid{display:flex;align-items:center;gap:12px;margin-bottom:8px;padding:9px 12px 9px 9px;border-radius:14px;background:#231D2F}
+.lot b,.lot i{display:block;font-style:normal;white-space:nowrap}
+.lot b{font-weight:600}
+.lot i{font-size:12px;color:#A99FBB}
+.art{flex:none;display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:10px;overflow:hidden;background:#3A3150}
+.price{display:flex;align-items:center;gap:5px;margin-left:auto;padding:5px 10px;border-radius:12px;background:#3A3150;font-weight:600;font-size:13px;color:#FFE3A3}
+.swap{display:grid;margin-left:auto;align-items:center;justify-items:end}
+.swap>*{grid-area:1/1}
+.got-it{padding-right:12px}
+.big{margin:0 12px 10px}
+.big .art{width:72px;height:72px;border-radius:12px}
+.big .end{color:#FFE3A3}
+.bids{display:flex;flex-direction:column;gap:6px;margin:0 12px}
+.bid{gap:8px;margin:0;padding:6px 7px 6px 14px;border-radius:12px}
+.bid b{font-weight:600}
+.bid>.price{margin-left:0;min-width:36px;justify-content:center}
+.bid>.lead{margin-left:auto}
+.lead,.back{font-size:12px;color:#6FD39A}
+.back{color:#A99FBB}
+.push{display:flex;align-items:center;justify-content:center;border-radius:14px;background:#E4B2EA;color:#1F0F24;font-weight:600;font-size:16px;height:46px}
+.go{position:relative;height:46px;margin:14px 12px 0}
+.go>span{position:absolute;inset:0}
+.go .won{text-align:center;font-weight:600;font-size:18px;line-height:46px;color:#E4B2EA}
+.dim{position:absolute;z-index:1;inset:0;border-radius:18px 18px 0 0;background:rgba(0,0,0,.55)}
+.pay{position:absolute;z-index:1;left:0;right:0;bottom:0;display:flex;flex-direction:column;align-items:center;padding:20px 16px 26px;border-radius:18px 18px 0 0;background:#2B2439}
+.pay b{margin-top:8px;font-weight:600;font-size:17px}
+.pay i{margin:2px 0 16px;font-style:normal;font-size:13px;color:#A99FBB}
+.pay .push{align-self:stretch}
+.toast{position:absolute;z-index:1;left:12px;right:12px;bottom:26px;display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:14px;background:#2B2439;font-size:13px}
+
+.pause{display:none}
+@media (max-width:400px){.demo{margin-inline:-14px}.demo figcaption{padding:0 14px}}
+@media (max-width:355px){.phone{zoom:.86}}
+
+/* The loop itself, only where the browser can compute it. transition-behavior stands in for
+   @property, which @supports can't ask about and every browser with it has. */
+@media (prefers-reduced-motion:no-preference){
+@supports (transition-behavior:allow-discrete) and (width:round(up,1px,1px)){
+.scr{animation:clock calc(var(--T)*1s) linear infinite}
+.scr::after{content:'';position:absolute;inset:0;z-index:1;pointer-events:none;background:#1F1E1C;opacity:calc(1 - min(var(--t)*4,max((var(--T) - var(--t))*3,var(--t) - var(--T)),1))}
+.type p{height:calc(20px*clamp(1,round(up,var(--x)*var(--n),1),var(--n)))}
+.type span{color:transparent;background-image:linear-gradient(90deg,#ECEAE4 calc(var(--x)*100%),transparent 0),linear-gradient(90deg,transparent calc(var(--x)*100% - 2px),#E4B2EA 0 calc(var(--x)*100%),transparent 0);-webkit-background-clip:text,border-box;background-clip:text,border-box}
+.pause{display:inline-flex;align-items:center;gap:8px;min-height:32px;margin-top:4px;font-size:14px;color:#8C809E;cursor:pointer}
+.pause input{width:16px;height:16px;margin:0;color-scheme:dark;accent-color:#C9B3FF}
+.demo:has(.pause input:checked) .scr{animation-play-state:paused}
+}
+}
+@keyframes clock{from{--t:0}to{--t:var(--T)}}

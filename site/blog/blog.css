@@ -35,6 +35,8 @@ p,li{color:#D9D0E6}
 ul,ol{padding-left:22px}
 li{margin:6px 0}
 strong{color:#F1ECF7}
+blockquote{margin:16px 0;padding:10px 16px;border-left:3px solid #C9B3FF;border-radius:4px 12px 12px 4px;background:rgba(201,179,255,.08)}
+blockquote p{margin:0;color:#F1ECF7}
 .meta{color:#8C809E;font-size:15px;margin:0 0 32px}
 .lead{font-size:19px;color:#F1ECF7}
 .posts{list-style:none;padding:0;margin:32px 0 0}

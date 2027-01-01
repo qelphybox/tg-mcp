@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>v0.8.0: Telegram-боты с телефона, без сервера и деплоя · блог tg-mcp</title>
+<meta name="description" content="Опишите бота в Claude или ChatGPT, и tg-mcp 0.8.0 выложит его в облако Telegram и даст ссылку t.me. Без сервера, терминала и деплоя. Бета.">
+<link rel="canonical" href="https://tgmcp.dev/ru/blog/tg-mcp-0-8-0/">
+<link rel="alternate" hreflang="en" href="https://tgmcp.dev/blog/tg-mcp-0-8-0/">
+<link rel="alternate" hreflang="ru" href="https://tgmcp.dev/ru/blog/tg-mcp-0-8-0/">
+<link rel="alternate" hreflang="x-default" href="https://tgmcp.dev/blog/tg-mcp-0-8-0/">
+<link rel="alternate" type="application/atom+xml" href="https://tgmcp.dev/ru/blog/feed.xml" title="Блог tg-mcp">
+<meta name="theme-color" content="#000000">
+<meta property="og:site_name" content="tg-mcp">
+<meta property="og:type" content="article">
+<meta property="og:title" content="v0.8.0: Telegram-боты с телефона, без сервера и деплоя">
+<meta property="og:description" content="Опишите бота в Claude или ChatGPT, и tg-mcp 0.8.0 выложит его в облако Telegram и даст ссылку t.me. Без сервера, терминала и деплоя. Бета.">
+<meta property="og:url" content="https://tgmcp.dev/ru/blog/tg-mcp-0-8-0/">
+<meta property="og:locale" content="ru_RU">
+<meta property="og:image" content="https://tgmcp.dev/ru/og.jpg">
+<meta property="article:published_time" content="2027-01-02">
+<meta name="twitter:card" content="summary_large_image">
+<script defer src="https://cloud.umami.is/script.js" data-website-id="552e4a6b-90d4-4f64-bf3e-ed0e49c563c6" data-domains="tgmcp.dev" data-do-not-track="true"></script>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/unbounded-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/golos-text-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/blog/blog.css">
+<link rel="stylesheet" href="/blog/demo.css">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@type": "BlogPosting",
+ "@id": "https://tgmcp.dev/ru/blog/tg-mcp-0-8-0/#post",
+ "headline": "v0.8.0: Telegram-боты с телефона, без сервера и деплоя",
+ "datePublished": "2027-01-02",
+ "inLanguage": "ru",
+ "url": "https://tgmcp.dev/ru/blog/tg-mcp-0-8-0/",
+ "image": "https://tgmcp.dev/ru/og.jpg",
+ "author": {"@type": "Person", "@id": "https://github.com/qelphybox#person", "name": "Kirill Bobykin", "url": "https://github.com/qelphybox"},
+ "about": {"@id": "https://tgmcp.dev/#app"}
+}
+</script>
+</head>
+<body>
+<div class="wall" aria-hidden="true"></div>
+<nav class="halo" aria-label="Основное меню">
+<a href="/ru/">← tg-mcp</a>
+<span class="links"><a href="/ru/blog/">Блог</a><span class="lang"><a href="/blog/tg-mcp-0-8-0/" hreflang="en" lang="en" aria-label="English version">EN</a>/<span aria-current="page">RU</span></span></span>
+</nav>
+<main>
+<article>
+<h1>v0.8.0: Telegram-боты с телефона, без сервера и деплоя</h1>
+<p class="meta"><time datetime="2027-01-02">2 января 2027</time> · <a href="https://github.com/qelphybox">Кирилл Бобыкин</a></p>
+
+<p class="lead">Лучшие идеи для ботов приходят в очереди за кофе, когда ноутбук остался дома. Теперь идею можно не записывать, а сразу запустить: напишите ИИ «давай сделаем бота» и получите ссылку на готового бота.</p>
+<p>Что нового в tg-mcp 0.8.0:</p>
+<ul>
+<li><strong>Боты из чата:</strong> опишите бота словами, и ИИ пришлёт ссылку t.me.</li>
+<li><strong>Mini Apps:</strong> добавьте боту страницу внутри Telegram, например магазин.</li>
+<li><strong>Правки на ходу:</strong> попросите изменить бота следующим сообщением.</li>
+<li><strong>Расписания:</strong> пусть бот пишет сам, хоть каждое утро.</li>
+</ul>
+<p>Боты у нас пока в <strong>бете</strong>. Перед первым нужна <a href="#setup">небольшая настройка</a>, а доступа к хостингу Telegram, возможно, придётся подождать.</p>
+<h2>Бот из одного сообщения</h2>
+<p>Расскажите ИИ, что должен уметь бот. Он сам напишет код, выложит его в <strong>облако Telegram</strong> и даст ссылку. Арендовать сервер, открывать терминал и что-то разворачивать вам не нужно.</p>
+<blockquote><p>Когда всё настроите, попробуйте так: «Давай сделаем бота: гараж-сейл цифрового старья. Магазин внутри Telegram, оплата звёздами».</p></blockquote>
+<figure class="demo">
+<div class="phone" role="img" aria-label="Рисованная анимация. В чате с Claude просят сделать бота: гараж-сейл цифрового старья с магазином внутри Telegram и оплатой звёздами. Claude выкладывает бота и присылает ссылку t.me. В Telegram боту отправляют /start, он здоровается и показывает кнопку «Открыть магазин».">
+<div class="scr" style="--T:15.6">
+<div class="app">
+<div class="bar"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ECEAE4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h10"></path></svg><span>Claude</span><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ECEAE4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg></div>
+<div class="chat">
+<div class="me at in" style="--at:3.5">Давай сделаем бота: гараж-сейл цифрового старья. Магазин внутри Telegram, оплата звёздами</div>
+<div class="at in" style="--at:4.2">Открываю гараж.</div>
+<div class="chip at in" style="--at:4.9"><span class="state"><span class="until" style="--to:6.5"><svg class="spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#A8A49A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.2-8.6"></path></svg></span><span class="at" style="--at:6.5;--d:.2"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6FD39A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"></path></svg></span></span><span><b class="mono">telegram · deploy_bot</b><i>код и магазин в облако</i></span></div>
+<div class="chip at in" style="--at:6.7"><span class="state"><span class="until" style="--to:7.5"><svg class="spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#A8A49A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.2-8.6"></path></svg></span><span class="at" style="--at:7.5;--d:.2"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6FD39A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"></path></svg></span></span><span><b class="mono">telegram · migrate_bot</b><i>таблицы: лоты, покупки</i></span></div>
+<div class="at in" style="--at:7.9">Готово! Адрес магазина укажите в @BotFather, в настройках Mini App.<div class="card"><span class="ava"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1F0F24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21V9l9-6 9 6v12M7 21v-9h10v9M7 15h10M7 18h10"></path></svg></span><span><b>Гараж-сейл</b><i class="mono">t.me/your-garage-bot</i></span></div></div>
+</div>
+<div class="ask"><div class="box"><p>Ответить Claude…</p><span class="send"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1F0F24" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"></path></svg></span></div>
+<div class="box type at until" style="--at:0.5;--d:2.6;--to:3.5;--n:4"><p><span>Давай сделаем бота: гараж-сейл цифрового старья. Магазин внутри Telegram, оплата звёздами</span></p><span class="send"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1F0F24" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"></path></svg></span></div>
+</div>
+</div>
+<div class="app tg at slide" style="--at:10.4">
+<div class="head"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#C9B3FF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"></path></svg><span class="ava"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1F0F24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21V9l9-6 9 6v12M7 21v-9h10v9M7 15h10M7 18h10"></path></svg></span><span><b>Гараж-сейл</b><i>бот</i></span></div>
+<div class="msgs">
+<div class="out at in" style="--at:11.2">/start<small>18:02 ✓✓</small></div>
+<div class="got at in" style="--at:12.0">Гараж открыт! Всё цифровое, всё за звёзды.<small>18:02</small></div>
+<div class="kb at in" style="--at:12.2"><span class="tap" style="--tap:14.6">Открыть магазин</span></div>
+</div>
+<div class="write">Сообщение</div>
+</div>
+</div>
+</div>
+<figcaption>Одно сообщение, и гараж открыт.<br><label class="pause"><input type="checkbox"> Остановить анимацию</label></figcaption>
+</figure>
+<p>Откройте ссылку и нажмите <strong>Start</strong>: гараж открыт. Ту же ссылку можно скинуть друзьям или повесить в своём канале.</p>
+<h2>Mini Apps</h2>
+<p>Когда сообщений мало, ИИ соберёт боту <strong>целую страницу</strong>: магазин, меню или табло со счётом. У нашего гаража на витрине рингтон модема, пиксельный кактус и обои из 2007 года, а платят за них <strong>звёздами Telegram</strong>.</p>
+<blockquote><p>Чтобы страница открывалась прямо в Telegram, возьмите у ИИ её адрес и укажите в настройках Mini App вашего бота в @BotFather.</p></blockquote>
+<figure class="demo">
+<div class="phone" role="img" aria-label="Рисованная анимация. В Telegram нажимают «Открыть магазин», поверх чата открывается страница с четырьмя лотами: рингтон «Модем» за 25 звёзд, пиксельный «Кактус» за 10, обои «Закат-2007» за 15 и стикеры «Кот Борис» за 30. Рингтон покупают за 25 звёзд.">
+<div class="scr" style="--T:12.4">
+<div class="app tg">
+<div class="head"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#C9B3FF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"></path></svg><span class="ava"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1F0F24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21V9l9-6 9 6v12M7 21v-9h10v9M7 15h10M7 18h10"></path></svg></span><span><b>Гараж-сейл</b><i>бот</i></span></div>
+<div class="msgs">
+<div class="got">Гараж открыт! Всё цифровое, всё за звёзды.<small>18:02</small></div>
+<div class="kb"><span class="tap" style="--tap:1.1">Открыть магазин</span></div>
+</div>
+<div class="write">Сообщение</div>
+<div class="mini at sheet" style="--at:1.3;position:absolute">
+<header><span>Закрыть</span><span>•••</span></header>
+<div class="q">Гараж-сейл</div>
+<div class="sub">Старьё в добрые руки</div>
+<div class="lots"><div class="lot"><span class="art"><svg width="40" height="40" viewBox="0 0 40 40"><rect x="7" y="21" width="26" height="10" rx="3" fill="#E8E1D0"></rect><path d="M29 21V10" stroke="#E8E1D0" stroke-width="2.5" stroke-linecap="round"></path><circle cx="12" cy="26" r="1.8" fill="#4FB477"></circle><circle cx="17.5" cy="26" r="1.8" fill="#E0527A"></circle><path d="M9 14c2-4 4 4 6 0s4 4 6 0" stroke="#FFCB52" stroke-width="2.2" fill="none" stroke-linecap="round"></path></svg></span><span><b>Модем</b><i>рингтон, 56 кбит/с</i></span><span class="swap"><span class="until" style="--to:7.5"><span class="tap" style="--tap:3.9"><span class="price"><svg width="14" height="14" viewBox="0 0 24 24"><path d="m12 2.6 2.8 6 6.6.8-4.9 4.5 1.3 6.5L12 17.2l-5.8 3.2 1.3-6.5L2.6 9.4l6.6-.8Z" fill="#FFCB52" stroke="#FFCB52" stroke-width="2" stroke-linejoin="round"></path></svg>25</span></span></span><span class="at got-it" style="--at:7.5;--d:.3"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6FD39A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"></path></svg></span></span></div><div class="lot"><span class="art"><svg width="30" height="30" viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="5" y="0" width="2" height="1" fill="#FF8FB8"></rect><rect x="4" y="1" width="4" height="1" fill="#4FB477"></rect><rect x="4" y="2" width="2" height="1" fill="#4FB477"></rect><rect x="6" y="2" width="1" height="1" fill="#8FE0A8"></rect><rect x="7" y="2" width="1" height="1" fill="#4FB477"></rect><rect x="1" y="3" width="1" height="1" fill="#4FB477"></rect><rect x="4" y="3" width="4" height="1" fill="#4FB477"></rect><rect x="1" y="4" width="1" height="1" fill="#4FB477"></rect><rect x="4" y="4" width="2" height="1" fill="#4FB477"></rect><rect x="6" y="4" width="1" height="1" fill="#8FE0A8"></rect><rect x="7" y="4" width="1" height="1" fill="#4FB477"></rect><rect x="10" y="4" width="1" height="1" fill="#4FB477"></rect><rect x="1" y="5" width="2" height="1" fill="#4FB477"></rect><rect x="4" y="5" width="4" height="1" fill="#4FB477"></rect><rect x="10" y="5" width="1" height="1" fill="#4FB477"></rect><rect x="2" y="6" width="4" height="1" fill="#4FB477"></rect><rect x="6" y="6" width="1" height="1" fill="#8FE0A8"></rect><rect x="7" y="6" width="1" height="1" fill="#4FB477"></rect><rect x="9" y="6" width="2" height="1" fill="#4FB477"></rect><rect x="4" y="7" width="5" height="1" fill="#4FB477"></rect><rect x="4" y="8" width="2" height="1" fill="#4FB477"></rect><rect x="6" y="8" width="1" height="1" fill="#8FE0A8"></rect><rect x="7" y="8" width="1" height="1" fill="#4FB477"></rect><rect x="3" y="9" width="6" height="1" fill="#D9805B"></rect><rect x="3" y="10" width="6" height="1" fill="#D9805B"></rect><rect x="4" y="11" width="4" height="1" fill="#D9805B"></rect></svg></span><span><b>Кактус</b><i>пиксель-арт</i></span><span class="price"><svg width="14" height="14" viewBox="0 0 24 24"><path d="m12 2.6 2.8 6 6.6.8-4.9 4.5 1.3 6.5L12 17.2l-5.8 3.2 1.3-6.5L2.6 9.4l6.6-.8Z" fill="#FFCB52" stroke="#FFCB52" stroke-width="2" stroke-linejoin="round"></path></svg>10</span></div><div class="lot"><span class="art"><svg width="40" height="40" viewBox="0 0 40 40"><rect width="40" height="40" fill="#5B3A8E"></rect><circle cx="20" cy="22" r="10" fill="#FFB45E"></circle><path d="M0 26h40v14H0Z" fill="#2B2350"></path><path d="M11 30h18M14 34h12" stroke="#FFB45E" stroke-width="2" stroke-linecap="round"></path></svg></span><span><b>Закат-2007</b><i>обои, 1024 × 768</i></span><span class="price"><svg width="14" height="14" viewBox="0 0 24 24"><path d="m12 2.6 2.8 6 6.6.8-4.9 4.5 1.3 6.5L12 17.2l-5.8 3.2 1.3-6.5L2.6 9.4l6.6-.8Z" fill="#FFCB52" stroke="#FFCB52" stroke-width="2" stroke-linejoin="round"></path></svg>15</span></div><div class="lot"><span class="art"><svg width="40" height="40" viewBox="0 0 40 40"><path d="M9 31V10l7 5h8l7-5v21a4 4 0 0 1-4 4H13a4 4 0 0 1-4-4Z" fill="#F0A35E"></path><path d="M10 20h8v4h-6zM22 20h8l-2 4h-6zM18 21h4" fill="#1B1530" stroke="#1B1530" stroke-width="1.5" stroke-linejoin="round"></path><path d="m17 29 3 2 3-2" stroke="#1B1530" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span><b>Кот Борис</b><i>стикеры, 12 штук</i></span><span class="price"><svg width="14" height="14" viewBox="0 0 24 24"><path d="m12 2.6 2.8 6 6.6.8-4.9 4.5 1.3 6.5L12 17.2l-5.8 3.2 1.3-6.5L2.6 9.4l6.6-.8Z" fill="#FFCB52" stroke="#FFCB52" stroke-width="2" stroke-linejoin="round"></path></svg>30</span></div></div><div class="dim at until" style="--at:4.2;--d:.3;--to:7.2"></div>
+<div class="pay at sheet until" style="--at:4.2;--to:7.2"><svg width="44" height="44" viewBox="0 0 24 24"><path d="m12 2.6 2.8 6 6.6.8-4.9 4.5 1.3 6.5L12 17.2l-5.8 3.2 1.3-6.5L2.6 9.4l6.6-.8Z" fill="#FFCB52" stroke="#FFCB52" stroke-width="2" stroke-linejoin="round"></path></svg><b>Купить «Модем»?</b><i>Рингтон придёт в чат с ботом</i><span class="push tap" style="--tap:6.7">Заплатить&nbsp;<svg width="16" height="16" viewBox="0 0 24 24"><path d="m12 2.6 2.8 6 6.6.8-4.9 4.5 1.3 6.5L12 17.2l-5.8 3.2 1.3-6.5L2.6 9.4l6.6-.8Z" fill="#8A4B00" stroke="#8A4B00" stroke-width="2" stroke-linejoin="round"></path></svg>&nbsp;25</span></div>
+<div class="toast at in" style="--at:8"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6FD39A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"></path></svg><span>Куплено! Рингтон уже в чате</span></div>
+</div></div>
+</div>
+</div>
+<figcaption>Рингтон модема за 25 звёзд. Торг неуместен.<br><label class="pause"><input type="checkbox"> Остановить анимацию</label></figcaption>
+</figure>
+<p>Звёзды в Telegram придуманы для <a href="https://core.telegram.org/bots/payments-stars" hreflang="en">цифровых товаров</a>, так что настоящий диван за них не продать. Ещё Telegram просит, чтобы бот с оплатой отвечал на команды /terms и /paysupport: напомните об этом ИИ.</p>
+<h2>Правки на ходу</h2>
+<p>Старьё разбирают слишком быстро? Напишите «а давай аукцион». Ссылка останется прежней, а вместо ценников появятся <strong>ставки</strong>.</p>
+<blockquote><p>Сразу назовите правила: когда закрыть торги и что перебитую ставку нужно вернуть.</p></blockquote>
+<figure class="demo">
+<div class="phone" role="img" aria-label="Рисованная анимация. В чате с Claude пишут «А давай аукцион!», и Claude обновляет бота. В Telegram открывается тот же бот, теперь на странице торги за пиксельный «Кактус»: Аня ставит 30 звёзд, вы 35, Аня 40, вы 45. Перебитые ставки помечены «возврат», ваша лидирует.">
+<div class="scr" style="--T:19.6">
+<div class="app">
+<div class="bar"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ECEAE4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h10"></path></svg><span>Claude</span><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ECEAE4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg></div>
+<div class="chat">
+<div class="me at in" style="--at:3.1">А давай аукцион! Перебитую ставку возвращай, закрой в 21:00</div>
+<div class="at in" style="--at:3.8">Несу молоток.</div>
+<div class="chip at in" style="--at:4.3"><span class="state"><span class="until" style="--to:5.0"><svg class="spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#A8A49A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.2-8.6"></path></svg></span><span class="at" style="--at:5.0;--d:.2"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6FD39A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"></path></svg></span></span><span><b class="mono">telegram · read_bot</b><i>static/index.html</i></span></div>
+<div class="chip at in" style="--at:5.2"><span class="state"><span class="until" style="--to:6.6"><svg class="spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#A8A49A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.2-8.6"></path></svg></span><span class="at" style="--at:6.6;--d:.2"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6FD39A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"></path></svg></span></span><span><b class="mono">telegram · deploy_bot</b><i>ставки вместо ценников</i></span></div>
+<div class="chip at in" style="--at:6.8"><span class="state"><span class="until" style="--to:7.5"><svg class="spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#A8A49A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.2-8.6"></path></svg></span><span class="at" style="--at:7.5;--d:.2"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6FD39A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"></path></svg></span></span><span><b class="mono">telegram · migrate_bot</b><i>новая таблица: ставки</i></span></div>
+<div class="at in" style="--at:7.8">Готово, ссылка та же. Первым лотом идёт «Кактус».</div>
+</div>
+<div class="ask"><div class="box"><p>Ответить Claude…</p><span class="send"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1F0F24" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"></path></svg></span></div>
+<div class="box type at until" style="--at:0.5;--d:2.2;--to:3.1;--n:3"><p><span>А давай аукцион! Перебитую ставку возвращай, закрой в 21:00</span></p><span class="send"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1F0F24" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"></path></svg></span></div>
+</div>
+</div>
+<div class="app tg at slide" style="--at:9.3">
+<div class="head"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#C9B3FF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"></path></svg><span class="ava"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1F0F24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21V9l9-6 9 6v12M7 21v-9h10v9M7 15h10M7 18h10"></path></svg></span><span><b>Гараж-сейл</b><i>бот</i></span></div>
+<div class="msgs">
+<div class="got">Гараж открыт! Всё цифровое, всё за звёзды.<small>18:02</small></div>
+<div class="kb"><span class="tap" style="--tap:9.9">Открыть магазин</span></div>
+</div>
+<div class="write">Сообщение</div>
+<div class="mini at sheet" style="--at:10.1;position:absolute">
+<header><span>Закрыть</span><span>•••</span></header>
+<div class="q">Аукцион</div>
+<div class="sub">Кто больше?</div>
+<div class="lot big"><span class="art"><svg width="56" height="56" viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="5" y="0" width="2" height="1" fill="#FF8FB8"></rect><rect x="4" y="1" width="4" height="1" fill="#4FB477"></rect><rect x="4" y="2" width="2" height="1" fill="#4FB477"></rect><rect x="6" y="2" width="1" height="1" fill="#8FE0A8"></rect><rect x="7" y="2" width="1" height="1" fill="#4FB477"></rect><rect x="1" y="3" width="1" height="1" fill="#4FB477"></rect><rect x="4" y="3" width="4" height="1" fill="#4FB477"></rect><rect x="1" y="4" width="1" height="1" fill="#4FB477"></rect><rect x="4" y="4" width="2" height="1" fill="#4FB477"></rect><rect x="6" y="4" width="1" height="1" fill="#8FE0A8"></rect><rect x="7" y="4" width="1" height="1" fill="#4FB477"></rect><rect x="10" y="4" width="1" height="1" fill="#4FB477"></rect><rect x="1" y="5" width="2" height="1" fill="#4FB477"></rect><rect x="4" y="5" width="4" height="1" fill="#4FB477"></rect><rect x="10" y="5" width="1" height="1" fill="#4FB477"></rect><rect x="2" y="6" width="4" height="1" fill="#4FB477"></rect><rect x="6" y="6" width="1" height="1" fill="#8FE0A8"></rect><rect x="7" y="6" width="1" height="1" fill="#4FB477"></rect><rect x="9" y="6" width="2" height="1" fill="#4FB477"></rect><rect x="4" y="7" width="5" height="1" fill="#4FB477"></rect><rect x="4" y="8" width="2" height="1" fill="#4FB477"></rect><rect x="6" y="8" width="1" height="1" fill="#8FE0A8"></rect><rect x="7" y="8" width="1" height="1" fill="#4FB477"></rect><rect x="3" y="9" width="6" height="1" fill="#D9805B"></rect><rect x="3" y="10" width="6" height="1" fill="#D9805B"></rect><rect x="4" y="11" width="4" height="1" fill="#D9805B"></rect></svg></span><span><b>Кактус</b><i>пиксель-арт, один такой</i><i class="end">до 21:00</i></span></div>
+<div class="bids"><div class="bid at in" style="--at:10.3"><b>Аня</b><span class="swap"><span class="lead until" style="--to:12.7">впереди</span><span class="back at" style="--at:12.7;--d:.3">возврат</span></span><span class="price"><svg width="14" height="14" viewBox="0 0 24 24"><path d="m12 2.6 2.8 6 6.6.8-4.9 4.5 1.3 6.5L12 17.2l-5.8 3.2 1.3-6.5L2.6 9.4l6.6-.8Z" fill="#FFCB52" stroke="#FFCB52" stroke-width="2" stroke-linejoin="round"></path></svg>30</span></div><div class="bid at in" style="--at:12.7"><b>Вы</b><span class="swap"><span class="lead until" style="--to:14.2">впереди</span><span class="back at" style="--at:14.2;--d:.3">возврат</span></span><span class="price"><svg width="14" height="14" viewBox="0 0 24 24"><path d="m12 2.6 2.8 6 6.6.8-4.9 4.5 1.3 6.5L12 17.2l-5.8 3.2 1.3-6.5L2.6 9.4l6.6-.8Z" fill="#FFCB52" stroke="#FFCB52" stroke-width="2" stroke-linejoin="round"></path></svg>35</span></div><div class="bid at in" style="--at:14.2"><b>Аня</b><span class="swap"><span class="lead until" style="--to:15.9">впереди</span><span class="back at" style="--at:15.9;--d:.3">возврат</span></span><span class="price"><svg width="14" height="14" viewBox="0 0 24 24"><path d="m12 2.6 2.8 6 6.6.8-4.9 4.5 1.3 6.5L12 17.2l-5.8 3.2 1.3-6.5L2.6 9.4l6.6-.8Z" fill="#FFCB52" stroke="#FFCB52" stroke-width="2" stroke-linejoin="round"></path></svg>40</span></div><div class="bid at in" style="--at:15.9"><b>Вы</b><span class="lead at" style="--at:15.9;--d:.3">впереди</span><span class="price"><svg width="14" height="14" viewBox="0 0 24 24"><path d="m12 2.6 2.8 6 6.6.8-4.9 4.5 1.3 6.5L12 17.2l-5.8 3.2 1.3-6.5L2.6 9.4l6.6-.8Z" fill="#FFCB52" stroke="#FFCB52" stroke-width="2" stroke-linejoin="round"></path></svg>45</span></div></div>
+<div class="go"><span class="push tap until" style="--tap:12.4;--to:12.7">Поставить&nbsp;<svg width="16" height="16" viewBox="0 0 24 24"><path d="m12 2.6 2.8 6 6.6.8-4.9 4.5 1.3 6.5L12 17.2l-5.8 3.2 1.3-6.5L2.6 9.4l6.6-.8Z" fill="#8A4B00" stroke="#8A4B00" stroke-width="2" stroke-linejoin="round"></path></svg>&nbsp;35</span><span class="push tap at until" style="--at:14.4;--d:.3;--tap:15.6;--to:15.9">Поставить&nbsp;<svg width="16" height="16" viewBox="0 0 24 24"><path d="m12 2.6 2.8 6 6.6.8-4.9 4.5 1.3 6.5L12 17.2l-5.8 3.2 1.3-6.5L2.6 9.4l6.6-.8Z" fill="#8A4B00" stroke="#8A4B00" stroke-width="2" stroke-linejoin="round"></path></svg>&nbsp;45</span><span class="won at in" style="--at:16.4">Кактус почти ваш!</span></div>
+</div></div>
+</div>
+</div>
+<figcaption>Торг уместен: бот тот же, теперь в нём аукцион.<br><label class="pause"><input type="checkbox"> Остановить анимацию</label></figcaption>
+</figure>
+<p>Гараж в анимациях нарисованный. Когда откроете настоящий, первым делом купите у себя что-нибудь за одну звезду. Если бот сделает не то, так и напишите ИИ: он поправит код и обновит бота.</p>
+<h2>Боты по расписанию</h2>
+<p>Нажмите в боте Start, и дальше он сможет писать сам: утром спросит, кто гуляет с собакой, а в пятницу напомнит про отчёт. Просто скажите ИИ, <strong>когда и что</strong> присылать.</p>
+<blockquote><p>Сразу назовите свой часовой пояс: расписания работают по UTC.</p></blockquote>
+<h2 id="setup">Перед первым ботом</h2>
+<p>Один раз понадобится второй экран, например компьютер: на нём появится QR-код, который нужно отсканировать телефоном.</p>
+<ol>
+<li><strong>Включите Serverless.</strong> В @BotFather создайте нового бота и найдите в его настройках Serverless, хостинг ботов от Telegram. Если он пока недоступен, попросите доступ там же и дождитесь сообщения от @BotFather: пускают по очереди.</li>
+<li><strong>Подключите tg-mcp</strong> к Claude (хватит бесплатного тарифа) или ChatGPT (нужен платный) <a href="/ru/#faq">по инструкции</a> и отметьте <strong>Bots</strong>. Если tg-mcp у вас уже есть, подключите его заново с этой галочкой. Учтите, что коннектор входит в ваш аккаунт Telegram и ИИ сможет читать ваши чаты. Сначала загляните в <a href="https://github.com/qelphybox/tg-mcp#security-model" hreflang="en">описание безопасности</a> (на английском).</li>
+<li><strong>Передайте токен.</strong> Напишите ИИ «давай сделаем бота», и он даст одноразовую ссылку. Скопируйте токен в @BotFather, в разделе CLI Access, и вставьте на открывшейся странице. В чат токен не отправляйте.</li>
+</ol>
+<p>Дальше хватит телефона, а для каждого нового бота повторите шаги 1 и 3. Если бот начнёт чудить, <a href="https://github.com/qelphybox/tg-mcp/issues">расскажите нам на GitHub</a>.</p>
+<p>На этом всё. Очередь за кофе как раз подошла, а в вашем гараже, глядишь, уже первый покупатель.</p>
+</article>
+<div class="end"><a href="/ru/blog/">Все записи</a><a href="/ru/blog/feed.xml">Atom-лента</a><a href="/ru/">Подключить tg-mcp</a></div>
+<p class="fine">Неофициальный проект. Сделал <a href="https://github.com/qelphybox">Кирилл Бобыкин</a>, независимый разработчик; с Telegram не связан.</p>
+</main>
+</body>
+</html>
