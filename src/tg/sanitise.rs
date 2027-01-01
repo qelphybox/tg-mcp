@@ -904,6 +904,14 @@ impl Telegram for Sanitised {
     async fn pin_message(&self, pin: PinMessage) -> Result<Pinned, TgError> {
         self.0.pin_message(pin).await
     }
+
+    /// A count only.
+    async fn delete_messages(
+        &self,
+        delete: super::delete::DeleteMessages,
+    ) -> Result<super::delete::Deleted, TgError> {
+        self.0.delete_messages(delete).await
+    }
 }
 
 #[cfg(test)]

@@ -163,9 +163,13 @@ async fn server(scopes: Scopes) -> Server {
     };
 
     let links = Arc::new(MediaLinks::new("http://127.0.0.1"));
+    let sent_log = Arc::new(vault);
     let stop = tokio_util::sync::CancellationToken::new();
     let mcp = StreamableHttpService::new(
-        move || Ok(TgMcp::with_tools(links.clone(), TgMcp::scoped_tools())),
+        move || {
+            Ok(TgMcp::with_tools(links.clone(), TgMcp::scoped_tools())
+                .with_sent_log(sent_log.clone()))
+        },
         Arc::new(LocalSessionManager::default()),
         StreamableHttpServerConfig::default()
             .with_allowed_hosts(["127.0.0.1"])
@@ -971,4 +975,71 @@ async fn edit_and_pin_need_write_and_are_bounded_undoable_writes() {
         crate::tg::compose::MAX_INPUT_CHARS,
         "{input}"
     );
+}
+
+async fn delete(server: &Server, chat: ChatId, ids: &[i32]) -> Result<Value, (i32, String)> {
+    call(
+        server,
+        "delete_messages",
+        json!({ "chat_id": fake_issued_id(chat), "message_ids": ids }),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn what_send_message_sent_is_deleted_for_everyone() {
+    let server = sending().await;
+    send_text(&server, ALICE, "one").await.unwrap();
+    send_text(&server, ALICE, "two").await.unwrap();
+    let second = FIRST_SENT_ID + 1;
+    let deleted = delete(&server, ALICE, &[second, FIRST_SENT_ID, second])
+        .await
+        .unwrap();
+    assert_eq!(
+        deleted,
+        json!({
+            "chat_id": fake_issued_id(ALICE),
+            "message_ids": [FIRST_SENT_ID, second],
+            "deleted": 2,
+        })
+    );
+    assert!(server.connector.sent().of(ME).is_empty());
+    let again = refused(delete(&server, ALICE, &[FIRST_SENT_ID]).await);
+    assert!(
+        again.contains("not such messages"),
+        "deleted ones are forgotten: {again}"
+    );
+}
+
+#[tokio::test]
+async fn only_messages_the_server_sent_are_deleted_and_then_all_or_nothing() {
+    let server = sending().await;
+    send_text(&server, ALICE, "mine").await.unwrap();
+    // Alice's 5, and the Account's own 8 written by hand before the server ran.
+    for ids in [&[5][..], &[8], &[FIRST_SENT_ID, 5]] {
+        let msg = invalid_params(delete(&server, ALICE, ids).await);
+        assert!(
+            msg.contains("only messages sent through this server in the last 48 hours"),
+            "{msg}"
+        );
+        assert!(msg.contains("nothing was deleted"), "{msg}");
+    }
+    assert_eq!(
+        server.connector.sent().of(ME).len(),
+        1,
+        "nothing of the call deleted"
+    );
+    // The same id in another chat is another message.
+    let msg = invalid_params(delete(&server, BOB, &[FIRST_SENT_ID]).await);
+    assert!(msg.contains("of user:102"), "{msg}");
+    for bad in [json!([]), json!([0]), json!((1..=11).collect::<Vec<i32>>())] {
+        let result = call(
+            &server,
+            "delete_messages",
+            json!({ "chat_id": fake_issued_id(ALICE), "message_ids": bad }),
+        )
+        .await;
+        assert!(result.is_err(), "{bad}");
+    }
+    assert_eq!(server.connector.sent().of(ME).len(), 1);
 }

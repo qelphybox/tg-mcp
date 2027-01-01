@@ -21,6 +21,7 @@ use super::{
         chat_info, fallback_kind, user_info,
     },
     compose,
+    delete::{DeleteMessages, Deleted},
     download::{self, FileError, FilePart, FileRequest, MediaFile, RawMediaMessage},
     drafts::{self, Drafts, DraftsAnswer, NewDraft, RawDraft, SavedDraft},
     edit::{self, EditMessage, Edited, PinMessage, Pinned},
@@ -600,6 +601,17 @@ impl FakeSent {
         message.text = text;
         message.edited = true;
         Some(true)
+    }
+
+    /// Delete `ids` of `chat` from the Account's sent messages: how many were there.
+    fn delete(&self, account: i64, chat: ChatId, ids: &[i32]) -> usize {
+        let mut state = self.state();
+        let Some(sent) = state.sent.get_mut(&account) else {
+            return 0;
+        };
+        let before = sent.len();
+        sent.retain(|m| !(m.chat == chat && ids.contains(&m.id)));
+        before - sent.len()
     }
 }
 
@@ -3349,6 +3361,15 @@ impl Telegram for FakeTelegram {
             message_id: pin.message_id,
             pinned: !pin.unpin,
         })
+    }
+
+    /// Like the Live client: one deletion for everyone. Only messages sent
+    /// at run time can go; the server has checked they are its own.
+    async fn delete_messages(&self, delete: DeleteMessages) -> Result<Deleted, TgError> {
+        let chat = self.own_chat(delete.chat)?;
+        self.writes_flood()?;
+        let count = self.sent.delete(self.data.account.id, chat, &delete.ids);
+        Ok(Deleted { chat, count })
     }
 }
 

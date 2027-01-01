@@ -36,6 +36,7 @@ use crate::{
         Telegram, TgError,
         chats::{CHAT_REF_MAX_LEN, CHAT_REF_PATTERN, ChatRef, rfc3339},
         compose::{self, MAX_INPUT_CHARS},
+        delete::{self, DeleteMessages, MAX_DELETE},
         edit::{EditMessage, PinMessage},
         mark_read::MarkRead,
         markdown::TextFormat,
@@ -256,6 +257,29 @@ pub struct PinResult {
     pub notified: Option<bool>,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DeleteMessagesParams {
+    /// A chat id exactly as list_chats or find_chats gave it.
+    #[schemars(length(max = CHAT_REF_MAX_LEN), regex(pattern = CHAT_REF_PATTERN))]
+    pub chat_id: String,
+    /// 1 to 10 ids of messages send_message sent there in the last 48 hours.
+    #[schemars(length(min = 1, max = MAX_DELETE))]
+    pub message_ids: Vec<i32>,
+}
+
+/// delete_messages' answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct DeleteResult {
+    /// The chat, as given.
+    #[schemars(length(max = CHAT_REF_MAX_LEN))]
+    pub chat_id: String,
+    /// The ids deleted for everyone, as asked.
+    #[schemars(length(max = MAX_DELETE))]
+    pub message_ids: Vec<i32>,
+    /// How many Telegram says it deleted: fewer when some were already gone.
+    pub deleted: usize,
+}
+
 /// The sending tools of the `write` Scope.
 #[tool_router(router = send_tools, vis = "pub(super)")]
 impl TgMcp {
@@ -322,6 +346,12 @@ means nothing was sent: never retry it on your own; tell the user.",
             .await
             .map_err(tool_error)?;
         claim.sent(sent.id);
+        // For delete_messages (#210). The message is sent whatever happens here.
+        if let Some(log) = &self.sent_log
+            && let Err(err) = log.record_sent(caller.account_id, sent.chat, sent.id).await
+        {
+            tracing::warn!(error = %err, chat = %sent.chat, message_id = sent.id, "recording a sent message failed");
+        }
         // Ids only: never the text.
         tracing::info!(
             grant_id = %caller.grant_id,
@@ -608,6 +638,81 @@ N s means nothing was changed: never retry it on your own; tell the user.",
             notified: pinned.pinned.then_some(notify),
         }))
     }
+
+    #[tool(
+        title = "Delete messages",
+        description = "Delete, for everyone, messages the user sent through this server: up to \
+10 `message_ids` of one chat (`chat_id` as list_chats or find_chats gave it, passed verbatim), \
+each one send_message sent in the last 48 hours (its `message_id`). Nothing else can be deleted: \
+another person's message, one the user wrote by hand, or one older than 48 hours is an error \
+that names it, and then nothing of the call is deleted. Deletion can't be undone: every member \
+of the chat stops seeing the messages. Counts against the account's writes budget (not the \
+chat's limit of messages). Returns the `chat_id`, the `message_ids` and `deleted`, how many \
+Telegram deleted (fewer when some were already gone). An error that says to retry in N s \
+means nothing was deleted: never retry it on your own; tell the user.",
+        annotations(
+            title = "Delete messages",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
+    )]
+    async fn delete_messages(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(params): Parameters<DeleteMessagesParams>,
+    ) -> Result<Json<DeleteResult>, ErrorData> {
+        let invalid = |msg: String| ErrorData::invalid_params(msg, None);
+        let chat: ChatRef = params
+            .chat_id
+            .parse()
+            .map_err(|e: TgError| invalid(e.to_string()))?;
+        let mut ids = params.message_ids;
+        if ids.is_empty() || ids.len() > MAX_DELETE {
+            return Err(invalid(format!("message_ids takes 1 to {MAX_DELETE} ids")));
+        }
+        if ids.iter().any(|id| *id < 1) {
+            return Err(invalid("message_ids must be positive ids".into()));
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        let caller = caller(&parts)?;
+        let Some(log) = &self.sent_log else {
+            return Err(tool_error(delete::not_sent_here(chat.chat(), &ids)));
+        };
+        let own = log
+            .sent_by_server(caller.account_id, chat.chat(), &ids)
+            .await
+            .map_err(vault_failed)?;
+        let foreign: Vec<i32> = ids.iter().copied().filter(|id| !own.contains(id)).collect();
+        if !foreign.is_empty() {
+            return Err(tool_error(delete::not_sent_here(chat.chat(), &foreign)));
+        }
+        let deleted = telegram(&parts)?
+            .delete_messages(DeleteMessages {
+                chat,
+                ids: ids.clone(),
+            })
+            .await
+            .map_err(tool_error)?;
+        if let Err(err) = log.forget_sent(caller.account_id, deleted.chat, &ids).await {
+            tracing::warn!(error = %err, "forgetting deleted messages failed");
+        }
+        // Ids and counts only.
+        tracing::info!(
+            grant_id = %caller.grant_id,
+            chat = %deleted.chat,
+            asked = ids.len(),
+            deleted = deleted.count,
+            "messages deleted"
+        );
+        Ok(Json(DeleteResult {
+            chat_id: chat.to_string(),
+            message_ids: ids,
+            deleted: deleted.count,
+        }))
+    }
 }
 
 /// What a send of a message already sent says. Ids only in the log.
@@ -627,3 +732,11 @@ fn refuse_duplicate(caller: &Caller, key: &SendKey, duplicate: Duplicate) -> Err
 
 #[cfg(test)]
 mod tests;
+
+fn vault_failed(err: crate::sessions::VaultError) -> ErrorData {
+    tracing::error!(error = %err, "delete_messages: vault failed");
+    ErrorData::internal_error(
+        "the server's database failed; nothing was deleted; try again",
+        None,
+    )
+}

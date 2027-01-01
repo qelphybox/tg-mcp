@@ -1186,3 +1186,13 @@ Automated (ADR-0009): `cargo accept bot-deploy` on the Test account and the test
 The next run's deploy overwrites the handler, so there is no reset. An answer from Serverless the server doesn't know is FAIL; BLOCKED is only Telegram limiting the Test account. Whole-server tests (`cargo test --test bot_deploy`) cover the rest on the fake: static files and their removal, `unchanged`, a stale revision never forced, a run that throws, `schema.js` and `migrate_bot`, the file and schedule checks before any call, a revoked token, a wait, an unfamiliar answer.
 
 **Human check, once:** the maintainer, from a phone, asks Claude for a small bot and reaches a working `t.me` link.
+
+## 78. delete_messages deletes only what the server sent in the last 48 hours, for everyone, all or nothing (#210)
+
+Automated (ADR-0009): `cargo accept delete` on the Test account, `cargo accept --fake delete` without Telegram.
+
+1. A `write` Grant sends two messages in A. The Peer sees the first. `delete_messages` with its id answers `deleted: 1`: Telegram no longer holds it, the Peer stops seeing it, and the second stays.
+2. The Peer writes in A. `delete_messages` with the second message's id and the Peer's is refused ("only messages sent through this server in the last 48 hours can be deleted … nothing was deleted"), and both messages are still there.
+3. The Test account writes in A from another app (not through the server). Deleting that message is refused the same way. The fake world can't write at run time and skips this step.
+
+The 48-hour window is covered by `cargo test --lib sessions::sent`, with a paused clock: a message a second short of 48 hours old can be deleted, one a second past it can't, and the hourly purge drops it. Whole-server tests (`cargo test --lib mcp::send`) cover deleting what was just sent, duplicate ids, the same id in another chat and the input bounds.
