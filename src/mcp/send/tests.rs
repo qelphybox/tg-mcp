@@ -1043,3 +1043,189 @@ async fn only_messages_the_server_sent_are_deleted_and_then_all_or_nothing() {
     }
     assert_eq!(server.connector.sent().of(ME).len(), 1);
 }
+
+async fn send_poll(server: &Server, chat: ChatId, extra: Value) -> Result<Value, (i32, String)> {
+    let mut arguments = json!({
+        "chat_id": fake_issued_id(chat),
+        "question": "Lunch?",
+        "options": ["Here", "There"],
+    });
+    arguments
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    call(server, "send_poll", arguments).await
+}
+
+async fn vote(
+    server: &Server,
+    chat: ChatId,
+    message_id: i32,
+    options: &[usize],
+) -> Result<Value, (i32, String)> {
+    call(
+        server,
+        "vote",
+        json!({ "chat_id": fake_issued_id(chat), "message_id": message_id, "options": options }),
+    )
+    .await
+}
+
+/// The Account's vote in its poll `id`, as the fake Telegram holds it.
+fn own_vote(server: &Server, id: i32) -> Vec<usize> {
+    server
+        .connector
+        .sent()
+        .of(ME)
+        .into_iter()
+        .find(|m| m.id == id)
+        .and_then(|m| m.poll)
+        .expect("a sent poll")
+        .vote
+}
+
+#[tokio::test]
+async fn a_poll_is_sent_once_like_a_message_then_voted_in_and_retracted() {
+    let server = sending().await;
+    let sent = send_poll(&server, ALICE, json!({ "multiple": true }))
+        .await
+        .unwrap();
+    assert_eq!(sent["status"], "sent");
+    assert_eq!(sent["message_id"], FIRST_SENT_ID);
+    assert_eq!(sent["chat_id"], fake_issued_id(ALICE));
+    let held = server.connector.sent().of(ME);
+    let poll = held[0].poll.clone().expect("a poll");
+    assert_eq!(poll.question, "Lunch?");
+    assert_eq!(poll.options, ["Here", "There"]);
+    assert!(poll.multiple && poll.anonymous && !poll.quiz);
+    assert!(held[0].text.text.is_empty());
+
+    let again = invalid_params(send_poll(&server, ALICE, json!({})).await);
+    assert!(again.contains("already sent"), "{again}");
+    assert_eq!(server.connector.sent().of(ME).len(), 1);
+    // Another question is another poll.
+    send_poll(
+        &server,
+        ALICE,
+        json!({ "question": "Dinner?", "anonymous": false }),
+    )
+    .await
+    .unwrap();
+    assert!(
+        !server.connector.sent().of(ME)[1]
+            .poll
+            .as_ref()
+            .unwrap()
+            .anonymous
+    );
+
+    let voted = vote(&server, ALICE, FIRST_SENT_ID, &[1, 0, 1])
+        .await
+        .unwrap();
+    assert_eq!(
+        voted,
+        json!({
+            "status": "voted",
+            "chat_id": fake_issued_id(ALICE),
+            "message_id": FIRST_SENT_ID,
+            "options": [0, 1],
+        })
+    );
+    assert_eq!(own_vote(&server, FIRST_SENT_ID), [0, 1]);
+    let retracted = vote(&server, ALICE, FIRST_SENT_ID, &[]).await.unwrap();
+    assert_eq!(retracted["status"], "retracted");
+    assert!(own_vote(&server, FIRST_SENT_ID).is_empty());
+
+    // What the server sent, it may delete: a poll too.
+    let deleted = delete(&server, ALICE, &[FIRST_SENT_ID]).await.unwrap();
+    assert_eq!(deleted["deleted"], 1);
+}
+
+#[tokio::test]
+async fn a_vote_the_poll_cant_take_says_so_and_changes_nothing() {
+    let server = sending().await;
+    send_poll(&server, ALICE, json!({})).await.unwrap();
+    vote(&server, ALICE, FIRST_SENT_ID, &[0]).await.unwrap();
+    let refused_with = |result: Result<Value, (i32, String)>, says: &str| {
+        let msg = refused(result);
+        assert!(msg.contains(says), "{msg}");
+        assert!(msg.contains("nothing was voted"), "{msg}");
+    };
+    refused_with(
+        vote(&server, ALICE, FIRST_SENT_ID, &[0, 1]).await,
+        "takes one option, not 2",
+    );
+    refused_with(
+        vote(&server, ALICE, FIRST_SENT_ID, &[2]).await,
+        "has options 0 to 1, not 2",
+    );
+    // Alice's message 5 is text.
+    refused_with(vote(&server, ALICE, 5, &[0]).await, "is not a poll");
+    let sent = server.connector.sent();
+    sent.set_poll(ME, ALICE, FIRST_SENT_ID, true, false);
+    refused_with(vote(&server, ALICE, FIRST_SENT_ID, &[1]).await, "is a quiz");
+    refused_with(vote(&server, ALICE, FIRST_SENT_ID, &[]).await, "is a quiz");
+    sent.set_poll(ME, ALICE, FIRST_SENT_ID, false, true);
+    refused_with(vote(&server, ALICE, FIRST_SENT_ID, &[1]).await, "is closed");
+    assert_eq!(own_vote(&server, FIRST_SENT_ID), [0], "the vote as it was");
+    let out_of_range = call(
+        &server,
+        "vote",
+        json!({ "chat_id": fake_issued_id(ALICE), "message_id": FIRST_SENT_ID, "options": [12] }),
+    )
+    .await;
+    assert!(out_of_range.is_err());
+}
+
+#[tokio::test]
+async fn a_poll_telegram_would_refuse_never_reaches_it() {
+    let server = sending().await;
+    for (bad, says) in [
+        (json!({ "question": " " }), "`question` is empty"),
+        (json!({ "options": ["only"] }), ""),
+        (
+            json!({ "options": ["a", "b", " a "] }),
+            "options 0 and 2 are the same",
+        ),
+        (json!({ "options": ["a", ""] }), ""),
+        (
+            json!({ "options": (0..11).map(|i| i.to_string()).collect::<Vec<_>>() }),
+            "",
+        ),
+        (json!({ "topic": 0 }), ""),
+    ] {
+        let msg = refused(send_poll(&server, ALICE, bad.clone()).await);
+        assert!(msg.contains(says), "{bad}: {msg}");
+    }
+    assert!(server.connector.sent().of(ME).is_empty());
+    // A forum needs a Topic, as for a message.
+    let msg = refused(send_poll(&server, FORUM, json!({})).await);
+    assert!(msg.contains("topic"), "{msg}");
+    send_poll(&server, FORUM, json!({ "topic": 1 }))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn send_poll_and_vote_are_listed_as_writes_only_with_write() {
+    let writer = sending().await;
+    let tools = writer.client.list_all_tools().await.unwrap();
+    for (name, destructive) in [("send_poll", true), ("vote", false)] {
+        let tool = tools
+            .iter()
+            .find(|t| t.name == name)
+            .unwrap_or_else(|| panic!("{name} listed"));
+        let annotations = tool.annotations.as_ref().unwrap();
+        assert_eq!(annotations.read_only_hint, Some(false), "{name}");
+        assert_eq!(annotations.destructive_hint, Some(destructive), "{name}");
+        assert_eq!(annotations.open_world_hint, Some(true), "{name}");
+        assert!(tool.output_schema.is_some(), "{name}");
+    }
+    let reader = server(Scopes::READ_ONLY).await;
+    let listed = reader.client.list_all_tools().await.unwrap();
+    assert!(
+        !listed
+            .iter()
+            .any(|t| t.name == "send_poll" || t.name == "vote")
+    );
+}

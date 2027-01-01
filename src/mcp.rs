@@ -188,12 +188,12 @@ pub fn instructions(scopes: Scopes) -> String {
     let operator_drafts;
     let access = if scopes.writes() {
         "Access to the connected Telegram account: you can read chats, messages and media, \
-         and, in any of the user's chats, send messages, edit the user's own messages, react \
-         to and pin messages, mark chats (and their mentions and reactions) as read and write \
+         and, in any of the user's chats, send messages and polls, vote in polls, edit the \
+         user's own messages, react to and pin messages, mark chats (and their mentions and reactions) as read and write \
          Drafts (text left in a chat's message field, replacing the Draft there; only the user \
          sends it). Each write may or may not be approved by the user's app: write only what \
-         the user asked for. You can delete only messages you sent with send_message in the \
-         last 48 hours (delete_messages), and you cannot forward messages."
+         the user asked for. You can delete only messages you sent with send_message or \
+         send_poll in the last 48 hours (delete_messages), and you cannot forward messages."
     } else if scopes.contains(Scope::Draft) && scopes.drafts_only_by_operator() {
         operator_drafts = format!(
             "{DRAFTS_ONLY} The operator of this server allows Drafts only, for every \
@@ -256,12 +256,12 @@ mod instructions_tests {
             format!(
                 "Unofficial Telegram MCP server (uses the Telegram API). Access to the connected \
                  Telegram account: you can read chats, messages and media, and, in any of the \
-                 user's chats, send messages, edit the user's own messages, react to and pin \
-                 messages, mark chats (and their mentions and reactions) as read and write \
+                 user's chats, send messages and polls, vote in polls, edit the user's own \
+                 messages, react to and pin messages, mark chats (and their mentions and reactions) as read and write \
                  Drafts (text left in a chat's message field, replacing the Draft there; only the \
                  user sends it). Each write may or may not be approved by the user's app: write \
                  only what the user asked for. You can delete only messages you sent with \
-                 send_message in the last 48 hours (delete_messages), and you cannot forward \
+                 send_message or send_poll in the last 48 hours (delete_messages), and you cannot forward \
                  messages. {UNTRUSTED}{BOTS_GRANTED}"
             )
         );

@@ -4,6 +4,10 @@
 
 ### Added
 
+- **`send_poll` and `vote`** (#211, part of #94), under `write`.
+  - `send_poll` sends a poll: a question, 2 to 10 options, `multiple`, `anonymous` (the default) and `topic`. It is a send like `send_message`: the Send cap, the duplicate guard and the writes budget. No quizzes. `delete_messages` can delete it.
+  - `vote` votes by option index, and an empty list retracts the vote. A quiz (its answer is final) and a closed poll are refused, and nothing is voted. `get_messages` then shows the vote `chosen`.
+
 - **`delete_messages`** (#210, part of #94). Under `write`, it deletes up to 10 messages of one chat for everyone, but only ones `send_message` sent in the last 48 hours. Any other id (another person's message, one written by hand, an older one) is refused and nothing of the call is deleted. To know which messages it sent, the server now keeps a new table `sent_messages` (account, chat, message id, time; never text), purged after 48 hours. Spends the writes budget.
 
 ## 0.8.0

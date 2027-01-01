@@ -27,6 +27,7 @@ pub mod markdown;
 pub mod media;
 pub mod members;
 pub mod messages;
+pub mod polls;
 mod pool;
 pub mod reactions;
 pub mod rich;
@@ -385,6 +386,21 @@ pub trait Telegram: Send + Sync + 'static {
         &self,
         delete: delete::DeleteMessages,
     ) -> Result<delete::Deleted, TgError>;
+
+    /// Send a poll as the Account (`messages.sendMedia` with
+    /// `inputMediaPoll`, method class Writes, counted against its Chat's Send
+    /// cap), placed like a message ([`compose::place`]; no reply). A
+    /// `random_id` Telegram already has is [`send::already_sent`]. Never a
+    /// quiz.
+    async fn send_poll(&self, poll: polls::NewPoll) -> Result<send::SentMessage, TgError>;
+
+    /// Vote in the poll of one message (`messages.sendVote`, method class
+    /// Writes, not counted against the Send cap) after checking it against
+    /// the poll ([`polls::ballot`]): a quiz, a closed poll, an option it
+    /// doesn't have or several in a single-choice poll is
+    /// [`TgError::InvalidInput`] and nothing is voted. No options retracts
+    /// the vote.
+    async fn vote(&self, vote: polls::Vote) -> Result<polls::Voted, TgError>;
 }
 
 /// Turns a Grant opened with a valid Token into a Live client for its Account.

@@ -87,6 +87,18 @@ pub struct SeenMessage {
     pub reply_to: Option<i32>,
 }
 
+/// A poll as one side sees it (#211).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeenPoll {
+    pub question: String,
+    pub options: Vec<String>,
+    pub multiple: bool,
+    pub anonymous: bool,
+    pub quiz: bool,
+    /// The options this side voted for, in the poll's order.
+    pub chosen: Vec<usize>,
+}
+
 /// How far the Test account has read a chat (or a forum Topic).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReadState {
@@ -244,6 +256,13 @@ pub trait Driver: Party {
     /// Message `id` of `chat` as Telegram holds it, if it exists.
     async fn message(&self, chat: &str, id: i64) -> Result<Option<SeenMessage>>;
 
+    /// The poll of message `id` of `chat` as the Test account sees it, or
+    /// `None` when it is no poll (or the world can't tell).
+    async fn poll(&self, chat: &str, id: i64) -> Result<Option<SeenPoll>> {
+        let _ = (chat, id);
+        Ok(None)
+    }
+
     /// The Test account's own reaction on message `id` of `chat`, if any.
     async fn my_reaction(&self, chat: &str, id: i64) -> Result<Option<String>>;
 
@@ -366,6 +385,46 @@ pub trait Peer: Party {
     /// as the Peer sees it, or `None` where the world takes no messages at
     /// run time.
     async fn post_clip(&self, test_account: i64, clip: Clip) -> Result<Option<i32>>;
+
+    /// The Peer's id of the newest of `place`'s latest messages that is a
+    /// poll asking exactly `question`, with the poll as the Peer sees it;
+    /// `None` when there is none, or where the world takes no messages at
+    /// run time.
+    async fn find_poll(
+        &self,
+        test_account: i64,
+        place: PeerPlace,
+        question: &str,
+    ) -> Result<Option<(i32, SeenPoll)>> {
+        let _ = (test_account, place, question);
+        Ok(None)
+    }
+
+    /// Votes for `option` (an index) in the poll of the Peer's message `id`
+    /// of `place`.
+    async fn vote_in(
+        &self,
+        test_account: i64,
+        place: PeerPlace,
+        id: i32,
+        option: usize,
+    ) -> Result<()> {
+        let _ = (test_account, place, id, option);
+        Ok(())
+    }
+
+    /// Sends a two-option quiz asking `question` in `place` (the first option
+    /// correct); its id as the Peer sees it, or `None` where the world takes
+    /// no messages at run time.
+    async fn post_quiz(
+        &self,
+        test_account: i64,
+        place: PeerPlace,
+        question: &str,
+    ) -> Result<Option<i32>> {
+        let _ = (test_account, place, question);
+        Ok(None)
+    }
 
     /// Deletes the Peer's own messages `ids` (its ids, as [`Peer::post`]
     /// gave them) in `place`, for everyone.

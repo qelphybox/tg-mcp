@@ -42,6 +42,7 @@ use super::{
         MessageAt, MessageLink, MessagePage, MessageRequest, RawHistoryMessage, Unread,
         comments_off, read_history,
     },
+    polls::{self, NewPoll, VotablePoll, Vote, Voted},
     reactions::{self, NewReaction, Reacted},
     search::{
         self, ChatType, MediaFilter, PostsQuota, QUERY_REQUIRED, RawFoundMessage, RequestScope,
@@ -391,6 +392,22 @@ pub struct FakeSentMessage {
     pub random_id: i64,
     /// Its text was edited (`messages.editMessage`).
     pub edited: bool,
+    /// A poll it sent (`messages.sendMedia`); its text is then empty.
+    pub poll: Option<FakePoll>,
+}
+
+/// A poll the Account sent, with its own vote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FakePoll {
+    pub question: String,
+    pub options: Vec<String>,
+    pub multiple: bool,
+    pub anonymous: bool,
+    /// Never set by a send: tests make one a quiz, or close it.
+    pub quiz: bool,
+    pub closed: bool,
+    /// The Account's vote, as option indexes; empty when it hasn't voted.
+    pub vote: Vec<usize>,
 }
 
 /// Telegram's sent messages as the fake models them, shared by every Grant
@@ -581,8 +598,51 @@ impl FakeSent {
             text,
             random_id,
             edited: false,
+            poll: None,
         });
         Ok(id)
+    }
+
+    /// The poll of the Account's message `id` of `chat`, changed by `change`
+    /// if it is one.
+    fn with_poll<T>(
+        &self,
+        account: i64,
+        chat: ChatId,
+        id: i32,
+        change: impl FnOnce(&mut FakePoll) -> T,
+    ) -> Option<T> {
+        let mut state = self.state();
+        let poll = state
+            .sent
+            .get_mut(&account)?
+            .iter_mut()
+            .find(|m| m.chat == chat && m.id == id)?
+            .poll
+            .as_mut()?;
+        Some(change(poll))
+    }
+
+    /// Keep `poll` on the Account's sent message `id` of `chat`.
+    fn with_poll_slot(&self, account: i64, chat: ChatId, id: i32, poll: FakePoll) {
+        let mut state = self.state();
+        if let Some(message) = state
+            .sent
+            .get_mut(&account)
+            .and_then(|sent| sent.iter_mut().find(|m| m.chat == chat && m.id == id))
+        {
+            message.poll = Some(poll);
+        }
+    }
+
+    /// Make the Account's poll `id` of `chat` a quiz, or close it, as
+    /// another person's poll or time would.
+    pub fn set_poll(&self, account: i64, chat: ChatId, id: i32, quiz: bool, closed: bool) {
+        self.with_poll(account, chat, id, |poll| {
+            poll.quiz = quiz;
+            poll.closed = closed;
+        })
+        .expect("a poll the Account sent");
     }
 
     /// Replaces the text of the Account's message `id` of `chat`: `None`
@@ -3370,6 +3430,67 @@ impl Telegram for FakeTelegram {
         self.writes_flood()?;
         let count = self.sent.delete(self.data.account.id, chat, &delete.ids);
         Ok(Deleted { chat, count })
+    }
+
+    /// Like [`Self::send_message`], the poll kept on the sent message.
+    async fn send_poll(&self, poll: NewPoll) -> Result<SentMessage, TgError> {
+        let (chat, placement) = self.place_text(poll.chat, None, poll.topic).await?;
+        let top = placement.reply_header().and_then(|(_, top)| top);
+        let account = self.data.account.id;
+        let id = self.sent.send(
+            account,
+            chat,
+            top,
+            None,
+            FormattedText::default(),
+            poll.random_id,
+        )?;
+        self.sent.with_poll_slot(
+            account,
+            chat,
+            id,
+            FakePoll {
+                question: poll.question,
+                options: poll.options,
+                multiple: poll.multiple,
+                anonymous: poll.anonymous,
+                quiz: false,
+                closed: false,
+                vote: Vec::new(),
+            },
+        );
+        Ok(SentMessage {
+            chat,
+            id,
+            date: i32::try_from(time::OffsetDateTime::now_utc().unix_timestamp()).unwrap_or(0),
+            topic: placement.topic,
+            reply_to: None,
+        })
+    }
+
+    /// Votes in the Account's own sent polls: the fake world has no others.
+    async fn vote(&self, vote: Vote) -> Result<Voted, TgError> {
+        let chat = self.own_chat(vote.chat)?;
+        let account = self.data.account.id;
+        let poll = self
+            .sent
+            .with_poll(account, chat, vote.message_id, |poll| VotablePoll {
+                quiz: poll.quiz,
+                closed: poll.closed,
+                multiple_choice: poll.multiple,
+                options: (0..poll.options.len()).map(|i| vec![i as u8]).collect(),
+            })
+            .ok_or_else(|| polls::not_a_poll(chat, vote.message_id))?;
+        polls::ballot(&poll, &vote.options, chat, vote.message_id)?;
+        self.writes_flood()?;
+        self.sent.with_poll(account, chat, vote.message_id, |poll| {
+            poll.vote.clone_from(&vote.options);
+        });
+        Ok(Voted {
+            chat,
+            message_id: vote.message_id,
+            options: vote.options,
+        })
     }
 }
 
