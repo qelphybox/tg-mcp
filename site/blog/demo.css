@@ -85,13 +85,13 @@
 .got-it{padding-right:12px}
 .big{margin:0 12px 10px}
 .big .art{width:72px;height:72px;border-radius:12px}
-.big .end{color:#FFE3A3}
+.big .closes{color:#FFE3A3}
 .bids{display:flex;flex-direction:column;gap:6px;margin:0 12px}
 .bid{gap:8px;margin:0;padding:6px 7px 6px 14px;border-radius:12px}
 .bid b{font-weight:600}
 .bid>.price{margin-left:0;min-width:36px;justify-content:center}
-.bid>.lead{margin-left:auto}
-.lead,.back{font-size:12px;color:#6FD39A}
+.bid>.ahead{margin-left:auto}
+.ahead,.back{font-size:12px;color:#6FD39A}
 .back{color:#A99FBB}
 .push{display:flex;align-items:center;justify-content:center;border-radius:14px;background:#E4B2EA;color:#1F0F24;font-weight:600;font-size:16px;height:46px}
 .go{position:relative;height:46px;margin:14px 12px 0}
