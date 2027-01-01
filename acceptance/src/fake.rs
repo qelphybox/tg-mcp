@@ -41,7 +41,7 @@ use crate::{
     invariants::{LogSource, Observed},
     world::{
         Driver, EntityKind, Party, Peer, PeerFile, PeerPlace, PublicBot, ReadState, Restart,
-        SeenDraft, SeenEntity, SeenMessage, Server, TestBot, World,
+        SeenDraft, SeenEntity, SeenMessage, SeenPoll, Server, TestBot, World,
     },
 };
 use tg_mcp::tg::markdown::EntityKind as Markdown;
@@ -919,6 +919,27 @@ impl Driver for FakeParty {
 
     /// Only what the Test account sent at run time: the fake's seeded history
     /// is the server's to read.
+    /// The Test account's own polls, sent at run time: the fake world has
+    /// no others.
+    async fn poll(&self, chat: &str, id: i64) -> Result<Option<SeenPoll>> {
+        let chat = parse_chat(chat)?;
+        Ok(self
+            .connector
+            .sent()
+            .of(self.account)
+            .into_iter()
+            .find(|m| m.chat == chat && i64::from(m.id) == id)
+            .and_then(|m| m.poll)
+            .map(|poll| SeenPoll {
+                question: poll.question,
+                options: poll.options,
+                multiple: poll.multiple,
+                anonymous: poll.anonymous,
+                quiz: poll.quiz,
+                chosen: poll.vote,
+            }))
+    }
+
     async fn message(&self, chat: &str, id: i64) -> Result<Option<SeenMessage>> {
         let chat = parse_chat(chat)?;
         Ok(self

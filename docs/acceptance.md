@@ -1196,3 +1196,14 @@ Automated (ADR-0009): `cargo accept delete` on the Test account, `cargo accept -
 3. The Test account writes in A from another app (not through the server). Deleting that message is refused the same way. The fake world can't write at run time and skips this step.
 
 The 48-hour window is covered by `cargo test --lib sessions::sent`, with a paused clock: a message a second short of 48 hours old can be deleted, one a second past it can't, and the hourly purge drops it. Whole-server tests (`cargo test --lib mcp::send`) cover deleting what was just sent, duplicate ids, the same id in another chat and the input bounds.
+
+## 79. send_poll and vote: a poll the Peer sees, a vote shown chosen and retracted, a quiz refused (#211)
+
+Automated (ADR-0009): `cargo accept polls` on the Test account, `cargo accept --fake polls` without Telegram.
+
+1. A `write` Grant sends a poll in G (a question, three options, single choice, anonymous). Telegram holds it as asked and the Peer sees it. The Peer votes for the second option.
+2. `vote` with `[0]` answers `voted`. Telegram shows option 0 chosen. `get_messages` shows option 0 `chosen` and `total_voters: 2`. `vote` with `[]` answers `retracted`, and nothing is chosen.
+3. The Peer sends a quiz in G. Voting in it is refused ("is a quiz … nothing was voted"), and nothing is chosen.
+4. `delete_messages` deletes the poll: the server sent it.
+
+The fake world can't post or vote as the Peer, so it skips the Peer's vote, the quiz and the `get_messages` check. The rest, with a quiz or a closed poll made on the fake, is covered by `cargo test --lib mcp::send` and `tg::polls`: several options in a single-choice poll, an option the poll lacks, a message with no poll, the same poll twice within a minute, and the input bounds.

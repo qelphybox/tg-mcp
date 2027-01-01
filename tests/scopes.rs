@@ -20,7 +20,7 @@ const BOTS: (&str, &str) = ("scope", "bots");
 
 type Client = RunningService<RoleClient, ClientConfig>;
 
-const WRITE_TOOLS: [&str; 7] = [
+const WRITE_TOOLS: [&str; 9] = [
     "delete_messages",
     "edit_message",
     "mark_read",
@@ -28,6 +28,8 @@ const WRITE_TOOLS: [&str; 7] = [
     "react",
     "save_draft",
     "send_message",
+    "send_poll",
+    "vote",
 ];
 
 async fn refresh(

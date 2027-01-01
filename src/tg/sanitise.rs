@@ -912,6 +912,19 @@ impl Telegram for Sanitised {
     ) -> Result<super::delete::Deleted, TgError> {
         self.0.delete_messages(delete).await
     }
+
+    /// Ids only.
+    async fn send_poll(
+        &self,
+        poll: super::polls::NewPoll,
+    ) -> Result<super::send::SentMessage, TgError> {
+        self.0.send_poll(poll).await
+    }
+
+    /// Ids and option indexes only.
+    async fn vote(&self, vote: super::polls::Vote) -> Result<super::polls::Voted, TgError> {
+        self.0.vote(vote).await
+    }
 }
 
 #[cfg(test)]

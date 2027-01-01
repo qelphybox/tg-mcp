@@ -13,6 +13,7 @@ mod login;
 mod login_peer;
 mod one_member;
 mod one_message;
+mod polls;
 mod public_posts;
 mod public_search;
 mod resolve;
@@ -66,6 +67,7 @@ pub static ALL: &[Scenario] = &[
     write::SCENARIO,
     edit_pin_read::SCENARIO,
     delete::SCENARIO,
+    polls::SCENARIO,
     // Last: it deletes every connection of the Test account on the server.
     s60::SCENARIO,
     smoke::SCENARIO,

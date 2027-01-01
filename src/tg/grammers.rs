@@ -46,6 +46,7 @@ use super::{
         MessagePage, MessageRequest, RawHistoryMessage, RawReaction, Reaction, SERVICE_TEXT,
         Unread, comments_off, read_history,
     },
+    polls::{self, NewPoll, VotablePoll, Vote, Voted},
     pool::{Evicted, Live, Pool},
     reactions::{self, NewReaction, Reacted},
     rich::message_text,
@@ -1574,6 +1575,214 @@ impl Telegram for LiveClient {
             chat,
             count: usize::try_from(affected.pts_count).unwrap_or(0),
         })
+    }
+
+    async fn send_poll(&self, poll: NewPoll) -> Result<SentMessage, TgError> {
+        let NewPoll {
+            chat: id,
+            question,
+            options,
+            multiple,
+            anonymous,
+            topic,
+            random_id,
+        } = poll;
+        let peer = self.resolve(id).await?;
+        let chat = id.chat();
+        let placement = compose::place(
+            chat,
+            None,
+            topic,
+            || self.is_forum(id),
+            |message| self.message_topic(&peer, chat, message),
+        )
+        .await?;
+        let text = |text: String| {
+            tl::enums::TextWithEntities::Entities(tl::types::TextWithEntities {
+                text,
+                entities: Vec::new(),
+            })
+        };
+        let media = tl::enums::InputMedia::Poll(Box::new(tl::types::InputMediaPoll {
+            poll: tl::enums::Poll::Poll(tl::types::Poll {
+                id: 0,
+                closed: false,
+                public_voters: !anonymous,
+                multiple_choice: multiple,
+                quiz: false,
+                open_answers: false,
+                revoting_disabled: false,
+                shuffle_answers: false,
+                hide_results_until_close: false,
+                creator: false,
+                subscribers_only: false,
+                question: text(question),
+                answers: options
+                    .into_iter()
+                    .map(|option| {
+                        tl::enums::PollAnswer::InputPollAnswer(tl::types::InputPollAnswer {
+                            text: text(option),
+                            media: None,
+                        })
+                    })
+                    .collect(),
+                close_period: None,
+                close_date: None,
+                countries_iso2: None,
+                hash: 0,
+            }),
+            correct_answers: None,
+            attached_media: None,
+            solution: None,
+            solution_entities: None,
+            solution_media: None,
+        }));
+        let updates = self
+            .call_refusing(
+                &tl::functions::messages::SendMedia {
+                    silent: false,
+                    background: false,
+                    clear_draft: false,
+                    noforwards: false,
+                    update_stickersets_order: false,
+                    invert_media: false,
+                    allow_paid_floodskip: false,
+                    peer,
+                    reply_to: input_reply_to(placement),
+                    media,
+                    message: String::new(),
+                    random_id,
+                    reply_markup: None,
+                    entities: None,
+                    schedule_date: None,
+                    schedule_repeat_period: None,
+                    send_as: None,
+                    quick_reply_shortcut: None,
+                    effect: None,
+                    allow_paid_stars: None,
+                    suggested_post: None,
+                },
+                Some(chat),
+                |err| {
+                    recipient_refusal(err, chat)
+                        .or_else(|| poll_refusal(err, chat))
+                        .or_else(|| write_refusal(err, chat, placement, "the poll"))
+                },
+            )
+            .await?;
+        let now = i32::try_from(time::OffsetDateTime::now_utc().unix_timestamp()).unwrap_or(0);
+        let (sent, date) = send_answer(updates).sent(random_id, now)?;
+        Ok(SentMessage {
+            chat,
+            id: sent,
+            date,
+            topic: placement.topic,
+            reply_to: None,
+        })
+    }
+
+    async fn vote(&self, vote: Vote) -> Result<Voted, TgError> {
+        let Vote {
+            chat: id,
+            message_id,
+            options,
+        } = vote;
+        let peer = self.resolve(id).await?;
+        let chat = id.chat();
+        let (messages, users, chats) = self.fetch_messages(&peer, chat, vec![message_id]).await?;
+        self.described(users, chats);
+        let poll = messages
+            .into_iter()
+            .find_map(|m| votable_poll(m, message_id))
+            .ok_or_else(|| polls::not_a_poll(chat, message_id))?;
+        let chosen = polls::ballot(&poll, &options, chat, message_id)?;
+        self.call_refusing(
+            &tl::functions::messages::SendVote {
+                peer,
+                msg_id: message_id,
+                options: chosen,
+            },
+            Some(chat),
+            |err| vote_refusal(err, chat, message_id),
+        )
+        .await?;
+        Ok(Voted {
+            chat,
+            message_id,
+            options,
+        })
+    }
+}
+
+/// The poll of message `id`, as a vote needs it.
+fn votable_poll(message: tl::enums::Message, id: i32) -> Option<VotablePoll> {
+    let tl::enums::Message::Message(message) = message else {
+        return None;
+    };
+    if message.id != id {
+        return None;
+    }
+    let Some(tl::enums::MessageMedia::Poll(media)) = message.media else {
+        return None;
+    };
+    let tl::enums::Poll::Poll(poll) = media.poll;
+    Some(VotablePoll {
+        quiz: poll.quiz,
+        closed: poll.closed,
+        multiple_choice: poll.multiple_choice,
+        options: poll
+            .answers
+            .into_iter()
+            .filter_map(|answer| match answer {
+                tl::enums::PollAnswer::Answer(answer) => Some(answer.option),
+                tl::enums::PollAnswer::InputPollAnswer(_) => None,
+            })
+            .collect(),
+    })
+}
+
+/// Telegram's refusals of a poll it won't take in `chat`. Only codes.
+fn poll_refusal(err: &InvocationError, chat: ChatId) -> Option<TgError> {
+    let InvocationError::Rpc(rpc) = err else {
+        return None;
+    };
+    let code = rpc.name.as_str();
+    match code {
+        "CHAT_SEND_POLL_FORBIDDEN" => Some(TgError::InvalidInput(format!(
+            "polls are not allowed in {chat} ({code}): nothing was sent"
+        ))),
+        "POLL_PUBLIC_VOTERS_FORBIDDEN" | "BROADCAST_PUBLIC_VOTERS_FORBIDDEN" => {
+            Some(TgError::InvalidInput(format!(
+                "{chat} takes only anonymous polls ({code}): nothing was sent; send it with \
+                 `anonymous: true`"
+            )))
+        }
+        "POLL_ANSWERS_INVALID"
+        | "POLL_ANSWER_INVALID"
+        | "POLL_OPTION_INVALID"
+        | "POLL_QUESTION_INVALID"
+        | "POLL_OPTION_DUPLICATE" => Some(TgError::InvalidInput(format!(
+            "Telegram refused the poll's question or options ({code}): nothing was sent"
+        ))),
+        _ => None,
+    }
+}
+
+/// Telegram's refusals of a vote. Only codes.
+fn vote_refusal(err: &InvocationError, chat: ChatId, message_id: i32) -> Option<TgError> {
+    let InvocationError::Rpc(rpc) = err else {
+        return None;
+    };
+    let code = rpc.name.as_str();
+    match code {
+        "MESSAGE_POLL_CLOSED"
+        | "REVOTE_NOT_ALLOWED"
+        | "OPTION_INVALID"
+        | "OPTIONS_TOO_MUCH"
+        | "MSG_ID_INVALID"
+        | "CHAT_WRITE_FORBIDDEN"
+        | "USER_BANNED_IN_CHANNEL" => Some(polls::cant_vote(chat, message_id, code)),
+        _ => None,
     }
 }
 

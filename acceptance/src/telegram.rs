@@ -22,7 +22,7 @@ use crate::{
     config::{self, App},
     world::{
         Clip, Driver, EntityKind, OutboxRead, Party, Peer, PeerFile, PeerPlace, PublicBot,
-        ReadState, SeenDraft, SeenEntity, SeenMessage, UnreadCounts,
+        ReadState, SeenDraft, SeenEntity, SeenMessage, SeenPoll, UnreadCounts,
     },
 };
 
@@ -631,6 +631,52 @@ fn topic_and_reply(header: Option<&tl::enums::MessageReplyHeader>) -> (Option<i3
 }
 
 /// The emoji of the account's own reaction among `reactions`.
+/// A message's poll as this side sees it, with its options' bytes.
+fn seen_poll(media: Option<&tl::enums::MessageMedia>) -> Option<(SeenPoll, Vec<Vec<u8>>)> {
+    let Some(tl::enums::MessageMedia::Poll(media)) = media else {
+        return None;
+    };
+    let tl::enums::Poll::Poll(poll) = &media.poll;
+    let tl::enums::TextWithEntities::Entities(question) = &poll.question;
+    let answers: Vec<(String, Vec<u8>)> = poll
+        .answers
+        .iter()
+        .filter_map(|a| match a {
+            tl::enums::PollAnswer::Answer(a) => {
+                let tl::enums::TextWithEntities::Entities(text) = &a.text;
+                Some((text.text.clone(), a.option.clone()))
+            }
+            tl::enums::PollAnswer::InputPollAnswer(_) => None,
+        })
+        .collect();
+    let tl::enums::PollResults::Results(results) = &media.results;
+    let chosen: Vec<Vec<u8>> = results
+        .results
+        .iter()
+        .flatten()
+        .map(|tl::enums::PollAnswerVoters::Voters(v)| v)
+        .filter(|v| v.chosen)
+        .map(|v| v.option.clone())
+        .collect();
+    let seen = SeenPoll {
+        question: question.text.clone(),
+        options: answers.iter().map(|(text, _)| text.clone()).collect(),
+        multiple: poll.multiple_choice,
+        anonymous: !poll.public_voters,
+        quiz: poll.quiz,
+        chosen: answers
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, option))| chosen.contains(option))
+            .map(|(i, _)| i)
+            .collect(),
+    };
+    Some((
+        seen,
+        answers.into_iter().map(|(_, option)| option).collect(),
+    ))
+}
+
 fn chosen_reaction(reactions: Option<&tl::enums::MessageReactions>) -> Option<String> {
     let tl::enums::MessageReactions::Reactions(r) = reactions?;
     r.results.iter().find_map(|c| {
@@ -920,6 +966,16 @@ impl Driver for TgClient {
                 reply_to,
             }
         }))
+    }
+
+    async fn poll(&self, chat: &str, id: i64) -> Result<Option<SeenPoll>> {
+        let id = i32::try_from(id).context("a message id out of range")?;
+        let found = self.messages(input_peer(chat)?, &[id]).await?;
+        Ok(found
+            .into_iter()
+            .find(|m| m.id == id)
+            .and_then(|m| seen_poll(m.media.as_ref()))
+            .map(|(poll, _)| poll))
     }
 
     async fn my_reaction(&self, chat: &str, id: i64) -> Result<Option<String>> {
@@ -1411,6 +1467,132 @@ impl Peer for TgClient {
             .map_err(|e| telegram(e, "messages.sendMedia"))?;
         sent_id(&updates, random_id)
             .context("Telegram's answer to the Peer's clip names no message id")
+            .map(Some)
+    }
+
+    async fn find_poll(
+        &self,
+        test_account: i64,
+        place: PeerPlace,
+        question: &str,
+    ) -> Result<Option<(i32, SeenPoll)>> {
+        let (peer, _) = self.place(test_account, place).await?;
+        Ok(self
+            .history(peer, 20)
+            .await?
+            .into_iter()
+            .find_map(|m| match m {
+                tl::enums::Message::Message(m) => seen_poll(m.media.as_ref())
+                    .filter(|(poll, _)| poll.question == question)
+                    .map(|(poll, _)| (m.id, poll)),
+                _ => None,
+            }))
+    }
+
+    async fn vote_in(
+        &self,
+        test_account: i64,
+        place: PeerPlace,
+        id: i32,
+        option: usize,
+    ) -> Result<()> {
+        let (peer, _) = self.place(test_account, place).await?;
+        let (_, options) = self
+            .messages(peer.clone(), &[id])
+            .await?
+            .into_iter()
+            .find(|m| m.id == id)
+            .and_then(|m| seen_poll(m.media.as_ref()))
+            .with_context(|| format!("the Peer's message {id} is no poll"))?;
+        let chosen = options
+            .get(option)
+            .cloned()
+            .with_context(|| format!("the poll has no option {option}"))?;
+        self.client
+            .invoke(&tl::functions::messages::SendVote {
+                peer,
+                msg_id: id,
+                options: vec![chosen],
+            })
+            .await
+            .map_err(|e| telegram(e, "messages.sendVote"))?;
+        Ok(())
+    }
+
+    async fn post_quiz(
+        &self,
+        test_account: i64,
+        place: PeerPlace,
+        question: &str,
+    ) -> Result<Option<i32>> {
+        let (peer, _) = self.place(test_account, place).await?;
+        let text = |text: &str| {
+            tl::enums::TextWithEntities::Entities(tl::types::TextWithEntities {
+                text: text.to_string(),
+                entities: Vec::new(),
+            })
+        };
+        let answer = |t: &str| {
+            tl::enums::PollAnswer::InputPollAnswer(tl::types::InputPollAnswer {
+                text: text(t),
+                media: None,
+            })
+        };
+        let random_id = random_id();
+        let updates = self
+            .client
+            .invoke(&tl::functions::messages::SendMedia {
+                silent: true,
+                background: false,
+                clear_draft: false,
+                noforwards: false,
+                update_stickersets_order: false,
+                invert_media: false,
+                allow_paid_floodskip: false,
+                peer,
+                reply_to: None,
+                media: tl::enums::InputMedia::Poll(Box::new(tl::types::InputMediaPoll {
+                    poll: tl::enums::Poll::Poll(tl::types::Poll {
+                        id: 0,
+                        closed: false,
+                        public_voters: false,
+                        multiple_choice: false,
+                        quiz: true,
+                        open_answers: false,
+                        revoting_disabled: false,
+                        shuffle_answers: false,
+                        hide_results_until_close: false,
+                        creator: false,
+                        subscribers_only: false,
+                        question: text(question),
+                        answers: vec![answer("Right"), answer("Wrong")],
+                        close_period: None,
+                        close_date: None,
+                        countries_iso2: None,
+                        hash: 0,
+                    }),
+                    correct_answers: Some(vec![0]),
+                    attached_media: None,
+                    solution: None,
+                    solution_entities: None,
+                    solution_media: None,
+                })),
+                message: String::new(),
+                random_id,
+                reply_markup: None,
+                entities: None,
+                schedule_date: None,
+                schedule_repeat_period: None,
+                send_as: None,
+                quick_reply_shortcut: None,
+                effect: None,
+                allow_paid_stars: None,
+                suggested_post: None,
+            })
+            .await
+            .map_err(|e| telegram(e, "messages.sendMedia"))?;
+        sent_id(&updates, random_id)
+            .context("Telegram's answer to the Peer's quiz names no message id")
             .map(Some)
     }
 

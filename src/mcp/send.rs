@@ -8,7 +8,11 @@
 //! - `react` and `mark_read` (#47), which also clears unread mentions and
 //!   reactions (#209);
 //! - `edit_message` and `pin_message` (#209): a change to a message already
-//!   there, never a new one.
+//!   there, never a new one;
+//! - `delete_messages` (#210): only what `send_message` or `send_poll` sent
+//!   in the last 48 hours;
+//! - `send_poll` and `vote` (#211): a poll is a send like a message; a vote
+//!   is not, and never answers a quiz.
 //!
 //! No rule of ours says which Chats: Telegram's own refusals (privacy
 //! settings, membership, slow mode, `PEER_FLOOD`) are reported as they come.
@@ -40,6 +44,8 @@ use crate::{
         edit::{EditMessage, PinMessage},
         mark_read::MarkRead,
         markdown::TextFormat,
+        messages::MAX_POLL_OPTIONS,
+        polls::{MAX_OPTION_CHARS, MAX_OPTIONS, MAX_QUESTION_CHARS, NewPoll, Vote},
         reactions::{self, MAX_EMOJI_CHARS, NewReaction},
         send::NewMessage,
     },
@@ -262,7 +268,8 @@ pub struct DeleteMessagesParams {
     /// A chat id exactly as list_chats or find_chats gave it.
     #[schemars(length(max = CHAT_REF_MAX_LEN), regex(pattern = CHAT_REF_PATTERN))]
     pub chat_id: String,
-    /// 1 to 10 ids of messages send_message sent there in the last 48 hours.
+    /// 1 to 10 ids of messages send_message or send_poll sent there in the
+    /// last 48 hours.
     #[schemars(length(min = 1, max = MAX_DELETE))]
     pub message_ids: Vec<i32>,
 }
@@ -278,6 +285,63 @@ pub struct DeleteResult {
     pub message_ids: Vec<i32>,
     /// How many Telegram says it deleted: fewer when some were already gone.
     pub deleted: usize,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SendPollParams {
+    /// A chat id exactly as list_chats or find_chats gave it.
+    #[schemars(length(max = CHAT_REF_MAX_LEN), regex(pattern = CHAT_REF_PATTERN))]
+    pub chat_id: String,
+    /// What the poll asks, 1 to 255 characters, plain text.
+    #[schemars(length(min = 1, max = MAX_QUESTION_CHARS))]
+    pub question: String,
+    /// 2 to 10 answers, each 1 to 100 characters and different, in order.
+    #[schemars(length(min = 2, max = MAX_OPTIONS), inner(length(min = 1, max = MAX_OPTION_CHARS)))]
+    pub options: Vec<String>,
+    /// More than one answer may be chosen. Default false.
+    pub multiple: Option<bool>,
+    /// Nobody sees who voted for what. Default true; channels take only
+    /// anonymous polls.
+    pub anonymous: Option<bool>,
+    /// Forums only: the Topic to send in (General is 1).
+    #[schemars(range(min = 1))]
+    pub topic: Option<i32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct VoteParams {
+    /// A chat id exactly as list_chats or find_chats gave it.
+    #[schemars(length(max = CHAT_REF_MAX_LEN), regex(pattern = CHAT_REF_PATTERN))]
+    pub chat_id: String,
+    /// The poll's message, an id from get_messages.
+    #[schemars(range(min = 1))]
+    pub message_id: i32,
+    /// The answers to vote for, as indexes into the poll's `options` in
+    /// get_messages (0 is the first); several only in a multiple-choice
+    /// poll. Empty retracts the account's vote.
+    #[schemars(length(max = MAX_POLL_OPTIONS), inner(range(max = 11)))]
+    pub options: Vec<usize>,
+}
+
+/// What a vote did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VoteStatus {
+    Voted,
+    /// The account's vote was taken back.
+    Retracted,
+}
+
+/// vote's answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct VoteResult {
+    pub status: VoteStatus,
+    #[schemars(length(max = CHAT_REF_MAX_LEN))]
+    pub chat_id: String,
+    pub message_id: i32,
+    /// The answers voted for, as indexes; empty when retracted.
+    #[schemars(length(max = MAX_POLL_OPTIONS))]
+    pub options: Vec<usize>,
 }
 
 /// The sending tools of the `write` Scope.
@@ -644,7 +708,7 @@ N s means nothing was changed: never retry it on your own; tell the user.",
         title = "Delete messages",
         description = "Delete, for everyone, messages the user sent through this server: up to \
 10 `message_ids` of one chat (`chat_id` as list_chats or find_chats gave it, passed verbatim), \
-each one send_message sent in the last 48 hours (its `message_id`). Nothing else can be deleted: \
+each one send_message or send_poll sent in the last 48 hours (its `message_id`). Nothing else can be deleted: \
 another person's message, one the user wrote by hand, or one older than 48 hours is an error \
 that names it, and then nothing of the call is deleted. Deletion can't be undone: every member \
 of the chat stops seeing the messages. Counts against the account's writes budget (not the \
@@ -712,6 +776,154 @@ means nothing was deleted: never retry it on your own; tell the user.",
             chat_id: chat.to_string(),
             message_ids: ids,
             deleted: deleted.count,
+        }))
+    }
+
+    #[tool(
+        title = "Send poll",
+        description = "Send a poll as the user into one chat (`chat_id` as list_chats or \
+find_chats gave it, passed verbatim): `question` (1 to 255 characters) and 2 to 10 `options` \
+(each 1 to 100 characters, all different), plain text. `multiple: true` lets people choose \
+several answers; `anonymous` (default true) hides who voted for what, and channels take only \
+anonymous polls. In a forum, `topic` (General is 1). No quizzes. It is sent at once like a \
+message: the same poll to the same chat within 60 s is not sent again, and it counts against \
+the account's writes budget and the chat's limit of 5 messages a minute; delete_messages can \
+delete it within 48 hours. A chat that takes no polls, or refuses the user, is an error saying \
+nothing was sent. Returns `status: \"sent\"` with the `message_id`, its `date`, the `chat_id` \
+and the `topic`. get_messages shows the poll and its results. An error that says to retry in \
+N s, or PEER_FLOOD, means nothing was sent: never retry it on your own; tell the user.",
+        annotations(
+            title = "Send poll",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn send_poll(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(params): Parameters<SendPollParams>,
+    ) -> Result<Json<SendResult>, ErrorData> {
+        let invalid = |msg: String| ErrorData::invalid_params(msg, None);
+        let chat: ChatRef = params
+            .chat_id
+            .parse()
+            .map_err(|e: TgError| invalid(e.to_string()))?;
+        if params.topic.is_some_and(|id| id < 1) {
+            return Err(invalid("topic must be a positive id".into()));
+        }
+        let poll = NewPoll::new(
+            chat,
+            &params.question,
+            &params.options,
+            params.multiple.unwrap_or(false),
+            params.anonymous.unwrap_or(true),
+            params.topic,
+        )
+        .map_err(|e| invalid(e.to_string()))?;
+        let caller = caller(&parts)?;
+        let key = self
+            .recent_sends
+            .key(caller.account_id, chat.chat(), &poll.guarded_text());
+        let claim = self
+            .recent_sends
+            .claim(key)
+            .map_err(|duplicate| refuse_duplicate(caller, &key, duplicate))?;
+        let options = poll.options.len();
+        let sent = caller.telegram.send_poll(poll).await.map_err(tool_error)?;
+        claim.sent(sent.id);
+        if let Some(log) = &self.sent_log
+            && let Err(err) = log.record_sent(caller.account_id, sent.chat, sent.id).await
+        {
+            tracing::warn!(error = %err, chat = %sent.chat, message_id = sent.id, "recording a sent poll failed");
+        }
+        // Ids and sizes only: never the question or the options.
+        tracing::info!(
+            grant_id = %caller.grant_id,
+            chat = %sent.chat,
+            message_id = sent.id,
+            options,
+            "poll sent"
+        );
+        Ok(Json(SendResult {
+            status: SendStatus::Sent,
+            chat_id: chat.to_string(),
+            message_id: sent.id,
+            date: rfc3339(sent.date),
+            topic: sent.topic,
+            reply_to: None,
+        }))
+    }
+
+    #[tool(
+        title = "Vote in a poll",
+        description = "Vote as the user in the poll of message `message_id` (as get_messages \
+gave it) of one chat (`chat_id` as list_chats or find_chats gave it, passed verbatim): \
+`options` are indexes into the poll's `options` as get_messages lists them (0 is the first), \
+one, or several in a multiple-choice poll; an empty list retracts the user's vote. A vote \
+replaces the user's previous one. In a poll that isn't anonymous everyone in the chat sees \
+what the user chose. A quiz is never answered (its answer is final: the user answers it in \
+Telegram), and a closed poll takes no votes: both are errors saying nothing was voted, as is a \
+message with no poll or an option it doesn't have. Counts against the account's writes budget \
+(not the chat's limit of messages). Returns `status` (`voted` or `retracted`), the `chat_id`, \
+`message_id` and the `options` voted for; get_messages then shows them `chosen`. An error that \
+says to retry in N s means nothing was voted: never retry it on your own; tell the user.",
+        annotations(
+            title = "Vote in a poll",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
+    )]
+    async fn vote(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(params): Parameters<VoteParams>,
+    ) -> Result<Json<VoteResult>, ErrorData> {
+        let invalid = |msg: String| ErrorData::invalid_params(msg, None);
+        let chat: ChatRef = params
+            .chat_id
+            .parse()
+            .map_err(|e: TgError| invalid(e.to_string()))?;
+        if params.message_id < 1 {
+            return Err(invalid("message_id must be a positive id".into()));
+        }
+        let mut options = params.options;
+        if options.len() > MAX_POLL_OPTIONS || options.iter().any(|i| *i >= MAX_POLL_OPTIONS) {
+            return Err(invalid(format!(
+                "options takes at most {MAX_POLL_OPTIONS} indexes, each below {MAX_POLL_OPTIONS}"
+            )));
+        }
+        options.sort_unstable();
+        options.dedup();
+        let caller = caller(&parts)?;
+        let voted = telegram(&parts)?
+            .vote(Vote {
+                chat,
+                message_id: params.message_id,
+                options,
+            })
+            .await
+            .map_err(tool_error)?;
+        // Ids and counts only: never which answer.
+        tracing::info!(
+            grant_id = %caller.grant_id,
+            chat = %voted.chat,
+            message_id = voted.message_id,
+            options = voted.options.len(),
+            "voted"
+        );
+        Ok(Json(VoteResult {
+            status: if voted.options.is_empty() {
+                VoteStatus::Retracted
+            } else {
+                VoteStatus::Voted
+            },
+            chat_id: chat.to_string(),
+            message_id: voted.message_id,
+            options: voted.options,
         }))
     }
 }

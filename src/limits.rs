@@ -58,7 +58,8 @@ pub enum MethodClass {
     /// `channels.readHistory`, `messages.readDiscussion` (a forum Topic read),
     /// `messages.readMentions`, `messages.readReactions`,
     /// `messages.editMessage`, `messages.updatePinnedMessage`,
-    /// `messages.deleteMessages`, `channels.deleteMessages`.
+    /// `messages.deleteMessages`, `channels.deleteMessages`,
+    /// `messages.sendMedia` (a poll), `messages.sendVote`.
     /// They also spend the Writes budget and never wait inside a call; a new
     /// write method belongs here.
     Writes,
@@ -95,7 +96,9 @@ impl MethodClass {
             | "messages.editMessage"
             | "messages.updatePinnedMessage"
             | "messages.deleteMessages"
-            | "channels.deleteMessages" => Self::Writes,
+            | "channels.deleteMessages"
+            | "messages.sendMedia"
+            | "messages.sendVote" => Self::Writes,
             _ if method.starts_with("upload.") => Self::Files,
             _ => Self::Default,
         }
@@ -137,10 +140,10 @@ pub fn is_never(method: &str) -> bool {
 }
 
 /// Whether a Telegram method (by TL name) sends a message, which counts against
-/// the Send cap of its Chat ([`AccountLimiter::run_send`]). Reactions, marking
-/// read and Drafts are writes but send nothing.
+/// the Send cap of its Chat ([`AccountLimiter::run_send`]): a text or a poll.
+/// Reactions, votes, marking read and Drafts are writes but send nothing.
 pub fn is_send(method: &str) -> bool {
-    method == "messages.sendMessage"
+    matches!(method, "messages.sendMessage" | "messages.sendMedia")
 }
 
 /// Which of our write limits refused a write ([`TgError::WritesLimited`]).
@@ -1164,9 +1167,15 @@ mod tests {
             "messages.updatePinnedMessage",
             "messages.deleteMessages",
             "channels.deleteMessages",
+            "messages.sendMedia",
+            "messages.sendVote",
         ] {
             assert_eq!(MethodClass::of(write), MethodClass::Writes, "{write}");
-            assert_eq!(is_send(write), write == "messages.sendMessage", "{write}");
+            assert_eq!(
+                is_send(write),
+                matches!(write, "messages.sendMessage" | "messages.sendMedia"),
+                "{write}"
+            );
         }
         // Resolving public names floods early and long (#165): never with reading.
         for resolve in ["contacts.resolveUsername", "messages.checkChatInvite"] {
