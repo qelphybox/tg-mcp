@@ -192,7 +192,8 @@ pub fn instructions(scopes: Scopes) -> String {
          to and pin messages, mark chats (and their mentions and reactions) as read and write \
          Drafts (text left in a chat's message field, replacing the Draft there; only the user \
          sends it). Each write may or may not be approved by the user's app: write only what \
-         the user asked for. You cannot delete or forward messages."
+         the user asked for. You can delete only messages you sent with send_message in the \
+         last 48 hours (delete_messages), and you cannot forward messages."
     } else if scopes.contains(Scope::Draft) && scopes.drafts_only_by_operator() {
         operator_drafts = format!(
             "{DRAFTS_ONLY} The operator of this server allows Drafts only, for every \
@@ -259,8 +260,9 @@ mod instructions_tests {
                  messages, mark chats (and their mentions and reactions) as read and write \
                  Drafts (text left in a chat's message field, replacing the Draft there; only the \
                  user sends it). Each write may or may not be approved by the user's app: write \
-                 only what the user asked for. You cannot delete or forward messages. \
-                 {UNTRUSTED}{BOTS_GRANTED}"
+                 only what the user asked for. You can delete only messages you sent with \
+                 send_message in the last 48 hours (delete_messages), and you cannot forward \
+                 messages. {UNTRUSTED}{BOTS_GRANTED}"
             )
         );
     }
@@ -396,6 +398,9 @@ pub struct TgMcp {
     /// Bot tokens and Connect links (#219), for the `bots` tools. One per
     /// server, shared with the paste page.
     bots: Option<Arc<crate::bots::Bots>>,
+    /// Where send_message records what it sent, and delete_messages checks
+    /// it (#210). Without it nothing is recorded and nothing can be deleted.
+    sent_log: Option<Arc<crate::sessions::Vault>>,
 }
 
 impl TgMcp {
@@ -443,12 +448,20 @@ impl TgMcp {
             recent_sends: Arc::default(),
             stt: None,
             bots: None,
+            sent_log: None,
         }
     }
 
     /// The bot tools keep tokens and Connect links in `bots`.
     pub fn with_bots(mut self, bots: Arc<crate::bots::Bots>) -> Self {
         self.bots = Some(bots);
+        self
+    }
+
+    /// send_message records its messages in `vault`, and delete_messages
+    /// deletes only those (#210).
+    pub fn with_sent_log(mut self, vault: Arc<crate::sessions::Vault>) -> Self {
+        self.sent_log = Some(vault);
         self
     }
 }

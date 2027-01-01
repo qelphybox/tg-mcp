@@ -23,6 +23,7 @@ use super::{
     },
     compose::{self, Placement},
     counts::{self, Counted, MessageCounts, RawCounter},
+    delete::{self, DeleteMessages, Deleted},
     download::{self, FileError, FilePart, FileRequest, MediaFile, RawMediaMessage},
     drafts::{self, Drafts, DraftsAnswer, NewDraft, RawDraft, SavedDraft},
     edit::{self, EditMessage, Edited, PinMessage, Pinned},
@@ -1536,6 +1537,44 @@ impl Telegram for LiveClient {
             pinned: !unpin,
         })
     }
+
+    async fn delete_messages(&self, delete: DeleteMessages) -> Result<Deleted, TgError> {
+        let DeleteMessages { chat: id, ids } = delete;
+        let peer = self.resolve(id).await?;
+        let chat = id.chat();
+        let refusal = |err: &InvocationError| delete_refusal(err, chat);
+        let affected = match peer {
+            tl::enums::InputPeer::Channel(c) => {
+                let channel = tl::enums::InputChannel::Channel(tl::types::InputChannel {
+                    channel_id: c.channel_id,
+                    access_hash: c.access_hash,
+                });
+                self.call_refusing(
+                    &tl::functions::channels::DeleteMessages { channel, id: ids },
+                    Some(chat),
+                    refusal,
+                )
+                .await?
+            }
+            _ => {
+                self.call_refusing(
+                    &tl::functions::messages::DeleteMessages {
+                        // For everyone, as the Chat saw it sent.
+                        revoke: true,
+                        id: ids,
+                    },
+                    Some(chat),
+                    refusal,
+                )
+                .await?
+            }
+        };
+        let tl::enums::messages::AffectedMessages::Messages(affected) = affected;
+        Ok(Deleted {
+            chat,
+            count: usize::try_from(affected.pts_count).unwrap_or(0),
+        })
+    }
 }
 
 impl LiveClient {
@@ -1722,6 +1761,22 @@ fn pin_refusal(
         | "CHAT_RESTRICTED"
         | "USER_BANNED_IN_CHANNEL"
         | "RIGHT_FORBIDDEN" => Some(edit::no_right_to_pin(chat, code, unpin)),
+        _ => None,
+    }
+}
+
+/// What Telegram's refusal of a deletion means.
+fn delete_refusal(err: &InvocationError, chat: ChatId) -> Option<TgError> {
+    let InvocationError::Rpc(rpc) = err else {
+        return None;
+    };
+    let code = rpc.name.as_str();
+    match code {
+        "MESSAGE_DELETE_FORBIDDEN"
+        | "CHAT_ADMIN_REQUIRED"
+        | "CHAT_WRITE_FORBIDDEN"
+        | "RIGHT_FORBIDDEN"
+        | "USER_BANNED_IN_CHANNEL" => Some(delete::cant_delete(chat, code)),
         _ => None,
     }
 }

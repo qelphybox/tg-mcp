@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`delete_messages`** (#210, part of #94). Under `write`, it deletes up to 10 messages of one chat for everyone, but only ones `send_message` sent in the last 48 hours. Any other id (another person's message, one written by hand, an older one) is refused and nothing of the call is deleted. To know which messages it sent, the server now keeps a new table `sent_messages` (account, chat, message id, time; never text), purged after 48 hours. Spends the writes budget.
+
 ## 0.8.0
 
 ### Read this before upgrading

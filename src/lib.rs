@@ -76,17 +76,18 @@ pub fn app(config: &Config, deps: Deps, shutdown: CancellationToken) -> Router {
 
     let stt = deps.stt;
     let bots = auth.bots.clone();
-    let mcp =
-        StreamableHttpService::new(
-            move || {
-                Ok(TgMcp::new(links.clone(), recent_sends.clone(), stt.clone())
-                    .with_bots(bots.clone()))
-            },
-            Arc::new(LocalSessionManager::default()),
-            StreamableHttpServerConfig::default()
-                .with_allowed_hosts(config.allowed_hosts())
-                .with_cancellation_token(shutdown),
-        );
+    let sent_log = auth.vault.clone();
+    let mcp = StreamableHttpService::new(
+        move || {
+            Ok(TgMcp::new(links.clone(), recent_sends.clone(), stt.clone())
+                .with_bots(bots.clone())
+                .with_sent_log(sent_log.clone()))
+        },
+        Arc::new(LocalSessionManager::default()),
+        StreamableHttpServerConfig::default()
+            .with_allowed_hosts(config.allowed_hosts())
+            .with_cancellation_token(shutdown),
+    );
     let mcp = Router::new()
         .nest_service("/mcp", mcp)
         .layer(middleware::from_fn_with_state(

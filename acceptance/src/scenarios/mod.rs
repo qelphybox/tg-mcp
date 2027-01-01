@@ -7,6 +7,7 @@ mod bot_commands;
 mod bot_deploy;
 mod bot_token;
 mod counts;
+mod delete;
 mod edit_pin_read;
 mod login;
 mod login_peer;
@@ -64,6 +65,7 @@ pub static ALL: &[Scenario] = &[
     wait::SCENARIO,
     write::SCENARIO,
     edit_pin_read::SCENARIO,
+    delete::SCENARIO,
     // Last: it deletes every connection of the Test account on the server.
     s60::SCENARIO,
     smoke::SCENARIO,

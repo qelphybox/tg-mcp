@@ -13,6 +13,7 @@ pub mod audience;
 pub mod chats;
 pub mod compose;
 pub mod counts;
+pub mod delete;
 pub mod document;
 pub mod download;
 pub mod drafts;
@@ -373,6 +374,17 @@ pub trait Telegram: Send + Sync + 'static {
     /// there, or a message the Chat doesn't have, is
     /// [`TgError::InvalidInput`] saying nothing changed.
     async fn pin_message(&self, pin: edit::PinMessage) -> Result<edit::Pinned, TgError>;
+
+    /// Delete messages of one Chat for everyone (`messages.deleteMessages`,
+    /// or `channels.deleteMessages` in a channel or supergroup; method class
+    /// Writes, not counted against the Chat's Send cap). The caller has
+    /// checked they are the Account's own, sent through this server (#210).
+    /// No right to delete there is [`TgError::InvalidInput`] saying nothing
+    /// was deleted.
+    async fn delete_messages(
+        &self,
+        delete: delete::DeleteMessages,
+    ) -> Result<delete::Deleted, TgError>;
 }
 
 /// Turns a Grant opened with a valid Token into a Live client for its Account.

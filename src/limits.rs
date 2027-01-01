@@ -57,7 +57,8 @@ pub enum MethodClass {
     /// `messages.sendMessage`, `messages.sendReaction`, `messages.readHistory`,
     /// `channels.readHistory`, `messages.readDiscussion` (a forum Topic read),
     /// `messages.readMentions`, `messages.readReactions`,
-    /// `messages.editMessage`, `messages.updatePinnedMessage`.
+    /// `messages.editMessage`, `messages.updatePinnedMessage`,
+    /// `messages.deleteMessages`, `channels.deleteMessages`.
     /// They also spend the Writes budget and never wait inside a call; a new
     /// write method belongs here.
     Writes,
@@ -92,7 +93,9 @@ impl MethodClass {
             | "messages.readMentions"
             | "messages.readReactions"
             | "messages.editMessage"
-            | "messages.updatePinnedMessage" => Self::Writes,
+            | "messages.updatePinnedMessage"
+            | "messages.deleteMessages"
+            | "channels.deleteMessages" => Self::Writes,
             _ if method.starts_with("upload.") => Self::Files,
             _ => Self::Default,
         }
@@ -1159,6 +1162,8 @@ mod tests {
             "messages.readReactions",
             "messages.editMessage",
             "messages.updatePinnedMessage",
+            "messages.deleteMessages",
+            "channels.deleteMessages",
         ] {
             assert_eq!(MethodClass::of(write), MethodClass::Writes, "{write}");
             assert_eq!(is_send(write), write == "messages.sendMessage", "{write}");

@@ -13,6 +13,7 @@
 
 pub mod bots;
 mod crypto;
+pub mod sent;
 mod token;
 
 pub(crate) use crypto::random as random_bytes;
@@ -580,6 +581,10 @@ impl Vault {
                 grants = orphans.rows_affected(),
                 "grants without tokens deleted"
             );
+        }
+        let sent = self.purge_sent().await?;
+        if sent > 0 {
+            tracing::info!(sent, "sent messages past the delete window forgotten");
         }
         Ok(purged.rows_affected())
     }

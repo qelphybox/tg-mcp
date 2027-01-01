@@ -105,7 +105,7 @@ async fn s56(run: &mut Run, sent: &mut Sent) -> Result<()> {
     let send = description(&listed, "send_message")?;
     ensure!(
         send.starts_with("Send a message as the user: `text` into one chat (")
-            && send.contains("It is sent at once, and can't be deleted afterwards (edit_message changes its text)."),
+            && send.contains("It is sent at once; delete_messages can delete it for everyone within 48 hours, and edit_message changes its text."),
         "send_message's description: {send}"
     );
     let react = description(&listed, "react")?;
