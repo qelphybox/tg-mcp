@@ -42,7 +42,6 @@ ul{padding-left:22px}
 li{margin:6px 0}
 strong{color:#F1ECF7}
 .muted{color:#8C809E;font-size:15px}
-.todo{background:rgba(228,178,234,0.18);color:#F6DDF9;padding:0 4px;border-radius:4px}
 .wall,.wall-in{pointer-events:none;opacity:.35;background:radial-gradient(circle at 80% 10%,#e4b2ea 0,rgba(228,178,234,0) 60%),radial-gradient(circle at 15% 30%,#8376c2 0,rgba(131,118,194,0) 60%),radial-gradient(circle at 25% 90%,#eab9d9 0,rgba(234,185,217,0) 60%),radial-gradient(circle at 85% 80%,#b493e6 0,rgba(180,147,230,0) 60%),#b493e6;-webkit-mask-image:url(pattern.svg);mask-image:url(pattern.svg);-webkit-mask-size:420px auto;mask-size:420px auto}
 .wall{position:fixed;inset:0;z-index:-1}
 .wall-in{position:absolute;inset:0;-webkit-mask-size:260px auto;mask-size:260px auto}
@@ -57,7 +56,7 @@ nav a{display:inline-block;padding:10px 0;color:#D9D0E6;text-decoration:none}
 <nav class="halo"><a href="./">← tg-mcp</a></nav>
 <main>
 <h1>Privacy policy</h1>
-<p class="muted">Last updated December 17, 2026</p>
+<p class="muted">Last updated January 2, 2027</p>
 
 <p>tg-mcp connects your Telegram account to an AI app such as ChatGPT, Claude or Gemini. This page says what the public instance at <code>connector.tgmcp.dev</code> and this website do with your data. It is run by <a href="https://github.com/qelphybox">Kirill Bobykin</a>, an independent developer. tg-mcp is not affiliated with Telegram, OpenAI, Anthropic or Google.</p>
 <p>If you run your own copy of tg-mcp, you are the operator of that copy and this policy does not cover it.</p>
@@ -75,8 +74,10 @@ nav a{display:inline-block;padding:10px 0;color:#D9D0E6;text-decoration:none}
 <li><strong>Your Telegram user id</strong>, a number Telegram assigns to your account.</li>
 <li><strong>Your Telegram session, encrypted.</strong> It holds only the authorization keys and the home data center, no messages. The key that decrypts it is not stored: it lives only in the sign-in tokens your AI app holds, so the server can't open the session without one of them.</li>
 <li><strong>Sign-in tokens, in a form that can't be used on its own.</strong> For each token the server keeps a public id, a value that checks it, an encrypted copy of the session key and the expiry time.</li>
-<li><strong>The permissions you chose</strong> when you signed in: read only, drafts, or write. No list of your chats is stored with a connection.</li>
+<li><strong>The permissions you chose</strong> when you signed in: reading, plus drafts, bots or sending if you ticked them. No list of your chats is stored with a connection.</li>
 <li><strong>The AI apps you connected:</strong> the name each app registered under and the addresses it asked to be sent back to after sign-in.</li>
+<li><strong>The token of each bot you connect, encrypted.</strong> Only if you allowed bots and pasted a Telegram Serverless token yourself, on a page of this server that your AI doesn't see. The token is encrypted with the same key as your session, which the server doesn't store (it holds that key in memory while the page's link is open, up to 15 minutes), and it is used for that one connection only. Next to it the server keeps the bot's id, app id and username, and when the token was added and last replaced.</li>
+<li><strong>Which messages the server sent for you, for 48 hours.</strong> Only if you allowed sending: your user id, the chat's id, the message's id and the time, never the text. Your AI can delete only the messages on this list. Entries older than 48 hours are removed every hour.</li>
 </ul>
 
 <h2>Cookies</h2>
@@ -90,9 +91,9 @@ nav a{display:inline-block;padding:10px 0;color:#D9D0E6;text-decoration:none}
 
 <h2>Who else sees your data</h2>
 <ul>
-<li><strong>Telegram</strong>, which the server talks to on your behalf through the official Telegram API.</li>
+<li><strong>Telegram</strong>, which the server talks to on your behalf through the official Telegram API. If you use bots, the code and files your AI writes for a bot go to Telegram too: the bot runs on Telegram's servers, not on this one.</li>
 <li><strong>Your AI provider</strong> (OpenAI, Anthropic, Google or another) receives what the AI reads to answer you, the same as if you had pasted it into the chat. Their own privacy policy applies to it.</li>
-<li><strong>The hosting provider</strong> of the server, <span class="todo">[HOSTING PROVIDER]</span>, which runs the machine but has no key to your session.</li>
+<li><strong>Hetzner</strong>, the hosting provider. The server is located in Finland. Hetzner runs the machine but has no key to your session.</li>
 <li><strong>GitHub</strong> hosts this website and, for the star count next to its GitHub link, answers one request to its public API. It receives your IP address when you open the website. The fonts are served from this website itself.</li>
 <li><strong>Umami</strong> receives the page views and clicks described under <em>Website analytics</em>.</li>
 </ul>
@@ -100,7 +101,8 @@ nav a{display:inline-block;padding:10px 0;color:#D9D0E6;text-decoration:none}
 
 <h2>Disconnecting and deletion</h2>
 <p>In Telegram, open Settings → Devices and end the <strong>Unofficial MCP Server</strong> session. That logs the server out for real, and the encrypted session left in the database can no longer be used. Removing tg-mcp from your AI app alone is not always enough: some apps only forget their keys.</p>
-<p>To delete the records above yourself, even without your AI app or its keys, open <a href="https://connector.tgmcp.dev/forget">connector.tgmcp.dev/forget</a>, log in with Telegram and press <strong>Delete</strong>: every connection of your account is deleted, with its sign-in tokens and its encrypted session, and the login made for the check is ended right after. You can also write to <span class="todo">[CONTACT EMAIL]</span>.</p>
+<p>To remove one bot's token, ask your AI to forget that bot. The bot itself keeps running on Telegram until you stop it there; to make the token useless everywhere, revoke it in @BotFather.</p>
+<p>To delete the records above yourself, even without your AI app or its keys, open <a href="https://connector.tgmcp.dev/forget">connector.tgmcp.dev/forget</a>, log in with Telegram and press <strong>Delete</strong>: every connection of your account is deleted, with its sign-in tokens, its encrypted session and its bot tokens, and the login made for the check is ended right after. The list of messages sent for you isn't part of a connection: it clears itself after 48 hours. You can also write to <a href="mailto:qelphybox@gmail.com">qelphybox@gmail.com</a>.</p>
 
 <h2>Changes</h2>
 <p>This page lives in the <a href="https://github.com/qelphybox/tg-mcp">public repository</a>, so every change to it is in the history. How the session key lives only in tokens is explained in <a href="https://github.com/qelphybox/tg-mcp/blob/main/docs/adr/0003-session-key-lives-only-in-tokens.md">ADR-0003</a>.</p>
