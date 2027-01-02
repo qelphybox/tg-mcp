@@ -22,7 +22,7 @@ use crate::{
     config::{self, App},
     world::{
         Clip, Driver, EntityKind, OutboxRead, Party, Peer, PeerFile, PeerPlace, PublicBot,
-        ReadState, SeenDraft, SeenEntity, SeenMessage, SeenPoll, UnreadCounts,
+        ReadState, SeenDraft, SeenEntity, SeenFile, SeenMessage, SeenPoll, UnreadCounts,
     },
 };
 
@@ -631,6 +631,41 @@ fn topic_and_reply(header: Option<&tl::enums::MessageReplyHeader>) -> (Option<i3
 }
 
 /// The emoji of the account's own reaction among `reactions`.
+/// A message's file as this side sees it.
+fn seen_file(media: Option<&tl::enums::MessageMedia>) -> Option<SeenFile> {
+    match media? {
+        tl::enums::MessageMedia::Photo(_) => Some(SeenFile {
+            kind: "photo".into(),
+            name: None,
+            size: None,
+            duration_s: None,
+        }),
+        tl::enums::MessageMedia::Document(d) => {
+            let Some(tl::enums::Document::Document(doc)) = &d.document else {
+                return None;
+            };
+            let mut name = None;
+            let mut duration_s = None;
+            for attribute in &doc.attributes {
+                match attribute {
+                    tl::enums::DocumentAttribute::Filename(f) => name = Some(f.file_name.clone()),
+                    tl::enums::DocumentAttribute::Audio(a) => {
+                        duration_s = u32::try_from(a.duration).ok();
+                    }
+                    _ => {}
+                }
+            }
+            Some(SeenFile {
+                kind: if d.voice { "voice" } else { "document" }.into(),
+                name,
+                size: u64::try_from(doc.size).ok(),
+                duration_s,
+            })
+        }
+        _ => None,
+    }
+}
+
 /// A message's poll as this side sees it, with its options' bytes.
 fn seen_poll(media: Option<&tl::enums::MessageMedia>) -> Option<(SeenPoll, Vec<Vec<u8>>)> {
     let Some(tl::enums::MessageMedia::Poll(media)) = media else {
@@ -1485,6 +1520,25 @@ impl Peer for TgClient {
                 tl::enums::Message::Message(m) => seen_poll(m.media.as_ref())
                     .filter(|(poll, _)| poll.question == question)
                     .map(|(poll, _)| (m.id, poll)),
+                _ => None,
+            }))
+    }
+
+    async fn file_from_test_account(
+        &self,
+        test_account: i64,
+        place: PeerPlace,
+        caption: &str,
+    ) -> Result<Option<SeenFile>> {
+        let (peer, _) = self.place(test_account, place).await?;
+        Ok(self
+            .history(peer, 30)
+            .await?
+            .into_iter()
+            .find_map(|m| match m {
+                tl::enums::Message::Message(m) if !m.out && m.message == caption => {
+                    seen_file(m.media.as_ref())
+                }
                 _ => None,
             }))
     }

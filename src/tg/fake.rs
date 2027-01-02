@@ -49,6 +49,7 @@ use super::{
         SearchAnswer, SearchFrom, SearchPage, SearchQuery, SearchRequest, SearchScope,
     },
     send::{self, NewMessage, SentMessage},
+    send_media::{self, MediaPreview, NewMedia, SendKind},
     topics::{self, RawForums, RawTopic, topic_of},
     transcribe::{
         self, Refusal, TranscribedAudio, Transcription, TranscriptionFeed, TranscriptionUpdate,
@@ -394,6 +395,18 @@ pub struct FakeSentMessage {
     pub edited: bool,
     /// A poll it sent (`messages.sendMedia`); its text is then empty.
     pub poll: Option<FakePoll>,
+    /// A file it sent (`messages.sendMedia`); its text is the caption.
+    pub media: Option<FakeSentMedia>,
+}
+
+/// A file the Account sent: what Telegram would show of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FakeSentMedia {
+    pub kind: SendKind,
+    pub name: String,
+    pub mime_type: String,
+    pub size: usize,
+    pub duration_s: Option<u32>,
 }
 
 /// A poll the Account sent, with its own vote.
@@ -425,6 +438,9 @@ struct SentState {
     sent: std::collections::HashMap<i64, Vec<FakeSentMessage>>,
     /// Errors the next sends get, in order, instead of being sent.
     refusals: std::collections::VecDeque<TgError>,
+    /// How many each Account sent, deleted ones included: ids are never
+    /// reused, as Telegram's aren't.
+    issued: std::collections::HashMap<i64, i32>,
 }
 
 /// One Account's reactions, by Chat ([`peer_key`]) and message.
@@ -585,21 +601,31 @@ impl FakeSent {
         if let Some(err) = state.refusals.pop_front() {
             return Err(err);
         }
-        let sent = state.sent.entry(account).or_default();
-        if sent.iter().any(|m| m.random_id == random_id) {
+        if state
+            .sent
+            .get(&account)
+            .is_some_and(|sent| sent.iter().any(|m| m.random_id == random_id))
+        {
             return Err(send::already_sent());
         }
-        let id = FIRST_SENT_ID + i32::try_from(sent.len()).unwrap_or(i32::MAX - FIRST_SENT_ID);
-        sent.push(FakeSentMessage {
-            chat,
-            id,
-            topic,
-            reply_to,
-            text,
-            random_id,
-            edited: false,
-            poll: None,
-        });
+        let issued = state.issued.entry(account).or_default();
+        let id = FIRST_SENT_ID.saturating_add(*issued);
+        *issued = issued.saturating_add(1);
+        state
+            .sent
+            .entry(account)
+            .or_default()
+            .push(FakeSentMessage {
+                chat,
+                id,
+                topic,
+                reply_to,
+                text,
+                random_id,
+                edited: false,
+                poll: None,
+                media: None,
+            });
         Ok(id)
     }
 
@@ -621,6 +647,18 @@ impl FakeSent {
             .poll
             .as_mut()?;
         Some(change(poll))
+    }
+
+    /// Keep `media` on the Account's sent message `id` of `chat`.
+    fn with_media_slot(&self, account: i64, chat: ChatId, id: i32, media: FakeSentMedia) {
+        let mut state = self.state();
+        if let Some(message) = state
+            .sent
+            .get_mut(&account)
+            .and_then(|sent| sent.iter_mut().find(|m| m.chat == chat && m.id == id))
+        {
+            message.media = Some(media);
+        }
     }
 
     /// Keep `poll` on the Account's sent message `id` of `chat`.
@@ -3465,6 +3503,67 @@ impl Telegram for FakeTelegram {
             date: i32::try_from(time::OffsetDateTime::now_utc().unix_timestamp()).unwrap_or(0),
             topic: placement.topic,
             reply_to: None,
+        })
+    }
+
+    /// Like the Live client: placed as a message would be, the title as
+    /// get_chat_info has it, the replied-to message's start.
+    async fn preview_media(&self, media: &NewMedia) -> Result<MediaPreview, TgError> {
+        let (chat, placement) = self
+            .place_text(media.chat, media.reply_to, media.topic)
+            .await?;
+        let reply_snippet = placement.reply_to.and_then(|id| {
+            get_message(&self.data.messages, chat, &MessageRequest { id })
+                .into_iter()
+                .find(|found| found.chat == chat)
+                .and_then(|found| send_media::snippet(&found.message.text))
+        });
+        let title = self.get_chat_info(media.chat).await.ok().map(|i| i.title);
+        Ok(MediaPreview {
+            chat,
+            title,
+            topic: placement.topic,
+            reply_to: placement.reply_to,
+            reply_snippet,
+        })
+    }
+
+    /// Like [`Self::send_message`], the file kept on the sent message.
+    async fn send_media(&self, media: NewMedia) -> Result<SentMessage, TgError> {
+        let (chat, placement) = self
+            .place_text(media.chat, media.reply_to, media.topic)
+            .await?;
+        match self.data.requirements.get(&chat) {
+            Some(FakeRequirement::Stars(stars)) => {
+                return Err(send::charges_stars(chat, Some(*stars)));
+            }
+            Some(FakeRequirement::Premium) => return Err(send::premium_required(chat)),
+            None => {}
+        }
+        let top = placement.reply_header().and_then(|(_, top)| top);
+        let account = self.data.account.id;
+        let sent = FakeSentMedia {
+            kind: media.kind,
+            name: media.file.name.clone(),
+            mime_type: media.file.mime_type.clone(),
+            size: media.file.size(),
+            duration_s: media.duration_s,
+        };
+        let id = self.sent.send(
+            account,
+            chat,
+            top,
+            placement.reply_to,
+            media.caption,
+            media.random_id,
+        )?;
+        self.sent.with_media_slot(account, chat, id, sent);
+        Ok(SentMessage {
+            chat,
+            id,
+            date: i32::try_from(time::OffsetDateTime::now_utc().unix_timestamp()).unwrap_or(0),
+            topic: placement.topic,
+            reply_to: placement.reply_to,
         })
     }
 

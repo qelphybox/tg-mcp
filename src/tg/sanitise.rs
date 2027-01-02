@@ -925,6 +925,22 @@ impl Telegram for Sanitised {
     async fn vote(&self, vote: super::polls::Vote) -> Result<super::polls::Voted, TgError> {
         self.0.vote(vote).await
     }
+
+    /// The title and the replied-to snippet are content, passed on as such.
+    async fn preview_media(
+        &self,
+        media: &super::send_media::NewMedia,
+    ) -> Result<super::send_media::MediaPreview, TgError> {
+        self.0.preview_media(media).await
+    }
+
+    /// Ids only.
+    async fn send_media(
+        &self,
+        media: super::send_media::NewMedia,
+    ) -> Result<super::send::SentMessage, TgError> {
+        self.0.send_media(media).await
+    }
 }
 
 #[cfg(test)]

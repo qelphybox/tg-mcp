@@ -353,8 +353,10 @@ fn link_target(chars: &[char], at: usize) -> Option<(String, usize)> {
 /// closes the nearest opener of its kind that no link starts after, and
 /// openers left between them stay text, as do openers never closed. A link
 /// closes the nearest `[`; links don't nest, so the `[`s before it stay text.
-/// A pair with nothing between them stays text too.
+/// A pair with nothing between them stays text too. A `[` no link closes is
+/// text, and bounds nothing.
 fn pair(tokens: &mut Tokens) {
+    let links = link_openers(tokens);
     let mut open: Vec<usize> = Vec::new();
     for i in 0..tokens.tokens.len() {
         match &tokens.tokens[i] {
@@ -386,7 +388,8 @@ fn pair(tokens: &mut Tokens) {
                     None => {}
                 }
             }
-            Token::LinkOpen => open.push(i),
+            Token::LinkOpen if links.contains(&i) => open.push(i),
+            Token::LinkOpen => {}
             Token::LinkClose { .. } => {
                 let opener = open
                     .iter()
@@ -403,6 +406,26 @@ fn pair(tokens: &mut Tokens) {
             Token::Text(_) | Token::Code(_) | Token::Pre { .. } => {}
         }
     }
+}
+
+/// The `[`s a link will close, as [`pair`] closes them: each `](url)` the
+/// nearest `[` before it, not right before it, since the last link.
+fn link_openers(tokens: &Tokens) -> Vec<usize> {
+    let mut links = Vec::new();
+    let mut since: Option<usize> = None;
+    for (i, token) in tokens.tokens.iter().enumerate() {
+        match token {
+            Token::LinkOpen => since = Some(i),
+            Token::LinkClose { .. } => {
+                if let Some(o) = since.filter(|&o| o + 1 < i) {
+                    links.push(o);
+                    since = None;
+                }
+            }
+            _ => {}
+        }
+    }
+    links
 }
 
 // ── Rendering ───────────────────────────────────────────────────────────────
@@ -518,6 +541,24 @@ mod tests {
                 entities
             },
             "{markdown_text:?}"
+        );
+    }
+
+    #[test]
+    fn a_bracket_that_starts_no_link_doesnt_stop_formatting_around_it() {
+        converts("**Note [beta]**", "Note [beta]", vec![bold(0, 11)]);
+        converts("*a [b* c", "a [b c", vec![italic(0, 4)]);
+        // A `[` a link closes later still bounds what it contains.
+        converts(
+            "**a [b** [c](https://e.com)",
+            "a [b c",
+            vec![bold(0, 4), link("https://e.com", 5, 1)],
+        );
+        // One that a link closes bounds what it holds.
+        converts(
+            "[a **b](https://e.com) c**",
+            "a **b c**",
+            vec![link("https://e.com", 0, 5)],
         );
     }
 

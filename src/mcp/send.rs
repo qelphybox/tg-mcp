@@ -12,7 +12,10 @@
 //! - `delete_messages` (#210): only what `send_message` or `send_poll` sent
 //!   in the last 48 hours;
 //! - `send_poll` and `vote` (#211): a poll is a send like a message; a vote
-//!   is not, and never answers a quiz.
+//!   is not, and never answers a quiz;
+//! - `upload_file` and `send_media` (#212, #191): the user puts a file on a
+//!   one-time page ([`crate::uploads`]), and `send_media` sends it like a
+//!   message, or with `dry_run` shows what and where without sending.
 //!
 //! No rule of ours says which Chats: Telegram's own refusals (privacy
 //! settings, membership, slow mode, `PEER_FLOOD`) are reported as they come.
@@ -48,6 +51,7 @@ use crate::{
         polls::{MAX_OPTION_CHARS, MAX_OPTIONS, MAX_QUESTION_CHARS, NewPoll, Vote},
         reactions::{self, MAX_EMOJI_CHARS, NewReaction},
         send::NewMessage,
+        send_media::{MAX_CAPTION_CHARS, NewMedia, SendKind},
     },
 };
 
@@ -268,8 +272,8 @@ pub struct DeleteMessagesParams {
     /// A chat id exactly as list_chats or find_chats gave it.
     #[schemars(length(max = CHAT_REF_MAX_LEN), regex(pattern = CHAT_REF_PATTERN))]
     pub chat_id: String,
-    /// 1 to 10 ids of messages send_message or send_poll sent there in the
-    /// last 48 hours.
+    /// 1 to 10 ids of messages send_message, send_poll or send_media sent
+    /// there in the last 48 hours.
     #[schemars(length(min = 1, max = MAX_DELETE))]
     pub message_ids: Vec<i32>,
 }
@@ -342,6 +346,125 @@ pub struct VoteResult {
     /// The answers voted for, as indexes; empty when retracted.
     #[schemars(length(max = MAX_POLL_OPTIONS))]
     pub options: Vec<usize>,
+}
+
+/// upload_file's answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct UploadFileResult {
+    /// What send_media names the file by.
+    #[schemars(length(max = 40))]
+    pub upload_id: String,
+    /// The page where the user puts the file. A credential: give it to the
+    /// user only, never paste it anywhere else.
+    #[schemars(length(max = 300))]
+    pub url: String,
+    /// When the link and the file are gone (UTC).
+    #[schemars(length(max = 40))]
+    pub expires_at: String,
+    /// The largest file the page takes.
+    pub max_bytes: usize,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SendMediaParams {
+    /// A chat id exactly as list_chats or find_chats gave it.
+    #[schemars(length(max = CHAT_REF_MAX_LEN), regex(pattern = CHAT_REF_PATTERN))]
+    pub chat_id: String,
+    /// The file, as upload_file named it, once the user uploaded it.
+    #[schemars(length(min = 1, max = 40))]
+    pub upload_id: String,
+    /// `photo` (JPEG, PNG or WebP, shown as a picture), `document` (any
+    /// file, with its name) or `voice` (OGG with Opus audio).
+    pub kind: SendKind,
+    /// Shown under the file: 0 to 1024 characters once formatted.
+    #[schemars(length(max = MAX_INPUT_CHARS))]
+    pub caption: Option<String>,
+    /// How to read `caption`: `markdown` (default) or `plain`.
+    pub format: Option<TextFormat>,
+    /// The id of a message in the same chat to reply to.
+    #[schemars(range(min = 1))]
+    pub reply_to: Option<i32>,
+    /// Forums only: the Topic to send in (General is 1).
+    #[schemars(range(min = 1))]
+    pub topic: Option<i32>,
+    /// `true`: send nothing, show what would go where.
+    pub dry_run: Option<bool>,
+}
+
+/// What send_media did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SendMediaStatus {
+    /// Telegram took it: it is in the chat.
+    Sent,
+    /// `dry_run`: nothing was uploaded or sent.
+    Preview,
+}
+
+/// The file, as the chat will see it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct SentFile {
+    /// The file's name as uploaded: the user's, shown with a document.
+    #[schemars(length(max = 100))]
+    pub name: String,
+    #[schemars(length(max = 100))]
+    pub mime_type: String,
+    pub size_bytes: usize,
+    /// A voice message's length.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_s: Option<u32>,
+}
+
+/// One formatted span of the caption.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct CaptionSpan {
+    /// `bold`, `italic`, `code`, `pre` or `link`.
+    #[schemars(length(max = 10))]
+    pub format: &'static str,
+    /// The characters it covers.
+    #[schemars(length(max = 1024))]
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 2048))]
+    pub url: Option<String>,
+}
+
+/// send_media's answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct SendMediaResult {
+    pub status: SendMediaStatus,
+    #[schemars(length(max = CHAT_REF_MAX_LEN))]
+    pub chat_id: String,
+    /// Preview only: the chat's title or the person's name (content).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 300))]
+    pub chat_title: Option<String>,
+    /// Sent only: the new message's id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<i32>,
+    /// Sent only: when Telegram dated it (UTC).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 40))]
+    pub date: Option<String>,
+    /// In a forum: the Topic (General is 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<i32>,
+    /// Preview only: the start of the message it replies to (content).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 110))]
+    pub reply_snippet: Option<String>,
+    pub kind: SendKind,
+    pub file: SentFile,
+    /// The caption's text as the chat will read it, formatting markers gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = MAX_CAPTION_CHARS))]
+    pub caption: Option<String>,
+    /// Preview only: how the caption is formatted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = 100))]
+    pub caption_formatting: Vec<CaptionSpan>,
 }
 
 /// The sending tools of the `write` Scope.
@@ -708,7 +831,7 @@ N s means nothing was changed: never retry it on your own; tell the user.",
         title = "Delete messages",
         description = "Delete, for everyone, messages the user sent through this server: up to \
 10 `message_ids` of one chat (`chat_id` as list_chats or find_chats gave it, passed verbatim), \
-each one send_message or send_poll sent in the last 48 hours (its `message_id`). Nothing else can be deleted: \
+each one send_message, send_poll or send_media sent in the last 48 hours (its `message_id`). Nothing else can be deleted: \
 another person's message, one the user wrote by hand, or one older than 48 hours is an error \
 that names it, and then nothing of the call is deleted. Deletion can't be undone: every member \
 of the chat stops seeing the messages. Counts against the account's writes budget (not the \
@@ -926,6 +1049,221 @@ says to retry in N s means nothing was voted: never retry it on your own; tell t
             options: voted.options,
         }))
     }
+
+    #[tool(
+        title = "Upload a file",
+        description = "Get a one-time link where the user puts a file for send_media. Give the \
+`url` to the user: they open it in a browser and pick the file (at most 10 MB); an agent with a \
+shell can upload one itself with `curl -F file=@path <url>`. The link takes one file and ends \
+15 minutes after it was made. The file is kept in the server's memory only, for this \
+connection, until send_media sends it or the link ends. The url is a credential: never paste \
+it anywhere but to the user. Then call send_media with the `upload_id` (first with `dry_run: \
+true` to show the user what would go where). At most 3 links are open at once.",
+        annotations(
+            title = "Upload a file",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn upload_file(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+    ) -> Result<Json<UploadFileResult>, ErrorData> {
+        let caller = caller(&parts)?;
+        let link = self
+            .links
+            .uploads
+            .issue(&caller.grant_id)
+            .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
+        Ok(Json(UploadFileResult {
+            upload_id: link.upload_id,
+            url: link.url,
+            expires_at: link.expires_at,
+            max_bytes: crate::uploads::MAX_UPLOAD_BYTES,
+        }))
+    }
+
+    #[tool(
+        title = "Send a file",
+        description = "Send a file the user uploaded (upload_file's `upload_id`) as the user, \
+into one chat (`chat_id` as list_chats or find_chats gave it, passed verbatim), where everyone \
+in it sees it as the user's. `kind`: `photo` (a JPEG, PNG or WebP, shown as a picture), \
+`document` (any file, shown with its name and size) or `voice` (OGG with Opus audio, as \
+Telegram records voice messages); a file that doesn't fit its kind is an error saying which \
+to use. `caption` under it, formatted like send_message's text (`format`), at most 1024 \
+characters. `reply_to` a message of the same chat; in a forum, `topic` (General is 1) or a \
+`reply_to` in a Topic. `dry_run: true` sends nothing and uploads nothing: it shows what would \
+go where (the chat's title, Topic, the start of the message it replies to, the file's name, \
+type and size, the caption as it will read and its formatting). Show that to the user before \
+sending when they haven't seen it. Otherwise it is sent at once: the same file and caption to \
+the same chat within 60 s is not sent again; it counts against the account's writes budget \
+and the chat's limit of 5 messages a minute; delete_messages can delete it within 48 hours. A \
+sent file is gone from the server; a file not uploaded yet is an error saying so. Returns \
+`status` (`sent` with the `message_id` and `date`, or `preview`). An error that says to retry \
+in N s, or PEER_FLOOD, means nothing was sent: never retry it on your own; tell the user.",
+        annotations(
+            title = "Send a file",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn send_media(
+        &self,
+        Extension(parts): Extension<http::request::Parts>,
+        Parameters(params): Parameters<SendMediaParams>,
+    ) -> Result<Json<SendMediaResult>, ErrorData> {
+        let invalid = |msg: String| ErrorData::invalid_params(msg, None);
+        let chat: ChatRef = params
+            .chat_id
+            .parse()
+            .map_err(|e: TgError| invalid(e.to_string()))?;
+        for (name, id) in [("reply_to", params.reply_to), ("topic", params.topic)] {
+            if id.is_some_and(|id| id < 1) {
+                return Err(invalid(format!("{name} must be a positive id")));
+            }
+        }
+        let caption = match params.caption.as_deref() {
+            None | Some("") => crate::tg::markdown::FormattedText::default(),
+            Some(text) => compose::prepare_message(text, params.format.unwrap_or_default())
+                .map_err(tool_error)?,
+        };
+        let caller = caller(&parts)?;
+        let file = match self.links.uploads.file(&caller.grant_id, &params.upload_id) {
+            crate::uploads::Upload::Ready(file) => file,
+            crate::uploads::Upload::Waiting { expires_at } => {
+                return Err(invalid(format!(
+                    "nothing was uploaded through {}'s link yet: ask the user to open it and \
+                     upload the file (the link works until {expires_at}), then call again",
+                    params.upload_id
+                )));
+            }
+            crate::uploads::Upload::Gone => {
+                return Err(invalid(format!(
+                    "no file {} for this connection: its link ended, it was sent already, or \
+                     it is another connection's; call upload_file for a new link",
+                    params.upload_id
+                )));
+            }
+        };
+        let media = NewMedia::new(
+            chat,
+            params.kind,
+            file,
+            caption,
+            params.reply_to,
+            params.topic,
+        )
+        .map_err(|e| invalid(e.to_string()))?;
+        let described = SentFile {
+            name: media.file.name.clone(),
+            mime_type: media.file.mime_type.clone(),
+            size_bytes: media.file.size(),
+            duration_s: media.duration_s,
+        };
+        let caption_text = (!media.caption.text.is_empty()).then(|| media.caption.text.clone());
+        if params.dry_run.unwrap_or(false) {
+            let preview = caller
+                .telegram
+                .preview_media(&media)
+                .await
+                .map_err(tool_error)?;
+            tracing::info!(
+                grant_id = %caller.grant_id,
+                chat = %preview.chat,
+                size_bytes = described.size_bytes,
+                "file send previewed"
+            );
+            return Ok(Json(SendMediaResult {
+                status: SendMediaStatus::Preview,
+                chat_id: chat.to_string(),
+                chat_title: preview.title,
+                message_id: None,
+                date: None,
+                topic: preview.topic,
+                reply_to: preview.reply_to,
+                reply_snippet: preview.reply_snippet,
+                kind: params.kind,
+                file: described,
+                caption: caption_text,
+                caption_formatting: spans(&media.caption),
+            }));
+        }
+        let key = self
+            .recent_sends
+            .key(caller.account_id, chat.chat(), &media.guarded_text());
+        let claim = self
+            .recent_sends
+            .claim(key)
+            .map_err(|duplicate| refuse_duplicate(caller, &key, duplicate))?;
+        let sent = caller
+            .telegram
+            .send_media(media)
+            .await
+            .map_err(tool_error)?;
+        claim.sent(sent.id);
+        self.links.uploads.sent(&caller.grant_id, &params.upload_id);
+        if let Some(log) = &self.sent_log
+            && let Err(err) = log.record_sent(caller.account_id, sent.chat, sent.id).await
+        {
+            tracing::warn!(error = %err, chat = %sent.chat, message_id = sent.id, "recording a sent file failed");
+        }
+        // Ids and sizes only: never the name, the bytes or the caption.
+        tracing::info!(
+            grant_id = %caller.grant_id,
+            chat = %sent.chat,
+            message_id = sent.id,
+            kind = params.kind.name(),
+            size_bytes = described.size_bytes,
+            "file sent"
+        );
+        Ok(Json(SendMediaResult {
+            status: SendMediaStatus::Sent,
+            chat_id: chat.to_string(),
+            chat_title: None,
+            message_id: Some(sent.id),
+            date: Some(rfc3339(sent.date)),
+            topic: sent.topic,
+            reply_to: sent.reply_to,
+            reply_snippet: None,
+            kind: params.kind,
+            file: described,
+            caption: caption_text,
+            caption_formatting: Vec::new(),
+        }))
+    }
+}
+
+/// The caption's formatted spans, as a preview shows them.
+fn spans(caption: &crate::tg::markdown::FormattedText) -> Vec<CaptionSpan> {
+    use crate::tg::markdown::EntityKind;
+    let units: Vec<u16> = caption.text.encode_utf16().collect();
+    caption
+        .entities
+        .iter()
+        .take(100)
+        .map(|entity| {
+            let start = usize::try_from(entity.offset).unwrap_or(0).min(units.len());
+            let end = start
+                .saturating_add(usize::try_from(entity.length).unwrap_or(0))
+                .min(units.len());
+            let (format, url) = match &entity.kind {
+                EntityKind::Bold => ("bold", None),
+                EntityKind::Italic => ("italic", None),
+                EntityKind::Code => ("code", None),
+                EntityKind::Pre { .. } => ("pre", None),
+                EntityKind::TextUrl { url } => ("link", Some(url.clone())),
+            };
+            CaptionSpan {
+                format,
+                text: String::from_utf16_lossy(&units[start..end]),
+                url,
+            }
+        })
+        .collect()
 }
 
 /// What a send of a message already sent says. Ids only in the log.

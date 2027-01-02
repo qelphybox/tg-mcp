@@ -30,7 +30,7 @@ pub const SCENARIO: Scenario = Scenario {
 };
 
 /// Every tool of the `write` Scope.
-const WRITE_TOOLS: [&str; 9] = [
+const WRITE_TOOLS: [&str; 11] = [
     "save_draft",
     "send_message",
     "react",
@@ -40,6 +40,8 @@ const WRITE_TOOLS: [&str; 9] = [
     "delete_messages",
     "send_poll",
     "vote",
+    "upload_file",
+    "send_media",
 ];
 
 /// What the run changed in A, undone at the end.

@@ -56,6 +56,7 @@ use super::{
         SearchFrom, SearchPage, SearchQuery, SearchRequest, SearchScope,
     },
     send::{self, NewMessage, SendAnswer, SentMessage},
+    send_media::{self, MediaPreview, NewMedia, SendKind},
     session::SessionStore,
     topics::{self, RawForums, RawTopic},
     transcribe::{
@@ -1711,6 +1712,221 @@ impl Telegram for LiveClient {
             message_id,
             options,
         })
+    }
+
+    async fn preview_media(&self, media: &NewMedia) -> Result<MediaPreview, TgError> {
+        let id = media.chat;
+        let peer = self.resolve(id).await?;
+        let chat = id.chat();
+        let placement = compose::place(
+            chat,
+            media.reply_to,
+            media.topic,
+            || self.is_forum(id),
+            |message| self.message_topic(&peer, chat, message),
+        )
+        .await?;
+        let reply_snippet = match placement.reply_to {
+            Some(reply) => {
+                let (messages, users, chats) =
+                    self.fetch_messages(&peer, chat, vec![reply]).await?;
+                self.described(users, chats);
+                messages.into_iter().find_map(|m| match m {
+                    tl::enums::Message::Message(m) if m.id == reply => {
+                        send_media::snippet(&m.message)
+                    }
+                    _ => None,
+                })
+            }
+            None => None,
+        };
+        let title = self.get_chat_info(id).await.ok().map(|info| info.title);
+        Ok(MediaPreview {
+            chat,
+            title,
+            topic: placement.topic,
+            reply_to: placement.reply_to,
+            reply_snippet,
+        })
+    }
+
+    async fn send_media(&self, media: NewMedia) -> Result<SentMessage, TgError> {
+        let NewMedia {
+            chat: id,
+            kind,
+            file,
+            caption,
+            reply_to,
+            topic,
+            duration_s,
+            random_id,
+        } = media;
+        let peer = self.resolve(id).await?;
+        let chat = id.chat();
+        let placement = compose::place(
+            chat,
+            reply_to,
+            topic,
+            || self.is_forum(id),
+            |message| self.message_topic(&peer, chat, message),
+        )
+        .await?;
+        // The bytes, part by part (method class Files: its FLOOD_WAIT honoured).
+        let file_id = send::random_id();
+        let parts = file.bytes.chunks(send_media::PART_BYTES);
+        let count = i32::try_from(parts.len())
+            .map_err(|_| TgError::InvalidInput("the file has too many parts".into()))?;
+        for (part, bytes) in parts.enumerate() {
+            let saved = self
+                .call(
+                    &tl::functions::upload::SaveFilePart {
+                        file_id,
+                        file_part: i32::try_from(part).unwrap_or(i32::MAX),
+                        bytes: bytes.to_vec(),
+                    },
+                    Some(chat),
+                )
+                .await?;
+            if !saved {
+                return Err(TgError::Upstream(
+                    "telegram didn't take a part of the file (upload.saveFilePart)".into(),
+                ));
+            }
+        }
+        let input = tl::enums::InputFile::File(tl::types::InputFile {
+            id: file_id,
+            parts: count,
+            name: file.name.clone(),
+            md5_checksum: String::new(),
+        });
+        let document = |mime_type: String, attributes, force_file| {
+            tl::enums::InputMedia::UploadedDocument(tl::types::InputMediaUploadedDocument {
+                nosound_video: false,
+                force_file,
+                spoiler: false,
+                file: input.clone(),
+                thumb: None,
+                mime_type,
+                attributes,
+                stickers: None,
+                video_cover: None,
+                video_timestamp: None,
+                ttl_seconds: None,
+            })
+        };
+        let uploaded = match kind {
+            SendKind::Photo => {
+                tl::enums::InputMedia::UploadedPhoto(tl::types::InputMediaUploadedPhoto {
+                    spoiler: false,
+                    live_photo: false,
+                    file: input.clone(),
+                    stickers: None,
+                    ttl_seconds: None,
+                    video: None,
+                })
+            }
+            SendKind::Document => document(
+                file.mime_type.clone(),
+                vec![tl::enums::DocumentAttribute::Filename(
+                    tl::types::DocumentAttributeFilename {
+                        file_name: file.name.clone(),
+                    },
+                )],
+                true,
+            ),
+            SendKind::Voice => document(
+                "audio/ogg".into(),
+                vec![tl::enums::DocumentAttribute::Audio(
+                    tl::types::DocumentAttributeAudio {
+                        voice: true,
+                        duration: i32::try_from(duration_s.unwrap_or(1)).unwrap_or(i32::MAX),
+                        title: None,
+                        performer: None,
+                        waveform: None,
+                    },
+                )],
+                false,
+            ),
+        };
+        let updates = self
+            .call_refusing(
+                &tl::functions::messages::SendMedia {
+                    silent: false,
+                    background: false,
+                    clear_draft: false,
+                    noforwards: false,
+                    update_stickersets_order: false,
+                    invert_media: false,
+                    allow_paid_floodskip: false,
+                    peer,
+                    reply_to: input_reply_to(placement),
+                    media: uploaded,
+                    message: caption.text,
+                    random_id,
+                    reply_markup: None,
+                    entities: (!caption.entities.is_empty())
+                        .then(|| caption.entities.into_iter().map(message_entity).collect()),
+                    schedule_date: None,
+                    schedule_repeat_period: None,
+                    send_as: None,
+                    quick_reply_shortcut: None,
+                    effect: None,
+                    allow_paid_stars: None,
+                    suggested_post: None,
+                },
+                Some(chat),
+                |err| {
+                    recipient_refusal(err, chat)
+                        .or_else(|| media_refusal(err, chat, kind))
+                        .or_else(|| write_refusal(err, chat, placement, "the file"))
+                },
+            )
+            .await?;
+        let now = i32::try_from(time::OffsetDateTime::now_utc().unix_timestamp()).unwrap_or(0);
+        let (sent, date) = send_answer(updates).sent(random_id, now)?;
+        Ok(SentMessage {
+            chat,
+            id: sent,
+            date,
+            topic: placement.topic,
+            reply_to: placement.reply_to,
+        })
+    }
+}
+
+/// Telegram's refusals of a file it won't take in `chat`. Only codes.
+fn media_refusal(err: &InvocationError, chat: ChatId, kind: SendKind) -> Option<TgError> {
+    let InvocationError::Rpc(rpc) = err else {
+        return None;
+    };
+    let code = rpc.name.as_str();
+    let invalid = |msg: String| Some(TgError::InvalidInput(msg));
+    match code {
+        "CHAT_SEND_MEDIA_FORBIDDEN"
+        | "CHAT_SEND_PHOTOS_FORBIDDEN"
+        | "CHAT_SEND_DOCS_FORBIDDEN"
+        | "CHAT_SEND_VOICES_FORBIDDEN"
+        | "VOICE_MESSAGES_FORBIDDEN" => invalid(format!(
+            "{chat} doesn't take a {} from this account ({code}): nothing was sent",
+            kind.name()
+        )),
+        "PHOTO_INVALID_DIMENSIONS"
+        | "PHOTO_EXT_INVALID"
+        | "PHOTO_SAVE_FILE_INVALID"
+        | "IMAGE_PROCESS_FAILED"
+        | "PHOTO_INVALID" => invalid(format!(
+            "Telegram couldn't use this image as a photo ({code}): nothing was sent; send it \
+             as `document`"
+        )),
+        "MEDIA_CAPTION_TOO_LONG" => invalid(format!(
+            "Telegram refused the caption as too long ({code}): shorten it below {} \
+             characters",
+            send_media::MAX_CAPTION_CHARS
+        )),
+        "FILE_PARTS_INVALID" | "FILE_PART_INVALID" | "MEDIA_EMPTY" | "MEDIA_INVALID" => invalid(
+            format!("Telegram refused the file ({code}): nothing was sent"),
+        ),
+        _ => None,
     }
 }
 

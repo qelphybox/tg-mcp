@@ -4,11 +4,20 @@
 
 ### Added
 
+- **`upload_file` and `send_media`** (#212, #191, part of #94), under `write`.
+  - `upload_file` gives a one-time link to a page where the user puts a file (at most 10 MB), in a browser or with `curl -F`. One file per link, 15 minutes, at most 3 open. The file stays in memory only, for the connection, until it is sent or the link ends; revoking the connection drops it.
+  - `send_media` sends it as a `photo` (JPEG, PNG, WebP), a `document` or a `voice` message (OGG Opus), with a caption, `reply_to` and `topic`. A send like `send_message`: the Send cap, the duplicate guard (same file and caption) and the writes budget; `delete_messages` can delete it.
+  - `dry_run: true` uploads and sends nothing: it shows the chat's title, the Topic, the start of the replied-to message, the file and the caption as it will read.
+
 - **`send_poll` and `vote`** (#211, part of #94), under `write`.
   - `send_poll` sends a poll: a question, 2 to 10 options, `multiple`, `anonymous` (the default) and `topic`. It is a send like `send_message`: the Send cap, the duplicate guard and the writes budget. No quizzes. `delete_messages` can delete it.
   - `vote` votes by option index, and an empty list retracts the vote. A quiz (its answer is final) and a closed poll are refused, and nothing is voted. `get_messages` then shows the vote `chosen`.
 
 - **`delete_messages`** (#210, part of #94). Under `write`, it deletes up to 10 messages of one chat for everyone, but only ones `send_message` sent in the last 48 hours. Any other id (another person's message, one written by hand, an older one) is refused and nothing of the call is deleted. To know which messages it sent, the server now keeps a new table `sent_messages` (account, chat, message id, time; never text), purged after 48 hours. Spends the writes budget.
+
+### Fixed
+
+- **A `[` that starts no link no longer stops Markdown around it.** `**Note [beta]**` was sent with its asterisks; it is now bold, in `send_message`, `edit_message`, `save_draft` and captions.
 
 ## 0.8.0
 

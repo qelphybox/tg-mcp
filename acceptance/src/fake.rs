@@ -41,10 +41,11 @@ use crate::{
     invariants::{LogSource, Observed},
     world::{
         Driver, EntityKind, Party, Peer, PeerFile, PeerPlace, PublicBot, ReadState, Restart,
-        SeenDraft, SeenEntity, SeenMessage, SeenPoll, Server, TestBot, World,
+        SeenDraft, SeenEntity, SeenFile, SeenMessage, SeenPoll, Server, TestBot, World,
     },
 };
 use tg_mcp::tg::markdown::EntityKind as Markdown;
+use tg_mcp::tg::send_media::SendKind;
 
 /// The fake Test account's id.
 pub const TEST_ACCOUNT: i64 = 7_000_001;
@@ -1039,6 +1040,31 @@ impl Peer for FakeParty {
     /// A is the one the fixtures seed.
     async fn say_to_test_account(&self, _test_account: i64, _text: &str) -> Result<()> {
         Ok(())
+    }
+
+    /// What the Test account sent at run time, wherever it went: the fake
+    /// Peer doesn't tell places apart.
+    async fn file_from_test_account(
+        &self,
+        test_account: i64,
+        _place: PeerPlace,
+        caption: &str,
+    ) -> Result<Option<SeenFile>> {
+        Ok(self
+            .connector
+            .sent()
+            .of(test_account)
+            .into_iter()
+            .rev()
+            .find(|m| m.text.text == caption)
+            .and_then(|m| m.media)
+            .map(|media| SeenFile {
+                kind: media.kind.name().into(),
+                name: (media.kind == SendKind::Document).then_some(media.name),
+                size: (media.kind == SendKind::Document)
+                    .then(|| u64::try_from(media.size).unwrap_or(0)),
+                duration_s: media.duration_s,
+            }))
     }
 
     async fn received_from_test_account(&self, test_account: i64, text: &str) -> Result<bool> {

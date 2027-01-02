@@ -206,7 +206,7 @@ mod tests {
         Scopes::from_stored("read send organize")
     }
 
-    const WRITE_TOOLS: [&str; 8] = [
+    const WRITE_TOOLS: [&str; 10] = [
         "send_message",
         "react",
         "mark_read",
@@ -215,6 +215,8 @@ mod tests {
         "delete_messages",
         "send_poll",
         "vote",
+        "upload_file",
+        "send_media",
     ];
 
     /// The tools of `bots` (#219, #220).
