@@ -334,8 +334,8 @@ async fn show(State(auth): State<Arc<AuthState>>, Path(link): Path<String>) -> R
     let Some(view) = auth.links.uploads.view(&link) else {
         return bare(StatusCode::NOT_FOUND);
     };
-    if let Err(response) = live(&auth, &view.grant_id).await {
-        return response;
+    if let Some(status) = live(&auth, &view.grant_id).await {
+        return bare(status);
     }
     match &view.uploaded {
         Some((name, size)) => done(StatusCode::OK, name, *size),
@@ -351,8 +351,8 @@ async fn upload(
     let Some(view) = auth.links.uploads.view(&link) else {
         return bare(StatusCode::NOT_FOUND);
     };
-    if let Err(response) = live(&auth, &view.grant_id).await {
-        return response;
+    if let Some(status) = live(&auth, &view.grant_id).await {
+        return bare(status);
     }
     let retry = |status, message: &str| form(status, &link, &view.expires_at, Some(message));
     let uploads = &auth.links.uploads;
@@ -475,17 +475,18 @@ async fn read_file(
     }
 }
 
-/// The Grant still exists; a gone one ends its links: 404.
-async fn live(auth: &AuthState, grant_id: &GrantId) -> Result<(), Response> {
+/// The Grant still exists; a gone one ends its links. `Some`: answer that
+/// status, bare, and nothing else.
+async fn live(auth: &AuthState, grant_id: &GrantId) -> Option<StatusCode> {
     match auth.vault.grant_exists(grant_id).await {
-        Ok(true) => Ok(()),
+        Ok(true) => None,
         Ok(false) => {
             auth.links.revoke_grant(grant_id);
-            Err(bare(StatusCode::NOT_FOUND))
+            Some(StatusCode::NOT_FOUND)
         }
         Err(err) => {
             tracing::error!(error = %err, "checking an upload link's grant failed");
-            Err(bare(StatusCode::SERVICE_UNAVAILABLE))
+            Some(StatusCode::SERVICE_UNAVAILABLE)
         }
     }
 }
