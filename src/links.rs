@@ -126,6 +126,8 @@ pub struct MediaLinks {
     /// `scheme://host[:port]` of the public URL, no trailing slash.
     base_url: String,
     tickets: Mutex<HashMap<[u8; 32], Ticket>>,
+    /// Upload links (#212): revoked and swept with the Media links.
+    pub uploads: crate::uploads::Uploads,
 }
 
 impl MediaLinks {
@@ -138,6 +140,7 @@ impl MediaLinks {
         Self {
             base_url: base_url.trim_end_matches('/').to_string(),
             tickets: Mutex::default(),
+            uploads: crate::uploads::Uploads::new(base_url),
         }
     }
 
@@ -233,16 +236,20 @@ impl MediaLinks {
     }
 
     /// Drop every link of a Grant (it was revoked, or its Telegram session
-    /// ended), and with them their hold on its Live client. Returns how many.
+    /// ended), and with them their hold on its Live client, and its Upload
+    /// links with their files. Returns how many Media links.
     pub fn revoke_grant(&self, grant_id: &GrantId) -> usize {
+        self.uploads.revoke_grant(grant_id);
         let mut tickets = self.tickets();
         let before = tickets.len();
         tickets.retain(|_, t| &t.grant_id != grant_id);
         before - tickets.len()
     }
 
-    /// Drop expired and used-up links. Returns how many.
+    /// Drop expired and used-up links, and expired Upload links. Returns how
+    /// many Media links.
     pub fn sweep(&self) -> usize {
+        self.uploads.sweep();
         let now = Instant::now();
         let mut tickets = self.tickets();
         let before = tickets.len();

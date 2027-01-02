@@ -29,7 +29,7 @@ pub const SCENARIO: Scenario = Scenario {
 const SEND_TOOLS: [&str; 4] = ["send_message", "react", "mark_read", "save_draft"];
 
 /// What a `write` Grant is told it can do (§56 step 1).
-const SEND_INSTRUCTIONS: &str = "you can read chats, messages and media, and, in any of the user's chats, send messages and polls, vote in polls, edit the user's own messages, react to and pin messages, mark chats (and their mentions and reactions) as read and write Drafts";
+const SEND_INSTRUCTIONS: &str = "you can read chats, messages and media, and, in any of the user's chats, send messages, polls and files the user uploaded (upload_file, then send_media; try dry_run first), vote in polls, edit the user's own messages, react to and pin messages, mark chats (and their mentions and reactions) as read and write Drafts";
 
 /// The Markdown of §56 step 2.
 const FORMATTED: &str = "**§56** check: _at once_, see [the spec](https://modelcontextprotocol.io)";

@@ -1207,3 +1207,16 @@ Automated (ADR-0009): `cargo accept polls` on the Test account, `cargo accept --
 4. `delete_messages` deletes the poll: the server sent it.
 
 The fake world can't post or vote as the Peer, so it skips the Peer's vote, the quiz and the `get_messages` check. The rest, with a quiz or a closed poll made on the fake, is covered by `cargo test --lib mcp::send` and `tg::polls`: several options in a single-choice poll, an option the poll lacks, a message with no poll, the same poll twice within a minute, and the input bounds.
+
+## 80. upload_file and send_media: a photo, a document in a Topic and a voice message the Peer sees; dry_run sends nothing (#212, #191)
+
+Automated (ADR-0009): `cargo accept media` on the Test account, `cargo accept --fake media` without Telegram.
+
+1. A `write` Grant calls `upload_file`. The page answers 200 with `Cache-Control: no-store`. `send_media` before anything is uploaded says nothing was uploaded. A file of 10 MB + 1 byte is refused with 413, a PNG then takes (200), and a second file on the same link is refused (409).
+2. `send_media` with `dry_run: true` into A answers `preview` with the chat's title, the file's name, type and size and the caption with its bold span; the Peer sees nothing.
+3. The photo with the caption goes into A; the Peer sees a photo under that caption. The link is then gone (404). The same photo and caption again, through a new link, are refused ("already sent").
+4. A text file goes as a `document` into the forum's Releases Topic; the Peer sees it there with its name and size.
+5. The voice fixture goes as `voice` into A; `send_media` reports 11 s, and the Peer sees a voice message of 11 s.
+6. `delete_messages` deletes the three messages.
+
+Whole-server tests cover the rest: `cargo test --test send_media` (the page through HTTP: the form, a name with a path, the size cap, a missing field, revoking the Grant), `cargo test --lib mcp::send` (a forum without a Topic, a file that doesn't fit its kind, a caption over 1024 characters, 3 open links at most) and `tg::send_media` (image and OGG Opus sniffing, the voice length).

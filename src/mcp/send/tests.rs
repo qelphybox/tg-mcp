@@ -139,6 +139,7 @@ type Client = RunningService<RoleClient, ClientConfig>;
 struct Server {
     client: Client,
     connector: FakeConnector,
+    links: Arc<MediaLinks>,
     _stop: tokio_util::sync::DropGuard,
     _dir: tempfile::TempDir,
 }
@@ -163,6 +164,7 @@ async fn server(scopes: Scopes) -> Server {
     };
 
     let links = Arc::new(MediaLinks::new("http://127.0.0.1"));
+    let served = links.clone();
     let sent_log = Arc::new(vault);
     let stop = tokio_util::sync::CancellationToken::new();
     let mcp = StreamableHttpService::new(
@@ -201,6 +203,7 @@ async fn server(scopes: Scopes) -> Server {
     Server {
         client,
         connector,
+        links: served,
         _stop: stop.drop_guard(),
         _dir: dir,
     }
@@ -1228,4 +1231,194 @@ async fn send_poll_and_vote_are_listed_as_writes_only_with_write() {
             .iter()
             .any(|t| t.name == "send_poll" || t.name == "vote")
     );
+}
+
+/// A file put through a fresh Upload link, as the page would: its `upload_id`.
+async fn upload(server: &Server, name: &str, bytes: Vec<u8>) -> String {
+    let link = call(server, "upload_file", json!({})).await.unwrap();
+    let url = link["url"].as_str().unwrap();
+    assert!(url.starts_with("http://127.0.0.1/upload/"), "{url}");
+    assert_eq!(link["max_bytes"], 10 * 1024 * 1024);
+    let secret = url.rsplit('/').next().unwrap();
+    server.links.uploads.receive(secret).unwrap();
+    let mime = crate::tg::send_media::sniff(&bytes).unwrap_or("application/octet-stream");
+    assert!(server.links.uploads.received(
+        secret,
+        crate::tg::send_media::FileBytes {
+            name: name.into(),
+            mime_type: mime.into(),
+            bytes: Arc::new(bytes),
+        },
+    ));
+    link["upload_id"].as_str().unwrap().to_string()
+}
+
+async fn send_media(server: &Server, chat: ChatId, extra: Value) -> Result<Value, (i32, String)> {
+    let mut arguments = json!({ "chat_id": fake_issued_id(chat), "kind": "document" });
+    arguments
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    call(server, "send_media", arguments).await
+}
+
+#[tokio::test]
+async fn a_dry_run_shows_what_and_where_and_sends_nothing_then_the_file_goes_once() {
+    let server = sending().await;
+    let png = crate::tg::send_media::tests::png();
+    let size = png.len();
+    let id = upload(&server, "cat.png", png).await;
+    let preview = send_media(
+        &server,
+        ALICE,
+        json!({
+            "upload_id": id, "kind": "photo", "caption": "**Look**: [here](https://example.com)",
+            "reply_to": 5, "dry_run": true,
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(preview["status"], "preview");
+    assert_eq!(preview["chat_id"], fake_issued_id(ALICE));
+    assert_eq!(preview["chat_title"], "a chat");
+    assert_eq!(preview["reply_to"], 5);
+    assert!(preview["reply_snippet"].is_string(), "{preview}");
+    assert_eq!(
+        preview["file"],
+        json!({ "name": "cat.png", "mime_type": "image/png", "size_bytes": size })
+    );
+    assert_eq!(preview["caption"], "Look: here");
+    assert_eq!(
+        preview["caption_formatting"],
+        json!([
+            { "format": "bold", "text": "Look" },
+            { "format": "link", "text": "here", "url": "https://example.com" },
+        ])
+    );
+    assert!(preview.get("message_id").is_none());
+    assert!(server.connector.sent().of(ME).is_empty(), "nothing sent");
+
+    let sent = send_media(
+        &server,
+        ALICE,
+        json!({ "upload_id": id, "kind": "photo", "caption": "**Look**: [here](https://example.com)", "reply_to": 5 }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(sent["status"], "sent");
+    assert_eq!(sent["message_id"], FIRST_SENT_ID);
+    assert_eq!(sent["reply_to"], 5);
+    let held = server.connector.sent().of(ME);
+    let media = held[0].media.clone().expect("a file");
+    assert_eq!(media.kind, crate::tg::send_media::SendKind::Photo);
+    assert_eq!((media.name.as_str(), media.size), ("cat.png", size));
+    assert_eq!(held[0].text.text, "Look: here");
+
+    // Sent: the file is gone from the server.
+    let msg = invalid_params(send_media(&server, ALICE, json!({ "upload_id": id })).await);
+    assert!(msg.contains("sent already"), "{msg}");
+    // The same bytes and caption again within a minute are not sent again.
+    let again = upload(&server, "cat.png", crate::tg::send_media::tests::png()).await;
+    let msg = invalid_params(
+        send_media(
+            &server,
+            ALICE,
+            json!({ "upload_id": again, "kind": "photo", "caption": "**Look**: [here](https://example.com)" }),
+        )
+        .await,
+    );
+    assert!(msg.contains("already sent"), "{msg}");
+    // What the server sent, it may delete.
+    assert_eq!(
+        delete(&server, ALICE, &[FIRST_SENT_ID]).await.unwrap()["deleted"],
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_voice_message_carries_its_length_and_a_forum_needs_a_topic() {
+    let server = sending().await;
+    let id = upload(
+        &server,
+        "note.ogg",
+        crate::tg::send_media::tests::ogg_opus(4),
+    )
+    .await;
+    let msg =
+        refused(send_media(&server, FORUM, json!({ "upload_id": id, "kind": "voice" })).await);
+    assert!(msg.contains("topic"), "{msg}");
+    let sent = send_media(
+        &server,
+        FORUM,
+        json!({ "upload_id": id, "kind": "voice", "topic": 1 }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(sent["file"]["duration_s"], 4);
+    assert_eq!(
+        server.connector.sent().of(ME)[0]
+            .media
+            .as_ref()
+            .unwrap()
+            .duration_s,
+        Some(4)
+    );
+}
+
+#[tokio::test]
+async fn a_file_that_isnt_there_or_doesnt_fit_its_kind_never_reaches_telegram() {
+    let server = sending().await;
+    let link = call(&server, "upload_file", json!({})).await.unwrap();
+    let waiting = link["upload_id"].as_str().unwrap();
+    let msg = invalid_params(send_media(&server, ALICE, json!({ "upload_id": waiting })).await);
+    assert!(msg.contains("nothing was uploaded"), "{msg}");
+    let msg = invalid_params(send_media(&server, ALICE, json!({ "upload_id": "up_nope" })).await);
+    assert!(msg.contains("call upload_file"), "{msg}");
+
+    let text = upload(&server, "notes.txt", b"hello".to_vec()).await;
+    for (extra, says) in [
+        (json!({ "kind": "photo" }), "send other files as `document`"),
+        (json!({ "kind": "voice" }), "OGG with Opus"),
+        (json!({ "caption": "x".repeat(1025) }), "at most 1024"),
+        (json!({ "topic": 0 }), "positive"),
+    ] {
+        let mut arguments = json!({ "upload_id": text });
+        arguments
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let msg = refused(send_media(&server, ALICE, arguments).await);
+        assert!(msg.contains(says), "{msg}");
+    }
+    assert!(server.connector.sent().of(ME).is_empty());
+    // Refused calls leave the file for a corrected one.
+    send_media(&server, ALICE, json!({ "upload_id": text }))
+        .await
+        .unwrap();
+
+    // Three links at most at once.
+    call(&server, "upload_file", json!({})).await.unwrap();
+    call(&server, "upload_file", json!({})).await.unwrap();
+    let msg = refused(call(&server, "upload_file", json!({})).await);
+    assert!(msg.contains("3 upload links are open"), "{msg}");
+}
+
+#[tokio::test]
+async fn upload_file_and_send_media_need_write() {
+    let reader = server(Scopes::READ_ONLY).await;
+    let listed = reader.client.list_all_tools().await.unwrap();
+    assert!(
+        !listed
+            .iter()
+            .any(|t| t.name == "upload_file" || t.name == "send_media")
+    );
+    let writer = sending().await;
+    let tools = writer.client.list_all_tools().await.unwrap();
+    for (name, destructive) in [("upload_file", false), ("send_media", true)] {
+        let tool = tools.iter().find(|t| t.name == name).unwrap();
+        let annotations = tool.annotations.as_ref().unwrap();
+        assert_eq!(annotations.read_only_hint, Some(false), "{name}");
+        assert_eq!(annotations.destructive_hint, Some(destructive), "{name}");
+        assert!(tool.output_schema.is_some(), "{name}");
+    }
 }

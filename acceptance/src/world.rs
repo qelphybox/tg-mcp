@@ -99,6 +99,19 @@ pub struct SeenPoll {
     pub chosen: Vec<usize>,
 }
 
+/// A file as the Peer sees it (#212).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeenFile {
+    /// `photo`, `document` or `voice`.
+    pub kind: String,
+    /// A document's file name.
+    pub name: Option<String>,
+    /// A document's size in bytes.
+    pub size: Option<u64>,
+    /// A voice message's length.
+    pub duration_s: Option<u32>,
+}
+
 /// How far the Test account has read a chat (or a forum Topic).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReadState {
@@ -397,6 +410,18 @@ pub trait Peer: Party {
         question: &str,
     ) -> Result<Option<(i32, SeenPoll)>> {
         let _ = (test_account, place, question);
+        Ok(None)
+    }
+
+    /// The file of the newest of `place`'s latest messages from the Test
+    /// account whose caption is exactly `caption`; `None` when there is none.
+    async fn file_from_test_account(
+        &self,
+        test_account: i64,
+        place: PeerPlace,
+        caption: &str,
+    ) -> Result<Option<SeenFile>> {
+        let _ = (test_account, place, caption);
         Ok(None)
     }
 

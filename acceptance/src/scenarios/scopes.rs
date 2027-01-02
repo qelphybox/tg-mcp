@@ -37,7 +37,7 @@ const BOT_TOOLS: [&str; 7] = [
 ];
 
 /// The tools of `write` besides `save_draft`.
-const SENDING: [&str; 8] = [
+const SENDING: [&str; 10] = [
     "send_message",
     "react",
     "mark_read",
@@ -46,6 +46,8 @@ const SENDING: [&str; 8] = [
     "delete_messages",
     "send_poll",
     "vote",
+    "upload_file",
+    "send_media",
 ];
 
 /// The scenario, then the server back as the run started it, whatever

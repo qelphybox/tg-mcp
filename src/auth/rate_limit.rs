@@ -146,6 +146,8 @@ pub enum Endpoint {
     Forget,
     /// The Connect link page (#219): `/authorize`'s rate, its own bucket.
     BotConnect,
+    /// The Upload link page (#212): `/authorize`'s rate, its own bucket.
+    Upload,
 }
 
 impl Endpoint {
@@ -160,6 +162,8 @@ impl Endpoint {
             Self::Forget => "/forget",
             // Never the link: it is a credential.
             Self::BotConnect => "/bots/connect",
+            // Never the link: it is a credential.
+            Self::Upload => "/upload",
         }
     }
 
@@ -169,7 +173,7 @@ impl Endpoint {
             Self::Authorize => limits.authorize,
             Self::Token | Self::Revoke => limits.token,
             Self::Media => limits.media,
-            Self::Forget | Self::BotConnect => limits.authorize,
+            Self::Forget | Self::BotConnect | Self::Upload => limits.authorize,
         }
     }
 }

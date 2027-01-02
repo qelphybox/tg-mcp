@@ -35,6 +35,7 @@ pub mod sanitise;
 pub mod saved;
 pub mod search;
 pub mod send;
+pub mod send_media;
 /// Public for the acceptance harness, whose Driver and Peer keep their logins in
 /// the same snapshot format (ADR-0009).
 pub mod session;
@@ -401,6 +402,20 @@ pub trait Telegram: Send + Sync + 'static {
     /// [`TgError::InvalidInput`] and nothing is voted. No options retracts
     /// the vote.
     async fn vote(&self, vote: polls::Vote) -> Result<polls::Voted, TgError>;
+
+    /// Where `media` would go, placed as [`Self::send_media`] would place it,
+    /// with the Chat's title and the start of the message it replies to
+    /// (#191's `dry_run`). Reads only: nothing is uploaded or sent.
+    async fn preview_media(
+        &self,
+        media: &send_media::NewMedia,
+    ) -> Result<send_media::MediaPreview, TgError>;
+
+    /// Send a file as the Account (#212): its bytes with
+    /// `upload.saveFilePart` (method class Files), then `messages.sendMedia`
+    /// (Writes, counted against the Chat's Send cap), placed like a message.
+    /// A `random_id` Telegram already has is [`send::already_sent`].
+    async fn send_media(&self, media: send_media::NewMedia) -> Result<send::SentMessage, TgError>;
 }
 
 /// Turns a Grant opened with a valid Token into a Live client for its Account.

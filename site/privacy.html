@@ -67,7 +67,7 @@ nav a{display:inline-block;padding:10px 0;color:#D9D0E6;text-decoration:none}
 <li>Your chat list, contacts and profile details.</li>
 <li>Your Telegram cloud password.</li>
 </ul>
-<p>When your AI asks for something, the server fetches it from Telegram, passes it to your AI app and keeps it only in memory while answering. A download link for a file lives in memory for 5 minutes and 3 downloads, and the file streams from Telegram without touching the disk. A message your AI sends goes to Telegram at once; to refuse sending the same text to the same chat twice within a minute, the server keeps a scrambled fingerprint of it (never the text) in memory for that minute.</p>
+<p>When your AI asks for something, the server fetches it from Telegram, passes it to your AI app and keeps it only in memory while answering. A download link for a file lives in memory for 5 minutes and 3 downloads, and the file streams from Telegram without touching the disk. A message your AI sends goes to Telegram at once; to refuse sending the same text to the same chat twice within a minute, the server keeps a scrambled fingerprint of it (never the text) in memory for that minute. A file you upload for your AI to send (a photo, a document, a voice message, at most 10 MB) is kept in memory only, for that connection, from the upload until it is sent or its 15-minute upload link ends, whichever comes first; it is never written to disk or logged, and revoking the connection or a restart drops it.</p>
 
 <h2>What is stored</h2>
 <ul>

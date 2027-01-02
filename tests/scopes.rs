@@ -20,15 +20,17 @@ const BOTS: (&str, &str) = ("scope", "bots");
 
 type Client = RunningService<RoleClient, ClientConfig>;
 
-const WRITE_TOOLS: [&str; 9] = [
+const WRITE_TOOLS: [&str; 11] = [
     "delete_messages",
     "edit_message",
     "mark_read",
     "pin_message",
     "react",
     "save_draft",
+    "send_media",
     "send_message",
     "send_poll",
+    "upload_file",
     "vote",
 ];
 

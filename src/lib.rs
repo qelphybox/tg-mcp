@@ -16,6 +16,7 @@ pub mod sessions;
 pub mod stats;
 pub mod stt;
 pub mod tg;
+pub mod uploads;
 
 use std::sync::Arc;
 
@@ -116,7 +117,9 @@ pub fn app(config: &Config, deps: Deps, shutdown: CancellationToken) -> Router {
         // merged after the CORS layer, so no browser may read them cross-origin.
         .merge(links::router(auth.clone()))
         // The Connect link page is a page for the user's own browser.
-        .merge(bots::router(auth))
+        .merge(bots::router(auth.clone()))
+        // So is the Upload link page (#212).
+        .merge(uploads::router(auth))
 }
 
 /// The hourly `stats` line ([`stats`]), with what exists right now read from `auth`.
